@@ -111,6 +111,7 @@ function add_tjunction!(H::TBHamiltonian, t_j;
                         coupling           = nothing,
                         cutoff::Union{Nothing,Real} = nothing,
                         maxdim::Int        = 200)
+    _require_binary_site_order(H, "add_tjunction!")
     # the default min(1e-8, 0.1/D), D the dimension of the 3-branch site space; capped
     # below by the junction's weight once the term is built
     cut = _mpo_cutoff(cutoff, 3 * _cutoff_dim(H), "add_tjunction!"; keyword="cutoff")

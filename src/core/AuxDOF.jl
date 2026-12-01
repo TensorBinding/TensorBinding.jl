@@ -1176,6 +1176,7 @@ Product-state MPS over all `H.sites` for KPM evaluation in LDOS `:mps` mode.
 """
 function _ldos_make_psi0(H::TBHamiltonian, x::Int,
                           σ_n::Int, σ_s::Int, σ_l::Int, σ_sl::Int)
+    _require_binary_site_order(H, "a probe with auxiliary values")
     k       = 0
     pos_bit = H.L - 1   # bit index: MSB of (x-1) goes to the first position site
     for s in H.sites
@@ -1204,8 +1205,13 @@ when `H.sites` are the `H.L` position sites, the exciton pair state |x, x⟩
 of `_probe_sectors`, it is the binary product state with the auxiliary sites set
 to those sectors (`_ldos_make_psi0`).
 """
-probe_state(H::TBHamiltonian, x::Integer, ::Nothing = nothing) =
-    length(H.sites) == H.L ? physical_site_state(H, x) : mpsexciton(x, H.sites)
+function probe_state(H::TBHamiltonian, x::Integer, ::Nothing = nothing)
+    length(H.sites) == H.L && return physical_site_state(H, x)
+    # more sites than position bits: an exciton register in the binary order, or an
+    # auxiliary index of a reordered register (refused)
+    _require_binary_site_order(H, "probe_state")
+    return mpsexciton(x, H.sites)
+end
 
 probe_state(H::TBHamiltonian, x::Integer, σ::NTuple{4,Integer}) =
     _ldos_make_psi0(H, x, σ...)

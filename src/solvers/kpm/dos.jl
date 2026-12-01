@@ -171,6 +171,7 @@ function _dos_stochastic(H::TBHamiltonian, Ham_n::MPO, Ncheb::Int, ω_phys_vals,
                          device_type::Type    = ComplexF64,
                          after_run            = nothing,
                          progress             = nothing)
+    length(H.sites) == H.L || _require_binary_site_order(H, caller)
     projected_position_space = !_is_binary_position_space(H)
     D      = projected_position_space ? H.N : prod(ITensors.dim(s) for s in H.sites)
     N_phys = H.N

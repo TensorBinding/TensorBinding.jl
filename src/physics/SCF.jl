@@ -294,6 +294,7 @@ profiles live on the same spinless position/sublattice sites as each spin block.
 function staggered_magnetic_initial(H::TBHamiltonian;
                                         amplitude::Real = 0.05,
                                         background::Real = 0.5)
+    _require_binary_site_order(H, "staggered_magnetic_initial")
     H_up, _ = _split_spin_channels(H)
     rho_up = get_mps(H_up.L, H_up.sites,
                     n -> background + amplitude * (-1)^n;
@@ -562,6 +563,7 @@ function scf_meanfield(H0::TBHamiltonian, hartree_builder;
                        purif_tol::Real = 1e-6,
                        stop_on_increase::Bool = false,
                        verbose::Bool = true)
+    _require_binary_site_order(H0, "scf_meanfield")
     # max_scf_iter = 0 ended in a MethodError (no best state to return) up to v0.1.1
     max_scf_iter >= 1 ||
         throw(ArgumentError("scf_meanfield: max_scf_iter must be at least 1, got $max_scf_iter"))
@@ -681,6 +683,7 @@ function scf_magnetic_hubbard(H0::TBHamiltonian, U::Union{Number, MPO};
                               purif_maxiter::Int = 40,
                               purif_tol::Real = 1e-6,
                               verbose::Bool = true)
+    _require_binary_site_order(H0, "scf_magnetic_hubbard")
     H0_up, H0_dn = _split_spin_channels(H0)
     sites = H0_up.sites
     if initial_up === nothing || initial_dn === nothing
@@ -837,6 +840,7 @@ function scf_swave_superconducting(H0::TBHamiltonian, g::Number;
                                    purif_maxiter::Int = 40,
                                    purif_tol::Real = 1e-6,
                                    verbose::Bool = true)
+    _require_binary_site_order(H0, "scf_swave_superconducting")
     H_base_up, _ = _split_spin_channels(H0.spin_s === nothing ? (Htmp = deepcopy(H0); add_spin!(Htmp; cutoff=cutoff, maxdim=maxdim); Htmp) : H0)
     sites = H_base_up.sites
     delta = _pairing_profile_mps(initial_delta, H_base_up.L, sites;
@@ -1021,6 +1025,7 @@ function scf_pwave_equalspin(H0::TBHamiltonian, V::Number;
                              purif_maxiter::Int = 40,
                              purif_tol::Real = 1e-6,
                              verbose::Bool = true)
+    _require_binary_site_order(H0, "scf_pwave_equalspin")
     H_base_up, _ = _split_spin_channels(H0.spin_s === nothing ? (Htmp = deepcopy(H0); add_spin!(Htmp; cutoff=cutoff, maxdim=maxdim); Htmp) : H0)
     sites = H_base_up.sites
     delta_up = _pairing_profile_mps(initial_up, H_base_up.L, sites;

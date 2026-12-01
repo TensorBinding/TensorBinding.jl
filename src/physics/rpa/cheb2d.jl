@@ -69,6 +69,7 @@ end
 function _cheb2d_require_position_sites(H1::TBHamiltonian, H2::TBHamiltonian,
                                         fname::AbstractString)
     for (name, H) in (("H1", H1), ("H2", H2))
+        _require_binary_site_order(H, fname)
         length(H.sites) == H.L && continue
         throw(ArgumentError(
             "$fname: $name has $(length(H.sites)) site indices for $name.L = $(H.L) " *

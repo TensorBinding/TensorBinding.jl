@@ -179,6 +179,7 @@ function get_rpa_susceptibility(H::TBHamiltonian, MPOV::MPO, ω::Real;
                                  krylov_start::Symbol  = :random,
                                  krylov_residual_warn::Real = 0.1,
                                  verbose::Bool         = false)
+    _require_binary_site_order(H, "get_rpa_susceptibility")
 
     bubble_kw = (; ϵF, P_method, GF_method, Ncheb, maxdim, cutoff,
                    purify_method, purify_maxdim, purify_maxiters, purify_tol,
@@ -292,6 +293,7 @@ function get_rpa_susceptibility_column(H::TBHamiltonian, MPOV::MPO, ω::Real,
                                        rpa_residual_warn::Real = 1e-2,
                                        return_info::Bool       = false,
                                        kwargs...)
+    _require_binary_site_order(H, "get_rpa_susceptibility_column")
     mode in (:charge, :magnetic) ||
         error("get_rpa_susceptibility_column: unknown mode=$mode. Choose :charge or :magnetic")
     # `eta` and `fermi` are the ASCII names of the bubble keywords η and ϵF
@@ -545,6 +547,7 @@ function get_rpa_susceptibility_wynn(H::TBHamiltonian, MPOV::MPO,
                                       krylov_start::Symbol  = :random,
                                       krylov_residual_warn::Real = 0.1,
                                       verbose::Bool         = false)
+    _require_binary_site_order(H, "get_rpa_susceptibility_wynn")
 
     mode ∈ (:charge, :magnetic) ||
         error("get_rpa_susceptibility_wynn: unknown mode=$mode. Choose :charge or :magnetic")

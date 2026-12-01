@@ -68,6 +68,9 @@ export build_tdvp_propagator_mpo, evolve_rk4_dm_nh, evolve_rk4_dm_timedep,
        evolve_with_propagator, evolve_with_tdvp, evolve_with_tdvp_timedep
 # Sampling plans
 export fibonacci_ldos_sampling_plan, kspace_sampling_plan, spatial_sampling_plan
+# Bit orders: the anti-mirror 2D layout (position_spaces/BitOrder.jl)
+export antimirror_diagonal, antimirror_diagonal_mpo, antimirror_element, antimirror_identity,
+       antimirror_state, from_antimirror, to_antimirror
 # GPU entry points (need `using CUDA`)
 export chern_marker_gpu, get_bands_gpu, get_dos_stochastic_gpu,
        get_exciton_ldos_spatial_gpu, get_ldos_spatial_gpu, get_ldos_spatial_mps_gpu,
@@ -114,6 +117,10 @@ export chern_marker_gpu, get_bands_gpu, get_dos_stochastic_gpu,
 #                            → Utils, TBSystem, geometry
 # position_spaces/KBonacci.jl  k-bonacci spaces (no k consecutive ones)
 #                            → Utils, TBSystem, Fibonacci (Fib* ops), geometry
+# position_spaces/BitOrder.jl  the anti-mirror 2D order (y bits coarse→fine, auxiliary sites
+#                            fused in the middle, x bits fine→coarse): exact swaps to and from
+#                            the binary order, states, elements, diagonals, AntiMirrorSpace
+#                            → Utils, TBSystem
 # lattice/masks2d.jl         row-break/select and checkerboard mask MPOs
 #                            → Utils (sigma_d/u ops)
 # lattice/hopping2d.jl       binary shift MPOs (generate_kin_u/d), masked_shift_hopping and
@@ -240,6 +247,7 @@ include("lattice/geometry.jl")
 include("position_spaces/Fibonacci.jl")
 include("position_spaces/MetallicMean.jl")
 include("position_spaces/KBonacci.jl")
+include("position_spaces/BitOrder.jl")
 include("lattice/masks2d.jl")
 include("lattice/hopping2d.jl")
 include("lattice/presets.jl")

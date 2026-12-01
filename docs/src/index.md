@@ -67,6 +67,8 @@ functions need CUDA.jl to be loaded (see the README).
   `evolve_with_propagator`, `evolve_with_tdvp`, `evolve_with_tdvp_timedep`
 - Sampling plans: `fibonacci_ldos_sampling_plan`, `kspace_sampling_plan`,
   `spatial_sampling_plan`
+- Bit orders (the anti-mirror 2D layout): `antimirror_diagonal`, `antimirror_diagonal_mpo`, `antimirror_element`,
+  `antimirror_identity`, `antimirror_state`, `from_antimirror`, `to_antimirror`
 - GPU: `chern_marker_gpu`, `get_bands_gpu`, `get_dos_stochastic_gpu`,
   `get_exciton_ldos_spatial_gpu`, `get_ldos_spatial_gpu`, `get_ldos_spatial_mps_gpu`,
   `get_nh_density_trajectory_gpu`, `get_nh_dos_grid_gpu`, `get_nh_dos_points_gpu`,

@@ -202,6 +202,7 @@ function mask_hamiltonian(H::TBHamiltonian, sdf;
                           tol::Real    = 1e-8,
                           maxdim::Int  = 200,
                           cutoff::Real = 1e-8)
+    _require_binary_site_order(H, "mask_hamiltonian")
     H.spin_s === nothing && H.nambu_s === nothing && H.layer_s === nothing ||
         error("mask_hamiltonian: call before add_spin!, add_superconductivity!, " *
               "or bilayer construction (auxiliary indices not yet supported).")

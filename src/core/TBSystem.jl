@@ -264,8 +264,34 @@ _is_binary_position_space(H::TBHamiltonian) = H.position_space isa BinaryPositio
 
 function _require_binary_position_space(H::TBHamiltonian, api::AbstractString)
     _is_binary_position_space(H) && return nothing
+    _reorders_sites(H.position_space) &&
+        throw(ArgumentError("$api is not supported for $(nameof(typeof(H.position_space))), " *
+                            "whose sites are permuted; bring the Hamiltonian back with " *
+                            "from_antimirror, or use the layout tools of " *
+                            "position_spaces/BitOrder.jl."))
     throw(ArgumentError("$api is not yet supported for $(typeof(H.position_space)); " *
                         "the first projected-space release supports CPU KPM DOS/LDOS only."))
+end
+
+# Position spaces that keep every cell but permute the sites (position_spaces/BitOrder.jl)
+# pass the projected-space paths above, but not the code that reads cell labels off the
+# binary site order (label-based builders, probes with auxiliary values, block readouts,
+# QFT, mean-field loops). Those call _require_binary_site_order, which only such spaces trip.
+_reorders_sites(::AbstractPositionSpace) = false
+
+function _require_binary_site_order(H::TBHamiltonian, api::AbstractString)
+    _reorders_sites(H.position_space) || return nothing
+    throw(ArgumentError("$api reads cell labels off the binary site order, which " *
+                        "$(nameof(typeof(H.position_space))) permutes; bring the operator " *
+                        "back with from_antimirror, or use the layout tools of " *
+                        "position_spaces/BitOrder.jl."))
+end
+
+# APIs that need every cell of the register but not its site order (the purifications on
+# MPO(H.sites, "Id")): the binary space and the spaces that only permute the sites pass.
+function _require_all_cells(H::TBHamiltonian, api::AbstractString)
+    _reorders_sites(H.position_space) && return nothing
+    return _require_binary_position_space(H, api)
 end
 
 # ============================================================
@@ -1142,6 +1168,8 @@ Return the L position-qubit indices, filtering out any auxiliary (spin, Nambu,
 layer) indices regardless of whether they sit at the front or back of `H.sites`.
 """
 function _pos_sites(H::TBHamiltonian)
+    # every caller builds or reads label-based terms in the binary order
+    _require_binary_site_order(H, "an operator built from cell labels")
     aux = Index[]
     isnothing(H.spin_s)       || push!(aux, H.spin_s)
     isnothing(H.nambu_s)      || push!(aux, H.nambu_s)
@@ -1167,7 +1195,7 @@ end
 # register, with no auxiliary index. Counting sites alone is not enough: auxiliary
 # indices can also bring a one-particle model to 2L sites (a spinful L = 1 chain).
 _is_exciton_register(H::TBHamiltonian) =
-    length(H.sites) == 2 * H.L &&
+    !_reorders_sites(H.position_space) && length(H.sites) == 2 * H.L &&
     H.layer_s === nothing && H.sublattice_s === nothing &&
     H.spin_s  === nothing && H.nambu_s      === nothing
 

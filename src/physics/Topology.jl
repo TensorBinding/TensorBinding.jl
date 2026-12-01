@@ -1156,6 +1156,7 @@ function get_thouless_pump(H_of_t::Function, Nt::Int, T::Real, xfunc;
     P_method = _kpm_method(:get_thouless_pump, :P_method, P_method)
     dt    = T / Nt
     H0    = H_of_t(0.0)
+    _require_binary_site_order(H0, "get_thouless_pump")
     sites = H0.sites
     x_op  = get_pump_xop(H0.L, H0.sites, xfunc; quenched=quenched, Lambda=Λ)
     rc    = isnothing(r_center) ? (2^H0.L) ÷ 2 : r_center

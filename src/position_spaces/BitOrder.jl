@@ -1,0 +1,526 @@
+# position_spaces/BitOrder.jl — the anti-mirror bit order of 2D registers: the y bits
+# coarse to fine, then the auxiliary sites (optionally fused into one site), then the x bits
+# fine to coarse. The finest bits of both axes meet at the centre, next to the auxiliary
+# index, so every bond of the chain except the centre ones separates the coarsest bits of
+# one axis from everything else. For ground-state projectors and other functions of H this
+# gives markedly smaller bonds and cheaper MPO products than the binary order; for a
+# short-range H and for on-site potentials it is no worse.
+#
+# Contents: AntiMirrorLayout (the site order, built from a 2D TBHamiltonian or from its
+# sites); permute_mpo_sites, a reordering of MPO/MPS sites by adjacent swaps, exact up to its
+# cutoff; to_antimirror / from_antimirror for MPOs, MPSs and TBHamiltonians; basis states,
+# matrix elements, the diagonal and diagonal MPOs in the layout; AntiMirrorSpace, the
+# position-space policy of a TBHamiltonian in this layout (APIs that read cell labels off the
+# binary site order refuse it through `_require_binary_site_order`).
+#
+# Labels follow the package: the cell label is n = ix + iy·2^Lx (0-based; the package's
+# 1-based x is n + 1) and the auxiliary state is given per factor, in the order of the
+# factors in the binary `H.sites`, 1-based. A fused auxiliary index counts them with the
+# first factor slowest, as `_ldos_make_psi0` and `get_matrix` do.
+#
+# Main entry points: AntiMirrorLayout, to_antimirror, from_antimirror, antimirror_state,
+# antimirror_element, antimirror_diagonal, antimirror_diagonal_mpo, permute_mpo_sites.
+#
+# Depends on: Utils (_mpo_site_pair, _basis_state_mps), TBSystem (TBHamiltonian,
+# AbstractPositionSpace, _pos_sites, _is_binary_position_space).
+
+# ============================================================
+# 1. The layout
+# ============================================================
+
+"""
+    AntiMirrorLayout(H::TBHamiltonian; fuse=true)
+    AntiMirrorLayout(binary_sites, Lx, aux; fuse=true)
+
+The anti-mirror site order of a 2D register: the y bits from the most to the least
+significant, the auxiliary sites, the x bits from the least to the most significant. With
+`fuse = true` and two or more auxiliary factors (spin, Nambu, layer, sublattice) these are
+fused into one site of dimension `∏ q_a` (a new `Index` tagged `"Qudit,Site,AuxFused"`):
+as separate sites in the middle, the bond between two coupled factors becomes the largest
+of the chain.
+
+`binary_sites` is the site order of the package (auxiliary sites at the start or at the
+end, then the y bits and the x bits, both most significant first), as in `H.sites`; in the
+second form `aux` lists the auxiliary indices among them (possibly none, `Index[]`), and the
+other `binary_sites` are the position bits, the last `Lx` of them the x bits. The first form
+takes them from `H` and refuses a register whose non-auxiliary sites are not its `H.L`
+position bits (a hermitized or exciton register).
+
+Fields: `Lx`, `Ly`, `binary_sites`, `aux` (the auxiliary indices in their binary order),
+`ysites` (y bits, most significant first), `xsites` (x bits, least significant first),
+`fused` (the fused index or `nothing`) and `sites` (the layout's order).
+"""
+struct AntiMirrorLayout
+    Lx::Int
+    Ly::Int
+    binary_sites::Vector{Index}
+    aux::Vector{Index}
+    ysites::Vector{Index}
+    xsites::Vector{Index}
+    fused::Union{Nothing,Index}
+    sites::Vector{Index}
+end
+
+function AntiMirrorLayout(binary_sites::AbstractVector{<:Index}, Lx::Integer,
+                          aux::AbstractVector{<:Index}; fuse::Bool = true)
+    pos = [s for s in binary_sites if !(s in aux)]
+    Ly = length(pos) - Lx
+    (Lx >= 1 && Ly >= 1) ||
+        throw(ArgumentError("AntiMirrorLayout needs a 2D register (Lx = $Lx, Ly = $Ly)"))
+    first_pos = findfirst(s -> !(s in aux), binary_sites)
+    binary_sites[first_pos:first_pos+length(pos)-1] == pos ||
+        throw(ArgumentError("the position sites must be contiguous, with the auxiliary " *
+                            "sites at the start or at the end"))
+    ysites = pos[1:Ly]
+    xsites = reverse(pos[Ly+1:end])
+    fused = (fuse && length(aux) >= 2) ? Index(prod(dim.(aux)), "Qudit,Site,AuxFused") : nothing
+    mid = fused === nothing ? collect(Index, aux) : Index[fused]
+    return AntiMirrorLayout(Lx, Ly, collect(Index, binary_sites), collect(Index, aux),
+                            ysites, xsites, fused, Index[ysites; mid; xsites])
+end
+
+function AntiMirrorLayout(H::TBHamiltonian; fuse::Bool = true)
+    _is_binary_position_space(H) ||
+        throw(ArgumentError("AntiMirrorLayout needs a Hamiltonian in the binary position " *
+                            "space, not $(typeof(H.position_space))"))
+    H.Lx === nothing && throw(ArgumentError("AntiMirrorLayout needs a 2D Hamiltonian (H.Lx set)"))
+    pos = _pos_sites(H)
+    length(pos) == H.L ||
+        throw(ArgumentError("AntiMirrorLayout: H has $(length(pos)) non-auxiliary sites for " *
+                            "H.L = $(H.L) position bits (a hermitized or two-particle " *
+                            "register?); only one-particle 2D registers are supported"))
+    aux = [s for s in H.sites if !(s in pos)]
+    return AntiMirrorLayout(H.sites, H.Lx, aux; fuse)
+end
+
+Base.show(io::IO, lay::AntiMirrorLayout) =
+    print(io, "AntiMirrorLayout(Lx=$(lay.Lx), Ly=$(lay.Ly), aux=$(dim.(lay.aux))",
+          lay.fused === nothing ? "" : " fused", ")")
+
+# The sites of the layout before fusion: y bits, every auxiliary site, x bits.
+_unfused_order(lay::AntiMirrorLayout) = Index[lay.ysites; lay.aux; lay.xsites]
+
+# Dense tensor mapping the auxiliary indices to the fused one, first factor slowest.
+function _fuser(lay::AntiMirrorLayout)
+    q = dim.(lay.aux)
+    F = zeros(Float64, q..., prod(q))
+    for (k, I) in enumerate(CartesianIndices(Tuple(reverse(q))))
+        F[reverse(Tuple(I))..., k] = 1.0
+    end
+    return ITensor(F, lay.aux..., lay.fused)
+end
+
+# Default cutoff of the swaps, a relative weight: about eps, the precision floor of the
+# package's own MPO sums (√eps in amplitude), so round-off below it is dropped and what an
+# exact builder puts in is kept, down to a term of relative weight 1e-16 (a single on-site
+# deviation δ on a uniform V₀ survives when δ/V₀ ≳ 1e-8·√D); below 1e-16·D ≈ 1e-3 it falls
+# as 1e-3/D.
+_swap_cutoff(D::Real) = min(1e-16, 1e-3 / D)
+_swap_cutoff(sites::AbstractVector{<:Index}) = _swap_cutoff(prod(float.(dim.(sites))))
+
+# ============================================================
+# 2. Exact reordering of sites by adjacent swaps
+# ============================================================
+
+# The site legs of tensor i: (ket, bra) for an MPO, (s,) for an MPS.
+_site_legs(W::MPO, i::Integer) = _mpo_site_pair(W, i)
+_site_legs(W::MPS, i::Integer) = (siteind(W, i),)
+_ket_site(W, i::Integer) = first(_site_legs(W, i))
+
+# Swap the sites at positions b and b+1, the orthogonality centre at b first, so that the
+# cut drops singular values of the whole operator (a relative weight ≤ cutoff), and at b+1
+# after.
+function _swap_adjacent!(W::Union{MPO,MPS}, b::Integer; cutoff::Real, maxdim)
+    orthogonalize!(W, b)
+    legs = _site_legs(W, b + 1)
+    T = W[b] * W[b+1]
+    left = b > 1 ? (linkind(W, b - 1), legs...) : legs
+    tg = tags(linkind(W, b))
+    kw = maxdim === nothing ? (; cutoff) : (; cutoff, maxdim)
+    U, S, V = svd(T, left...; lefttags = tg, kw...)
+    W[b] = U
+    W[b+1] = S * V
+    ITensorMPS.setleftlim!(W, b)
+    ITensorMPS.setrightlim!(W, b + 2)
+    return W
+end
+
+"""
+    permute_mpo_sites(W, target; cutoff=min(1e-16, 1e-3/D), maxdim=nothing) -> MPO or MPS
+
+Reorder the sites of the MPO (or MPS) `W` into the order of `target`, a permutation of its
+ket site indices, by adjacent swaps (contract two neighbours, SVD with the legs exchanged).
+The orthogonality centre follows the swaps, so each cut drops singular values of the whole
+operator up to a relative weight `cutoff` (D is the dimension of the site space). The
+default sits at the precision floor of the package's MPO sums: their round-off goes, and a
+term of relative weight above about 1e-16 stays; a weaker one is lost (a single on-site
+deviation δ on a uniform V₀ survives when δ/V₀ ≳ 1e-8·√D), so pass a smaller `cutoff` for
+an operator that carries such a term exactly. For an operator that was itself truncated
+(a purified projector), pass its working cutoff: the default then keeps its truncation
+noise and inflates the bonds. `maxdim` caps every bond of the result (the swaps, then a
+final `truncate!`). `W` is not modified.
+"""
+function permute_mpo_sites(W::Union{MPO,MPS}, target::AbstractVector{<:Index};
+                           cutoff::Real = _swap_cutoff(target), maxdim = nothing)
+    V = copy(W)
+    current = [_ket_site(V, i) for i in eachindex(V)]
+    (length(current) == length(target) && Set(current) == Set(target)) ||
+        throw(ArgumentError("the target order must be a permutation of the site indices"))
+    where_to = Dict(s => i for (i, s) in enumerate(target))
+    key = [where_to[s] for s in current]
+    n = length(key)
+    for pass in 1:n-1
+        swapped = false
+        for b in 1:n-pass
+            if key[b] > key[b+1]
+                _swap_adjacent!(V, b; cutoff, maxdim)
+                key[b], key[b+1] = key[b+1], key[b]
+                swapped = true
+            end
+        end
+        swapped || break
+    end
+    # maxdim caps every bond of the result, including those no swap re-formed
+    maxdim === nothing || ITensorMPS.truncate!(V; maxdim, cutoff)
+    return V
+end
+
+# Fuse the auxiliary sites (contiguous after the permutation, at Ly+1 … Ly+na) into one.
+function _fuse_aux(W::Union{MPO,MPS}, lay::AntiMirrorLayout)
+    p, na = lay.Ly + 1, length(lay.aux)
+    F = _fuser(lay)
+    T = W[p]
+    for k in 1:na-1
+        T *= W[p+k]
+    end
+    T = W isa MPO ? T * F * prime(F) : T * F
+    tensors = ITensor[W[1:p-1]..., T, W[p+na:end]...]
+    return W isa MPO ? MPO(tensors) : MPS(tensors)
+end
+
+# Split the fused site back into the auxiliary factors.
+function _unfuse_aux(W::Union{MPO,MPS}, lay::AntiMirrorLayout; cutoff::Real, maxdim)
+    p, na = lay.Ly + 1, length(lay.aux)
+    W = copy(W)
+    orthogonalize!(W, p)              # the cuts below then drop singular values of the whole
+    F = _fuser(lay)
+    rest = W isa MPO ? W[p] * F * prime(F) : W[p] * F
+    left = p > 1 ? commonind(W[p-1], W[p]) : nothing
+    tensors = ITensor[]
+    kw = maxdim === nothing ? (; cutoff) : (; cutoff, maxdim)
+    for k in 1:na-1
+        a = lay.aux[k]
+        legs = W isa MPO ? (a, a') : (a,)
+        li = left === nothing ? legs : (left, legs...)
+        U, S, V = svd(rest, li...; lefttags = "Link,aux=$k", kw...)
+        push!(tensors, U)
+        rest = S * V
+        left = commonind(U, rest)
+    end
+    push!(tensors, rest)
+    all_t = ITensor[W[1:p-1]..., tensors..., W[p+1:end]...]
+    return W isa MPO ? MPO(all_t) : MPS(all_t)
+end
+
+function _check_order(W, sites, what)
+    current = [_ket_site(W, i) for i in eachindex(W)]
+    current == sites ||
+        throw(ArgumentError("$what: the sites of the operator are not in the expected order " *
+                            "(expected the $(what == "to_antimirror" ? "binary" : "layout") order)"))
+end
+
+# ============================================================
+# 3. Conversion of operators, states and Hamiltonians
+# ============================================================
+
+"""
+    to_antimirror(W::MPO, lay; cutoff=min(1e-16, 1e-3/D), maxdim=nothing) -> MPO
+    to_antimirror(ψ::MPS, lay; ...) -> MPS
+    to_antimirror(H::TBHamiltonian; fuse=true, cutoff=…, maxdim=nothing) -> TBHamiltonian
+
+Bring an operator or a state from the package's binary site order (`lay.binary_sites`) into
+the anti-mirror layout `lay` (see [`AntiMirrorLayout`](@ref)): the auxiliary sites move to
+the middle, the x block is reversed, and the auxiliary factors are fused if the layout says
+so. Exact up to `cutoff`, a relative weight (see [`permute_mpo_sites`](@ref) for what the
+default keeps). Any term the package builds in its own order (an on-site potential from
+`get_diagonal_mpo`, a hopping, an interaction) can be brought over this way and added to an
+operator in the layout.
+
+The `TBHamiltonian` method builds the layout from `H` (a one-particle 2D Hamiltonian in the
+binary position space) and returns a copy of `H` in it, with
+`position_space = AntiMirrorSpace(lay, …)`, the same `scale`, `center` and geometry, and
+empty caches. APIs that read labels off the site order refuse it (see `AntiMirrorSpace`);
+the MPO-level tools of this file, the purifications (`mcweeny_purify(H)`, `sp2_purify`,
+`get_density`), the KPM moment recursions and DMRG bounds work on it.
+"""
+function to_antimirror(W::Union{MPO,MPS}, lay::AntiMirrorLayout;
+                       cutoff::Real = _swap_cutoff(lay.binary_sites), maxdim = nothing)
+    _check_order(W, lay.binary_sites, "to_antimirror")
+    V = permute_mpo_sites(W, _unfused_order(lay); cutoff, maxdim)
+    return lay.fused === nothing ? V : _fuse_aux(V, lay)
+end
+
+"""
+    from_antimirror(W::MPO, lay; cutoff=min(1e-16, 1e-3/D), maxdim=nothing) -> MPO
+    from_antimirror(ψ::MPS, lay; ...) -> MPS
+    from_antimirror(H::TBHamiltonian; cutoff=…, maxdim=nothing) -> TBHamiltonian
+
+The inverse of [`to_antimirror`](@ref): an operator or state of the layout back in the
+package's binary order (the fused auxiliary site split again), so that every API of the
+package applies to it. For an operator computed in the layout at a working cutoff (a
+purified projector), pass that cutoff: with the default the truncation noise of the
+computation is kept and the bonds come back larger than those of the binary order.
+"""
+function from_antimirror(W::Union{MPO,MPS}, lay::AntiMirrorLayout;
+                         cutoff::Real = _swap_cutoff(lay.binary_sites), maxdim = nothing)
+    _check_order(W, lay.sites, "from_antimirror")
+    V = lay.fused === nothing ? W : _unfuse_aux(W, lay; cutoff, maxdim)
+    return permute_mpo_sites(V, lay.binary_sites; cutoff, maxdim)
+end
+
+# ============================================================
+# 4. Basis states, elements and the diagonal in the layout
+# ============================================================
+
+# The 1-based value of each layout site for label n and auxiliary state `aux`.
+function _layout_values(lay::AntiMirrorLayout, n::Integer, aux)
+    N = 1 << (lay.Lx + lay.Ly)
+    0 <= n < N || throw(BoundsError(0:N-1, n))
+    length(aux) == length(lay.aux) ||
+        throw(ArgumentError("give one value per auxiliary factor ($(length(lay.aux)))"))
+    for (a, s) in zip(aux, lay.aux)
+        1 <= a <= dim(s) || throw(BoundsError(1:dim(s), a))
+    end
+    ix, iy = n & ((1 << lay.Lx) - 1), n >> lay.Lx
+    vals = Int[]
+    for j in 1:lay.Ly
+        push!(vals, ((iy >> (lay.Ly - j)) & 1) + 1)
+    end
+    if lay.fused === nothing
+        append!(vals, aux)
+    elseif !isempty(aux)
+        c = 0
+        for (a, s) in zip(aux, lay.aux)
+            c = c * dim(s) + (a - 1)
+        end
+        push!(vals, c + 1)
+    end
+    for j in 1:lay.Lx
+        push!(vals, ((ix >> (j - 1)) & 1) + 1)
+    end
+    return vals
+end
+
+"""
+    antimirror_state(lay, n; aux=()) -> MPS
+
+The basis state |n, aux⟩ on the sites of the layout: cell label `n = ix + iy·2^Lx`
+(0-based) and one 1-based value per auxiliary factor, in the order of `lay.aux` (the order
+of the package's sites).
+"""
+function antimirror_state(lay::AntiMirrorLayout, n::Integer; aux = ())
+    vals = _layout_values(lay, n, aux)
+    k = 0
+    for (v, s) in zip(vals, lay.sites)
+        k = k * dim(s) + (v - 1)
+    end
+    return _basis_state_mps(k, lay.sites)
+end
+
+"""
+    antimirror_element(lay, W, (n, aux), (n′, aux′)) -> Number
+
+The matrix element ⟨n, aux| W |n′, aux′⟩ of an operator in the layout.
+"""
+function antimirror_element(lay::AntiMirrorLayout, W::MPO, row::Tuple, col::Tuple)
+    bra = antimirror_state(lay, row[1]; aux = row[2])
+    ket = antimirror_state(lay, col[1]; aux = col[2])
+    return inner(bra', W, ket)
+end
+
+# The diagonal of W as a tensor train on fresh indices, one per site, in the layout order.
+function _diag_tensors(W::MPO)
+    out = ITensor[]
+    fresh = Index[]
+    for i in eachindex(W)
+        s, sp = _mpo_site_pair(W, i)
+        t = sim(s)
+        push!(out, W[i] * delta(s, sp, t))
+        push!(fresh, t)
+    end
+    return out, fresh
+end
+
+"""
+    antimirror_diagonal(lay, W) -> Matrix
+
+The diagonal of the operator `W` of the layout in label order: an `N × Q` matrix, row
+`n + 1` for the cell label `n = ix + iy·2^Lx`, column the auxiliary state (first factor
+slowest; one column without auxiliary sites). Dense: `2^L·Q` numbers. For the density of a
+projector this is the occupation of every site and orbital.
+"""
+function antimirror_diagonal(lay::AntiMirrorLayout, W::MPO)
+    _check_order(W, lay.sites, "antimirror_diagonal")
+    ts, fresh = _diag_tensors(W)
+    T = ts[1]
+    for k in 2:length(ts)
+        T *= ts[k]
+    end
+    A = Array(T, fresh...)
+    nm = length(lay.sites) - lay.Lx - lay.Ly          # auxiliary sites in the middle
+    perm = Int[]
+    for j in 0:lay.Lx-1
+        push!(perm, lay.Ly + nm + 1 + j)                # x bit j (least significant first)
+    end
+    for j in 0:lay.Ly-1
+        push!(perm, lay.Ly - j)                         # y bit j
+    end
+    for k in nm:-1:1
+        push!(perm, lay.Ly + k)                         # last factor fastest
+    end
+    B = permutedims(A, perm)
+    Q = nm == 0 ? 1 : prod(dim.(lay.sites[lay.Ly+1:lay.Ly+nm]))
+    return reshape(B, 1 << (lay.Lx + lay.Ly), Q)
+end
+
+"""
+    antimirror_diagonal_mpo(lay, V; cutoff=1e-28) -> MPO
+
+The diagonal operator with values `V` in the layout: `V` is an `N × Q` matrix (or a length-N
+vector without auxiliary sites) in the label order of [`antimirror_diagonal`](@ref).
+TT-SVD up to `cutoff`, a relative weight; the default keeps everything above round-off, so a
+small variation on a large uniform value survives (a Hartree potential with its mean).
+Dense input, so for very large registers build the term in the binary order
+(`get_diagonal_mpo`, `add_onsite!` on a copy) and use [`to_antimirror`](@ref).
+"""
+function antimirror_diagonal_mpo(lay::AntiMirrorLayout, V::AbstractVecOrMat; cutoff::Real = 1e-28)
+    L = lay.Lx + lay.Ly
+    nm = length(lay.sites) - L
+    Q = nm == 0 ? 1 : prod(dim.(lay.sites[lay.Ly+1:lay.Ly+nm]))
+    size(V, 1) == 1 << L && (V isa AbstractVector ? Q == 1 : size(V, 2) == Q) ||
+        throw(DimensionMismatch("V must be $(1 << L) × $Q"))
+    qmid = nm == 0 ? Int[] : dim.(lay.sites[lay.Ly+1:lay.Ly+nm])
+    # label order: x bits (LSB first), y bits (LSB first), auxiliary (last factor fastest)
+    B = reshape(collect(V), (fill(2, L)..., reverse(qmid)...))
+    # back to the layout order: y MSB→LSB, middle sites in order, x LSB→MSB
+    perm = Int[]
+    for j in lay.Ly-1:-1:0
+        push!(perm, lay.Lx + j + 1)
+    end
+    for k in 1:nm
+        push!(perm, L + nm - k + 1)
+    end
+    for j in 0:lay.Lx-1
+        push!(perm, j + 1)
+    end
+    A = permutedims(B, perm)
+    ψ = MPS(ITensor(A, lay.sites...), lay.sites; cutoff)
+    tensors = ITensor[]
+    for i in eachindex(ψ)
+        s = siteind(ψ, i)
+        t = sim(s)
+        push!(tensors, replaceind(ψ[i], s => t) * delta(t, s, s'))
+    end
+    return MPO(tensors)
+end
+
+"""
+    antimirror_identity(lay) -> MPO
+
+The identity on the sites of the layout (the starting point of a purification guess,
+`ρ₀ = (I − (H − c)/s)/2`).
+"""
+antimirror_identity(lay::AntiMirrorLayout) = MPO(lay.sites, "Id")
+
+# ============================================================
+# 5. The position space of a TBHamiltonian in the layout
+# ============================================================
+
+"""
+    AntiMirrorSpace(layout, binary_fields)
+
+Position-space policy of a `TBHamiltonian` in the anti-mirror layout, built by
+`to_antimirror(H)`, which records in `binary_fields` the auxiliary fields and interaction
+kernels of the binary `H` for `from_antimirror` to restore. The physical positions are those of the binary space (all `2^L` cells);
+only the site order differs. APIs that read labels off the site order or need the auxiliary
+sites at an end refuse it, through `_require_binary_position_space` or
+`_require_binary_site_order`; use the layout tools of this file, or `from_antimirror` back
+to the binary order.
+
+What works on it: the layout-agnostic MPO algebra (KPM moments and `get_dos_trace`,
+`get_density`, `mcweeny_purify(H)`, `sp2_purify(H)`, `purification_initial_guess(H)`, DMRG
+bounds, Krylov and correction-vector solves of a given right-hand side, TDVP), and position
+probes through
+`physical_site_state` when `H` has no auxiliary site (`get_ldos_spatial` point sampling,
+`get_ldos_online`, the stochastic DOS). Helpers that take a bare site list (`binary_to_MPS`,
+`eval_mps`, `get_matrix`, `compute_basis_overlaps`, `basis_amplitude`, `bond_current_x`)
+read basis indices in the order of the list they are given: on the layout's sites these are
+layout indices, not cell labels; use [`antimirror_state`](@ref) and
+[`antimirror_diagonal`](@ref) instead.
+"""
+struct AntiMirrorSpace <: AbstractPositionSpace
+    layout::AntiMirrorLayout
+    # the fields of the binary Hamiltonian that the layout copy clears, restored by
+    # from_antimirror: the auxiliary indices and side, and the stored interaction kernels
+    binary_fields::NamedTuple{(:spin_s, :nambu_s, :layer_s, :sublattice_s, :aux_side,
+                               :interaction_mpo, :fock_mpo)}
+end
+
+_reorders_sites(::AntiMirrorSpace) = true      # trips _require_binary_site_order
+
+ambient_dimension(::AntiMirrorSpace, H::TBHamiltonian) = 2^H.L
+physical_projector(sp::AntiMirrorSpace, H::TBHamiltonian) = antimirror_identity(sp.layout)
+
+function physical_site_state(sp::AntiMirrorSpace, H::TBHamiltonian, x::Integer)
+    1 <= x <= H.N || throw(BoundsError(1:H.N, x))
+    isempty(sp.layout.aux) ||
+        error("physical_site_state needs a position-only Hamiltonian; use " *
+              "antimirror_state(layout, n; aux=…) for a state with auxiliary values.")
+    return antimirror_state(sp.layout, x - 1)
+end
+
+function site_axis(::AntiMirrorSpace, H::TBHamiltonian; ordering::Symbol = :physical, kwargs...)
+    ordering === :physical ||
+        throw(ArgumentError("ordering=:$ordering is not available for AntiMirrorSpace"))
+    return collect(0:(H.N - 1))
+end
+
+function site_permutation(::AntiMirrorSpace, H::TBHamiltonian; ordering::Symbol = :physical,
+                          kwargs...)
+    ordering === :physical ||
+        throw(ArgumentError("ordering=:$ordering is not available for AntiMirrorSpace"))
+    return collect(1:H.N)
+end
+
+# The copy has no auxiliary fields (its auxiliary sites sit in the middle, possibly fused,
+# which the APIs that read those fields do not expect) and no stored interaction kernels
+# (the mean-field loops that read them need the binary order); both are kept in the
+# position space and restored by from_antimirror.
+function to_antimirror(H::TBHamiltonian; fuse::Bool = true,
+                       cutoff::Real = _swap_cutoff(H.sites), maxdim = nothing)
+    lay = AntiMirrorLayout(H; fuse)
+    W = to_antimirror(H.mpo, lay; cutoff, maxdim)
+    kept = (spin_s = H.spin_s, nambu_s = H.nambu_s, layer_s = H.layer_s,
+            sublattice_s = H.sublattice_s, aux_side = H.aux_side,
+            interaction_mpo = H.interaction_mpo, fock_mpo = H.fock_mpo)
+    return TBHamiltonian(H; sites = lay.sites, mpo = W,
+                         position_space = AntiMirrorSpace(lay, kept),
+                         spin_s = nothing, nambu_s = nothing, layer_s = nothing,
+                         sublattice_s = nothing, interaction_mpo = nothing, fock_mpo = nothing)
+end
+
+function from_antimirror(H::TBHamiltonian; cutoff::Real = _swap_cutoff(H.sites),
+                         maxdim = nothing)
+    H.position_space isa AntiMirrorSpace ||
+        throw(ArgumentError("from_antimirror needs a Hamiltonian in the AntiMirrorSpace"))
+    sp = H.position_space
+    f = sp.binary_fields
+    registered = filter(!isnothing, [f.spin_s, f.nambu_s, f.layer_s, f.sublattice_s])
+    Set(registered) == Set(sp.layout.aux) ||
+        throw(ArgumentError("from_antimirror: the position space does not record the " *
+                            "auxiliary fields of the binary Hamiltonian; build it with " *
+                            "to_antimirror(H)"))
+    W = from_antimirror(H.mpo, sp.layout; cutoff, maxdim)
+    return TBHamiltonian(H; sites = sp.layout.binary_sites, mpo = W,
+                         position_space = BinaryPositionSpace(), f...)
+end

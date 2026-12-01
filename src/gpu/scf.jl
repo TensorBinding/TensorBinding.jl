@@ -114,6 +114,7 @@ function scf_magnetic_hubbard_gpu(H0::TBHamiltonian, U::Union{Number, MPO};
                                   type::Type{<:Number} = ComplexF32,
                                   dtype::Union{Nothing,Type{<:Number}} = nothing,
                                   verbose::Bool = true)
+    _require_binary_site_order(H0, "scf_magnetic_hubbard_gpu")
     _check_gpu("scf_magnetic_hubbard_gpu")
     gpu_type = _resolve_gpu_type("scf_magnetic_hubbard_gpu", type, dtype, cutoff; below = 1e-5)
 

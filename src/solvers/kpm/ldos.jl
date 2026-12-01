@@ -299,6 +299,7 @@ function get_ldos_spatial(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
                            proj_layer        = nothing,
                            sublat_proj::Bool = false,   # kept for backward compat; auto-on when H.sublattice_s is set
                            proj_sl           = nothing)
+    (reduce === :block || length(H.sites) != H.L) && _require_binary_site_order(H, "get_ldos_spatial")
 
     ordering in (:physical, :conumber) ||
         throw(ArgumentError("ordering must be :physical or :conumber"))

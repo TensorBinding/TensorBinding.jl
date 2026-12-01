@@ -169,3 +169,48 @@ on the same `Qubit` sites.
 Modules = [TensorBinding]
 Pages   = ["position_spaces/KBonacci.jl"]
 ```
+
+
+## Anti-mirror bit order
+
+The binary 2D register orders its sites as the y bits, then the x bits, both from the most
+significant, with the auxiliary sites (spin, Nambu, layer, sublattice) at one end. The
+anti-mirror layout keeps every cell and permutes the sites: the y bits from the most to the
+least significant, then the auxiliary sites (fused into one site when there are several),
+then the x bits from the least to the most significant. The finest bits of both axes meet at
+the centre next to the auxiliary index, so every bond except the centre ones separates the
+coarsest bits of one axis from the rest. For a ground-state projector or another function of
+H the bonds are markedly smaller than in the binary order and MPO products correspondingly
+cheaper; a short-range H and on-site potentials are no worse.
+
+`to_antimirror` converts an MPO, an MPS or a `TBHamiltonian` by adjacent swaps with the
+orthogonality centre following them, exact up to its cutoff (a relative weight at the
+precision floor of the package's MPO sums by default; pass the working cutoff when
+converting a truncated operator back), and `from_antimirror` converts back. Terms the
+package builds in its own order (an on-site potential, a hopping) are brought over the same
+way and added in the layout. States, matrix elements and the diagonal are read in cell labels
+(`n = ix + iy·2^Lx`) with `antimirror_state`, `antimirror_element` and
+`antimirror_diagonal`; `antimirror_diagonal_mpo` builds a diagonal term from values.
+
+```julia
+H = get_Hamiltonian("honeycomb", 1.0; L=12, Lx=6, Ly=6)
+add_onsite!(H, 1.0; sublat=1); add_onsite!(H, -1.0; sublat=2)      # h-BN-like mass
+lay = TensorBinding.AntiMirrorLayout(H)
+W   = to_antimirror(H.mpo, lay)
+ρ0  = TensorBinding.purification_initial_guess(W, 4.0, lay.sites; cutoff=1e-10)
+ρ   = mcweeny_purify(ρ0; cutoff=1e-10, maxdim=400)
+occ = antimirror_diagonal(lay, ρ)       # 2^12 × 2: occupation of each cell and sublattice
+```
+
+A `TBHamiltonian` in the layout (`to_antimirror(H)`, position space `AntiMirrorSpace`) works
+with the layout-agnostic MPO algebra (KPM moments, `mcweeny_purify`, `sp2_purify`,
+`get_density`, DMRG bounds, Krylov solves) and with position probes when it has no auxiliary
+site. The APIs that
+read cell labels off the binary site order (label-based builders and mutators, probes with
+auxiliary values, block readouts, QFT bands, the mean-field loops, RPA) refuse it with an
+`ArgumentError`; bring the operator back with `from_antimirror` for those.
+
+```@autodocs
+Modules = [TensorBinding]
+Pages   = ["position_spaces/BitOrder.jl"]
+```

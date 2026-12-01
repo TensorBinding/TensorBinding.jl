@@ -5,6 +5,27 @@ reading of semantic versioning: before 1.0, a change in the minor number (0.1 �
 is breaking, and a change in the last number (0.1.0 → 0.1.1) adds features or fixes
 bugs without breaking the API.
 
+## Unreleased
+
+### Added
+
+- **The anti-mirror bit order of 2D registers** (`position_spaces/BitOrder.jl`): the y bits
+  from the most to the least significant, the auxiliary sites in the middle (fused into one
+  site when there are several), the x bits from the least to the most significant.
+  `AntiMirrorLayout` describes it; `to_antimirror` / `from_antimirror` convert an MPO, an MPS
+  or a `TBHamiltonian` by adjacent swaps, exact up to their cutoff (`permute_mpo_sites`, the
+  orthogonality centre following the swaps); `antimirror_state`, `antimirror_element`,
+  `antimirror_diagonal`, `antimirror_diagonal_mpo` and `antimirror_identity` work in cell
+  labels. For projectors and functions of H the bonds are markedly smaller and products
+  cheaper than in the binary order. Opt-in: nothing changes for Hamiltonians in the binary
+  order.
+- **`AntiMirrorSpace`**, the position space of a `TBHamiltonian` in that layout, and the
+  guard `_require_binary_site_order`, which only spaces that permute the sites trip: the
+  label-based builders and mutators, probes with auxiliary values, block readouts, QFT, RPA
+  and the mean-field loops refuse such a Hamiltonian instead of reading scrambled labels.
+  The purifications (`mcweeny_purify`, `sp2_purify`, `get_density`,
+  `purification_initial_guess`) accept it.
+
 ## [0.2.2] — 2026-11-18
 
 This release keeps the v0.2 API. It adds solvers for one probe or one column at a time

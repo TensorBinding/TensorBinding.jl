@@ -106,6 +106,9 @@ include("exports.jl")
 
 include("fibonacci.jl")
 include("fibonacci_sampling.jl")
+
+# The anti-mirror bit order of 2D registers (position_spaces/BitOrder.jl).
+include("antimirror_layout.jl")
 include("metallic_mean.jl")
 include("kbonacci.jl")
 include("kpm_moment_columns.jl")

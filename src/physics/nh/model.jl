@@ -309,6 +309,7 @@ function loss_profile_mpo(H::TBHamiltonian, f;
                           Lx=nothing,
                           type = Float64,
                           space::Symbol = :full)
+    _require_binary_site_order(H, "loss_profile_mpo")
     if space === :full
         _nh_fullspace_diagonal_mpo(H, f; Lx=Lx, type=type)
     elseif space === :position

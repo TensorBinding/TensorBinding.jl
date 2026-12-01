@@ -347,7 +347,7 @@ end
 
 function purification_initial_guess(H::TBHamiltonian; ϵF::Real=0.0,
                                     maxdim::Int=40, cutoff::Float64=1e-8)
-    _require_binary_position_space(H, "purification_initial_guess")
+    _require_all_cells(H, "purification_initial_guess")
     _ensure_scale!(H)
     return _linear_density_guess(H.mpo, MPO(H.sites, "Id"); ϵF=ϵF, center=H.center,
                                  scale=H.scale, maxdim=maxdim, cutoff=cutoff)
@@ -385,7 +385,7 @@ function mcweeny_purify(H::TBHamiltonian;
                         cutoff::Float64 = 1e-8,
                         tol::Float64    = 1e-5,
                         verbose::Bool   = false)
-    _require_binary_position_space(H, "mcweeny_purify")
+    _require_all_cells(H, "mcweeny_purify")
     ρ0 = purification_initial_guess(H; ϵF=ϵF, maxdim=maxdim, cutoff=cutoff)
     ρ  = mcweeny_purify(ρ0; maxiters=maxiters, maxdim=maxdim, cutoff=cutoff,
                             tol=tol, verbose=verbose)
@@ -410,7 +410,7 @@ function sp2_purify(H::TBHamiltonian;
                     cutoff::Float64 = 1e-8,
                     tol::Float64    = 1e-5,
                     verbose::Bool   = false)
-    _require_binary_position_space(H, "sp2_purify")
+    _require_all_cells(H, "sp2_purify")
     ρ0 = purification_initial_guess(H; maxdim=maxdim, cutoff=cutoff)
     ρ  = sp2_purify(ρ0, Nel; maxiters=maxiters, maxdim=maxdim, cutoff=cutoff,
                               tol=tol, verbose=verbose)
@@ -473,7 +473,7 @@ function get_density(H::TBHamiltonian;
                      tol::Float64     = 1e-5,
                      verbose::Bool    = false)
 
-    method === :kpm || _require_binary_position_space(H, "get_density(method=:$method)")
+    method === :kpm || _require_all_cells(H, "get_density(method=:$method)")
     method in (:mcweeny, :sp2, :kpm) ||
         error("Unknown method: $method. Choose :mcweeny, :sp2, or :kpm")
 
