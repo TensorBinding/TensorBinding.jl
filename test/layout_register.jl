@@ -89,7 +89,7 @@ end
     @test_throws ArgumentError (Hl.nambu_s = nothing)
     @test_throws ArgumentError TB.TBHamiltonian(Hl; spin_s = nothing)
     @test Hl.layer_s === nothing                       # absent factors read as in v0.2
-    @test occursin("layout: anti-mirror (fused nambu×spin)", sprint(show, Hl))
+    @test occursin("layout: anti-mirror, fused nambu×spin", sprint(show, Hl))
     @test !occursin("layout", sprint(show, H))
 end
 
@@ -108,7 +108,7 @@ end
     add_spin!(Hc); add_superconductivity!(Hc, 0.2)
     Hch = TB.to_layout(Hc, :auto)
     @test TB.site_layout(Hch) === TB.ChainLayout() && TB._is_binary_order(Hch)
-    @test Hch.sites[end-1:end] == [Hc.nambu_s, Hc.spin_s] && Hch.aux_side === :post
+    @test Hch.sites[end-1:end] == [Hc.spin_s, Hc.nambu_s] && Hch.aux_side === :post   # Nambu outermost
     @test length(TB._pos_sites(Hch)) == 4
     @test isclose(labmat(Hch), labmat(Hc))
 end
@@ -312,9 +312,228 @@ end
         @test TB.has_aux(TB.aux_block(Hl, :spin => (1, 1)), :nambu)
         @test TB.to_layout(Hl, :binary).aux === H.aux
         @test occursin("TBHamiltonian", sprint(show, Hl))
+        # a read made by the package's source throws, also through broadcast and a
+        # comprehension (Base and generator frames are skipped up to the src frame)
+        src = joinpath(pkgdir(TensorBinding), "src", "core", "_virtual_aux_read_check.jl")
+        include_string(TensorBinding, """
+            _vr_read1(H) = H.spin_s
+            _vr_read2(H) = getproperty.(Ref(H), (:spin_s, :nambu_s))
+            _vr_read3(H) = [getproperty(H, f) for f in (:spin_s,)]
+            _vr_write(H) = (H.spin_s = nothing)
+            """, src)
+        @test_throws ErrorException Base.invokelatest(TB._vr_read1, H)   # defined just now
+        @test_throws ErrorException Base.invokelatest(TB._vr_read2, H)
+        @test_throws ErrorException Base.invokelatest(TB._vr_read3, H)
+        @test_throws ErrorException Base.invokelatest(TB._vr_write, deepcopy(H))
     finally
         TB._AUX_FIELD_READS[] = old
     end
+end
+
+# ------------------------------------------------------------------------------------
+# The checks added after the review of A1: models with none or one factor, the unfused
+# anti-mirror layout, the v0.2 kernels on the chain layout, reductions as MPOs on common
+# sites, references independent of _label_matrix, the state form of to_layout, the
+# interaction kernels, element types, aux_embed edge cases, argument checks.
+# ------------------------------------------------------------------------------------
+
+# the dense partial trace over factor k of a label matrix (index (n, a_1, …, a_m), n fastest)
+function dense_ptrace(A, N, qs, k)
+    m = length(qs)
+    T = reshape(A, N, qs..., N, qs...)
+    rest = [i for i in 1:m if i != k]
+    Q = isempty(rest) ? 1 : prod(qs[rest])
+    out = zeros(eltype(A), N * Q, N * Q)
+    for I in CartesianIndices(T)
+        t = Tuple(I)
+        t[1 + k] == t[m + 2 + k] || continue
+        r = 1 + (t[1] - 1) + N * (isempty(rest) ? 0 : (LinearIndices(Tuple(qs[rest]))[t[1 .+ rest]...] - 1))
+        c = 1 + (t[m + 2] - 1) + N * (isempty(rest) ? 0 : (LinearIndices(Tuple(qs[rest]))[t[m + 2 .+ rest]...] - 1))
+        out[r, c] += T[I]
+    end
+    return out
+end
+
+@testset "position-only and one-factor Hamiltonians in the anti-mirror layout" begin
+    # no factor: the probes of the LDOS go through physical_site_state (review finding 1)
+    H = get_Hamiltonian("square_2d", 1.0; L = 5, Lx = 3)
+    add_onsite!(H, collect(range(-0.6, 0.4; length = 32)))
+    H.scale = 5.0
+    Ha = TB.to_layout(H, :antimirror)
+    @test Ha.sites != H.sites && TB.site_layout(Ha) isa TB.AntiMirrorLayout
+    for x in (1, 2, 13, 32)
+        @test TB._label_vector(TB.physical_site_state(Ha, x), Ha.aux, TB._position_bits(Ha)) ≈
+              TB._label_vector(TB.physical_site_state(H, x), H.aux, TB._position_bits(H)) atol = 1e-14
+    end
+    # exact recursions (32 sites: no truncation at this cutoff and bond cap), so the two
+    # layouts agree to rounding; at the default cutoff they differ at its level (1e-6 here)
+    ω = [-1.0, 0.3]
+    kw = (; cutoff = 1e-14, maxdim = 400)
+    for mode in (:mps, :mpo)
+        @test TensorBinding.get_ldos_spatial(Ha, 16, ω; mode, kw...) ≈
+              TensorBinding.get_ldos_spatial(H, 16, ω; mode, kw...) atol = 1e-10
+    end
+    @test TensorBinding.get_ldos_online(Ha, 16, 2, ω; kw...) ≈
+          TensorBinding.get_ldos_online(H, 16, 2, ω; kw...) atol = 1e-10
+    # one factor: it keeps its own site, at the centre
+    Hh = get_Hamiltonian("honeycomb", 1.0; L = 5, Lx = 3)
+    Hhl = TB.to_layout(Hh, :auto)
+    @test Hhl.aux.fused === nothing && Hhl.sublattice_s === Hh.sublattice_s
+    @test findfirst(==(Hh.sublattice_s), Hhl.sites) == Hh.L - Hh.Lx + 1
+    @test isclose(labmat(Hhl), labmat(Hh))
+    @test isclose(labmat(TB.aux_block(Hhl, :sublattice => (1, 2))),
+                  labmat(TB._project_aux_block(Hh.mpo, Hh.sublattice_s, 1, 2), TB.AuxRegister(),
+                         pos_bits(Hh)))
+    @test TB.to_layout(Hhl, :binary).sites == Hh.sites
+end
+
+@testset "the unfused anti-mirror layout (fuse = false)" begin
+    H = MODELS[7][2]()                                  # BdG × spin × sublattice, :post
+    lay = TB.AntiMirrorLayout(H; fuse = false, order = :canonical)
+    Hs = TB.to_layout(H, lay)
+    @test Hs.aux.fused === nothing && length(Hs.sites) == H.L + 3
+    @test isclose(labmat(Hs), labmat(H))
+    bits = pos_bits(H)
+    reg′ = without(H.aux, :spin)
+    @test isclose(labmat(TB.aux_block(Hs, :spin => (2, 1))),
+                  labmat(TB._project_aux_block(H.mpo, H.spin_s, 2, 1), reg′, bits))
+    W = get_Hamiltonian("square_2d", 0.7; L = H.L, Lx = H.Lx, ref_sites = TB._pos_sites(H)).mpo
+    ref = TB._lift_to_aux_sites(H, W, Dict{Index, Any}(H.nambu_s => σz, H.sublattice_s => σx))
+    @test isclose(labmat(Hs, TB.aux_embed(TB.to_layout(W, H, Hs), Hs, :nambu => σz,
+                                          :sublattice => σx)), labmat(H, ref))
+    Hb = TB.to_layout(Hs, :binary)
+    @test Hb.sites == H.sites && isclose(labmat(Hb), labmat(H))
+end
+
+@testset "the v0.2 kernels on the chain layout (review finding 2)" begin
+    for position in (:pre, :post)
+        Hc = get_Hamiltonian("chain_1d", 1.0; L = 4)
+        add_zeeman!(Hc, 0.3; direction = :x, position)
+        add_superconductivity!(Hc, 0.2; position)
+        Hc.scale = 3.0
+        Hch = TB.to_layout(Hc, :chain)
+        @test Hch.sites[end] == Hc.nambu_s                  # Nambu outermost, at the end
+        aux(Hx) = TB._aux_projection(Hx; autoenable = false, nambu_proj = true, spin_proj = true)
+        refs = collect(TB._project_aux_sectors(Hc.mpo, aux(Hc)))
+        got = collect(TB._project_aux_sectors(Hch.mpo, aux(Hch)))
+        @test length(got) == length(refs)
+        for ((a, _), (b, _)) in zip(refs, got)
+            @test isclose(labmat(b, TB.AuxRegister(), pos_bits(Hch)),
+                          labmat(a, TB.AuxRegister(), pos_bits(Hc)))
+        end
+        ω = [-0.7, 0.4]
+        kw = (; cutoff = 1e-14, maxdim = 400)
+        for mode in (:mpo, :mps)
+            @test TensorBinding.get_ldos_spatial(Hch, 16, ω; mode, kw...) ≈
+                  TensorBinding.get_ldos_spatial(Hc, 16, ω; mode, kw...) atol = 1e-10
+        end
+        # a factor added in the chain layout goes after the others
+        Hs = get_Hamiltonian("ssh_sublattice", (t = 1.0, d = 0.3); L = 3)
+        Hsc = TB.to_layout(Hs, :chain)
+        add_spin!(Hsc)
+        @test Hsc.sites[end] == Hsc.spin_s && Hsc.sites[end-1] == Hsc.sublattice_s
+        @test_throws ArgumentError add_zeeman!(deepcopy(Hsc), 0.1; position = :pre)
+    end
+end
+
+@testset "reductions on common sites, and independent references: $name" for (name, build) in MODELS[[1, 5, 7, 10]]
+    H = build()
+    Hl = TB.to_layout(H, :auto)
+    fs = factors(H)
+    qs = [TB.aux_dim(H, f) for f in fs]
+    A = labmat(H)
+    for (k, f) in enumerate(fs)
+        # the sum of the diagonal blocks equals the trace, as MPOs on the same sites
+        blocks = [TB.aux_block(Hl.mpo, Hl, f => (a, a)) for a in 1:qs[k]]
+        T = TB.aux_trace(Hl.mpo, Hl, f)
+        @test all(TB._chain_sites(b) == TB._chain_sites(T) for b in blocks)
+        S = foldl((x, y) -> +(x, y; alg = "directsum"), blocks)
+        @test norm(S - T) <= 1e-10 * max(1.0, norm(T))   # the Nambu trace of a BdG H is 0
+        # against a dense partial trace of the label matrix
+        Hred = TB.aux_trace(Hl, f)
+        @test isclose(labmat(Hred), dense_ptrace(A, H.N, qs, k))
+    end
+    # matrix elements against inner products of v0.2 probes (_ldos_make_psi0)
+    getv(σ, f) = σ[findfirst(==(f), (:nambu, :spin, :layer, :sublattice))]
+    lin(n, σ) = 1 + n + H.N * sum((getv(σ, f) - 1) * prod(qs[1:k-1]; init = 1) for (k, f) in enumerate(fs))
+    # the last value of every factor present (1 for an absent one), and all ones
+    σs = [Tuple(TB.has_aux(H, f) ? TB.aux_dim(H, f) : 1 for f in (:nambu, :spin, :layer, :sublattice)),
+          (1, 1, 1, 1)]
+    for (x, σ) in ((1, σs[2]), (6, σs[1])), (y, τ) in ((2, σs[2]), (6, σs[1]), (5, σs[1]))
+        ψx, ψy = TB._ldos_make_psi0(H, x, σ...), TB._ldos_make_psi0(H, y, τ...)
+        @test inner(ψx', H.mpo, ψy) ≈ A[lin(x - 1, σ), lin(y - 1, τ)] atol = 1e-12
+    end
+end
+
+@testset "to_layout of states, kernels and fields; unfuse of an operator" begin
+    H = MODELS[7][2]()
+    K = TB.get_diagonal_mpo(H.L, TB._pos_sites(H), Float64[0.1i for i in 1:H.N])
+    Hk = TB.TBHamiltonian(H; interaction_mpo = K, scale = 3.3, center = 0.2)
+    Hl = TB.to_layout(Hk, :auto)
+    @test Hl.scale == 3.3 && Hl.center == 0.2 && Hl.Lx == H.Lx && Hl.aux_side === H.aux_side
+    reg0 = TB.AuxRegister()
+    @test TB._chain_sites(Hl.interaction_mpo) == [s for s in Hl.sites if !(s in TB.auxiliary_sites(Hl))]
+    @test isclose(labmat(Hl.interaction_mpo, reg0, TB._position_bits(Hl)), labmat(K, reg0, pos_bits(H)))
+    Hb = TB.to_layout(Hl, :binary)
+    @test TB._chain_sites(Hb.interaction_mpo) == TB._pos_sites(H)
+    @test isclose(labmat(Hb.interaction_mpo, reg0, pos_bits(H)), labmat(K, reg0, pos_bits(H)))
+    # a state both ways
+    ψ = TB.layout_state(H, 5; aux = (nambu = 2, spin = [0.6, 0.8], sublattice = 1))
+    ψl = TB.to_layout(ψ, H, Hl)
+    @test TB._label_vector(ψl, Hl.aux, TB._position_bits(Hl)) ≈ TB._label_vector(ψ, H.aux, pos_bits(H)) atol = 1e-14
+    ψb = TB.to_layout(ψl, Hl, H)
+    @test TB._chain_sites(ψb) == H.sites
+    @test abs(inner(ψb, ψ)) ≈ 1 atol = 1e-12
+    # an operator other than H.mpo unfused alongside its Hamiltonian
+    O = TB.aux_operator(Hl, :spin => σx, :sublattice => σz)
+    Hu = TB.unfuse(Hl)
+    @test TB._chain_sites(TB.unfuse(O, Hl)) == Hu.sites
+    @test isclose(labmat(Hu, TB.unfuse(O, Hl)), labmat(Hl, O))
+    # a position-only term from label order to the chain order (to_layout(W, H))
+    @test isclose(labmat(TB.to_layout(K, Hl), reg0, TB._position_bits(Hl)), labmat(K, reg0, pos_bits(H)))
+    # the same layout again is a no-op, also for an equal copy
+    Hd = deepcopy(Hl)
+    @test TB.to_layout(Hd, TB.site_layout(Hl)) === Hd
+end
+
+@testset "element types, aux_embed edge cases, argument checks" begin
+    # a real model keeps real tensors in both layouts
+    H = MODELS[5][2]()                                   # bilayer: layer × sublattice
+    Hl = TB.to_layout(H, :auto)
+    isreal_mpo(W) = all(t -> eltype(t) <: Real, W)
+    if isreal_mpo(H.mpo)
+        @test isreal_mpo(Hl.mpo)
+        @test isreal_mpo(TB.aux_block(Hl.mpo, Hl, :layer => (1, 2)))
+        @test isreal_mpo(TB.aux_block(H.mpo, H, :layer => (1, 2)))
+        @test isreal_mpo(TB.aux_trace(Hl.mpo, Hl, :sublattice))
+    end
+    # aux_embed of a term without link indices, and of a zero factor matrix
+    Hq = MODELS[1][2]()
+    Hql = TB.to_layout(Hq, :auto)
+    pos = [s for s in Hql.sites if !(s in TB.auxiliary_sites(Hql))]
+    Wid = MPO([op("Id", s) for s in pos])
+    @test isclose(labmat(Hql, TB.aux_embed(Wid, Hql, :spin => σz)),
+                  labmat(Hql, TB.aux_operator(Hql, :spin => σz)))
+    @test norm(labmat(Hql, TB.aux_embed(Wid, Hql, :spin => zeros(2, 2)))) == 0
+    @test isclose(labmat(Hql, TB.aux_embed(Wid, Hql, :spin => [1 0; 0 -1])),
+                  labmat(Hql, TB.aux_operator(Hql, :spin => σz)))  # an Int matrix
+    # argument checks
+    @test_throws ArgumentError TB.aux_block(Hql.mpo, Hql, :spin => 1)
+    @test_throws ArgumentError TB.aux_blocks(Hql.mpo, Hql, :spin; sectors = (nambu = 1,))
+    @test_throws ArgumentError TB.TBHamiltonian(Hql; sites = Hql.sites)
+    @test TB.TBHamiltonian(Hql; sites = Hql.sites, aux = Hql.aux).sites == Hql.sites
+    Hf = get_Hamiltonian("fibonacci", (A = 1.0, B = 0.5); L = 5)
+    @test_throws ArgumentError TB.position_sites(Hf)
+    # antimirror_diagonal columns follow lay.aux, as antimirror_state does
+    Hh = get_Hamiltonian("honeycomb", 1.0; L = 4, Lx = 2)
+    add_zeeman!(Hh, 0.2; direction = :x)                 # [pos…, sublattice, spin]
+    lay = TB.AntiMirrorLayout(Hh; order = :canonical)    # fused (spin, sublattice)
+    Wl = TB.to_antimirror(Hh.mpo, lay)
+    D = TB.antimirror_diagonal(lay, Wl)
+    for n in (0, 7), a1 in 1:2, a2 in 1:2               # lay.aux = [sublattice, spin]
+        @test D[n + 1, 2(a1 - 1) + a2] ≈ TB.antimirror_element(lay, Wl, (n, (a1, a2)), (n, (a1, a2))) atol = 1e-12
+    end
+    @test TB.antimirror_diagonal(lay, TB.antimirror_diagonal_mpo(lay, real.(D))) ≈ real.(D) atol = 1e-12
 end
 
 end # testset

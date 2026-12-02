@@ -17,21 +17,22 @@
 #
 # Contents by section:
 #   1. site roles: which cell-label bit or which factor each site carries (_position_bits,
-#      _site_roles), the derived indices of a reduced register (_derived_index)
-#   2. labels, states and elements: position_sites, aux_sites, aux_state, layout_state,
+#      _site_roles); a factor's own Index after a reduction or unfusing comes from the
+#      register (`slot_sites`), a re-fused site from _derived_index (core/Register.jl)
+#   2. labels, states and elements: position_sites, auxiliary_sites, aux_state, layout_state,
 #      layout_element, the dense label views (_label_diagonal, _label_matrix),
 #      layout_diagonal, layout_diagonal_mpo
 #   3. operators on factors: aux_operator, aux_embed (primitive 1)
 #   4. blocks of an operator: aux_block, aux_blocks, aux_trace (primitives 2–4)
 #   5. aux_expectation, unfuse (primitives 7, 8)
 #
-# Main entry points: position_sites, aux_sites, aux_state, layout_state, layout_element,
+# Main entry points: position_sites, auxiliary_sites, aux_state, layout_state, layout_element,
 # layout_diagonal, layout_diagonal_mpo, aux_operator, aux_embed, aux_block, aux_blocks,
 # aux_trace, aux_expectation, unfuse.
 #
-# Depends on: Register (AuxRegister, _reg_*), TBSystem (TBHamiltonian, site_layout,
-# has_aux), Utils (_mpo_site_pair); the AntiMirrorLayout methods of _position_bits and
-# _factor_original_index are in position_spaces/BitOrder.jl*.
+# Depends on: Register (AuxRegister, _reg_*, _derived_index), TBSystem (TBHamiltonian,
+# site_layout, has_aux), Utils (_mpo_site_pair); the AntiMirrorLayout method of
+# _position_bits is in position_spaces/BitOrder.jl*.
 
 # ============================================================
 # 1. Site roles
@@ -45,8 +46,14 @@ struct _SiteRole
     factor::Symbol        # :own only
 end
 
-# Site => bit k of the cell label, for the position sites of H (any layout).
-_position_bits(H::TBHamiltonian) = _position_bits(site_layout(H), H)
+# Site => bit k of the cell label, for the position sites of H (any layout). Labels of every
+# cell of the register: a projected position space (Fibonacci, …) has none here.
+function _position_bits(H::TBHamiltonian)
+    _is_binary_position_space(H) ||
+        throw(ArgumentError("cell labels in a site layout need every cell of the register; " *
+                            "$(nameof(typeof(H.position_space))) is a projected space"))
+    return _position_bits(site_layout(H), H)
+end
 
 # Binary and chain layouts: the position sites, in chain order, are the bits of n from the
 # most significant down (in 2D the y bits, then the x bits).
@@ -99,28 +106,6 @@ function _check_chain(W, H::TBHamiltonian, what::AbstractString)
     return nothing
 end
 
-# The tags of a factor's own site.
-_factor_tags(f::Symbol) = f === :nambu ? "Nambu" : f === :spin ? "Spin" :
-                          f === :layer ? "Layer" : "Sublattice"
-
-# An Index derived from `parent` deterministically (the same `key` gives the same Index),
-# so that reducing an operator and reducing its Hamiltonian give matching sites.
-function _derived_index(parent::Index, key, d::Integer, tagstr::AbstractString)
-    idv = hash((ITensors.id(parent), key))
-    return Index(idv, d, ITensors.Neither, TagSet(tagstr), 0)
-end
-
-# The own Index that factor f gets when a reduction leaves it alone on the fused site: the
-# factor's Index before fusing when the layout recorded it (position_spaces/BitOrder.jl),
-# a derived one otherwise.
-_factor_original_index(::AbstractSiteLayout, f::Symbol) = nothing
-
-function _own_index_after_fusion(lay::AbstractSiteLayout, fused::Index, f::Symbol, q::Integer)
-    s = _factor_original_index(lay, f)
-    s === nothing || return s
-    return _derived_index(fused, (:own, f), q, _factor_tags(f))
-end
-
 # ============================================================
 # 2. Labels, states and elements
 # ============================================================
@@ -143,12 +128,12 @@ function position_sites(H::TBHamiltonian, axis::Symbol = :all)
 end
 
 """
-    aux_sites(H) -> Vector{Index}
+    auxiliary_sites(H) -> Vector{Index}
 
 The auxiliary sites of `H` in chain order: the own sites of the factors and the fused
 site, if any.
 """
-function aux_sites(H::TBHamiltonian)
+function auxiliary_sites(H::TBHamiltonian)
     auxset = Set(_reg_sites(getfield(H, :aux)))
     return Index[s for s in H.sites if s in auxset]
 end
@@ -448,12 +433,11 @@ function _aux_site_matrices(reg::AuxRegister, mats::AbstractDict{Symbol})
     return out
 end
 
+# The one-site operator M on (s', s), dense (an all-zero M is a valid term), in a floating
+# element type (Int and Bool matrices are promoted).
 function _site_operator(s::Index, M::AbstractMatrix)
-    Op = ITensor(eltype(M), s', s)
-    for j in axes(M, 2), i in axes(M, 1)
-        iszero(M[i, j]) || (Op[s' => i, s => j] = M[i, j])
-    end
-    return Op
+    T = float(eltype(M))
+    return ITensor(Matrix{T}(M), s', s)
 end
 
 """
@@ -488,7 +472,7 @@ end
 
 The position-space operator `W` times the auxiliary block `M` on the named factors (the
 identity on the others): `W ⊗ M` on the sites of `H`. `W` is an MPO on the position sites
-of `H` in their chain order (`[s for s in H.sites if !(s in aux_sites(H))]`); each
+of `H` in their chain order (`[s for s in H.sites if !(s in auxiliary_sites(H))]`); each
 auxiliary site is inserted where `H` has it, carrying `W`'s bond across it (at a chain end,
 a dimension-1 link). The adjoint of [`aux_block`](@ref); sums such as the BdG lift
 `τ_p ⊗ W + τ_h ⊗ (−W*)` are sums of such terms.
@@ -517,6 +501,11 @@ function aux_embed(W::MPO, H::TBHamiltonian, pairs::Pair{Symbol}...)
                 push!(out, Op * onehot(l => 1))
             else                                    # inside: carry the bond across
                 l = commonind(out[end], Wt[j])
+                if l === nothing                    # no bond at this cut: a dimension-1 one
+                    l = Index(1, "Link,aux")
+                    out[end] = out[end] * onehot(l => 1)
+                    Wt[j] = Wt[j] * onehot(l => 1)
+                end
                 lnew = sim(l)
                 push!(out, Op * delta(l, lnew))
                 Wt[j] = replaceind(Wt[j], l, lnew)
@@ -592,8 +581,10 @@ function _fused_value(a, q)
 end
 
 # Reduce the operator W on (sites, reg): factors in `fixed` set to (row, col), factors in
-# `traced` summed over their diagonal. Returns (W′, reg′). `lay` supplies the original
-# Index of a factor left alone on the fused site.
+# `traced` summed over their diagonal. Returns (W′, reg′). A factor left alone on the fused
+# site takes its own Index from the register (`slot_sites`); two or more kept factors get a
+# fused Index derived from the kept factors only, so that a block and a trace of the same
+# factor land on the same sites. `lay` is unused (kept for the callers).
 function _aux_reduce(W::MPO, reg::AuxRegister, lay::AbstractSiteLayout,
                      fixed::AbstractDict{Symbol}, traced::AbstractSet{Symbol})
     tensors = ITensor[W[i] for i in eachindex(W)]
@@ -627,9 +618,10 @@ function _aux_reduce(W::MPO, reg::AuxRegister, lay::AbstractSiteLayout,
             deleteat!(sites, p)
             newreg = AuxRegister(newreg.own, nothing, ())
         else
-            key = (Tuple(sort(collect(keys(fixed)))), Tuple(sort(collect(traced))))
-            out = length(keep) == 1 ?
-                _own_index_after_fusion(lay, reg.fused, keep[1][1], keep[1][2]) :
+            kept_sites = Tuple(reg.slot_sites[k] for (k, (f, _)) in enumerate(reg.slots)
+                               if !(haskey(fixed, f) || f in traced))
+            key = (:kept, Tuple(first.(keep)))
+            out = length(keep) == 1 ? only(kept_sites) :
                 _derived_index(reg.fused, key, prod(last.(keep)), "Qudit,Site,AuxFused")
             tensors[p] = tensors[p] * _fused_reduction(reg, fixed, traced, out)
             own = newreg.own
@@ -637,7 +629,7 @@ function _aux_reduce(W::MPO, reg::AuxRegister, lay::AbstractSiteLayout,
                 own = merge(own, NamedTuple{(keep[1][1],)}((out,)))
                 newreg = AuxRegister(own, nothing, ())
             else
-                newreg = AuxRegister(own, out, Tuple(f => q for (f, q) in keep))
+                newreg = AuxRegister(own, out, Tuple(f => q for (f, q) in keep), kept_sites)
             end
         end
     end
@@ -650,6 +642,8 @@ function _block_spec(reg::AuxRegister, pairs)
         _check_aux_factor(f)
         _reg_has(reg, f) || throw(ArgumentError("the Hamiltonian has no :$f factor"))
         haskey(fixed, f) && throw(ArgumentError("the factor :$f is given twice"))
+        (ab isa Tuple && length(ab) == 2 && all(x -> x isa Integer, ab)) ||
+            throw(ArgumentError("give the block of :$f as a pair (row, col), e.g. :$f => (1, 1)"))
         a, b = ab
         q = _reg_dim(reg, f)
         (1 <= a <= q && 1 <= b <= q) || throw(BoundsError(1:q, (a, b)))
@@ -736,6 +730,10 @@ function aux_blocks(W::MPO, H::TBHamiltonian, factors::Symbol...;
     for f in factors
         _reg_has(reg, f) || throw(ArgumentError("the Hamiltonian has no :$f factor"))
     end
+    for k in keys(sectors)
+        k in factors || throw(ArgumentError("`sectors` names :$k, which is not among the " *
+                                            "factors $(join(":" .* string.(factors), ", "))"))
+    end
     ranges = map(order) do f
         haskey(sectors, f) ? (sectors[f]:sectors[f]) : (1:_reg_dim(reg, f))
     end
@@ -777,25 +775,20 @@ Without a fused site, `W` (or `H`) is returned unchanged.
 function unfuse(W::Union{MPO, MPS}, H::TBHamiltonian; cutoff::Real = 1e-16, maxdim = nothing)
     _chain_sites(W) == H.sites ||
         throw(ArgumentError("unfuse: the operator must be on the sites of H, in their order"))
-    W2, _ = _unfuse(W, getfield(H, :aux), site_layout(H); cutoff, maxdim)
+    W2, _ = _unfuse(W, getfield(H, :aux); cutoff, maxdim)
     return W2
 end
 
 function unfuse(H::TBHamiltonian; cutoff::Real = 1e-16, maxdim = nothing)
     reg = getfield(H, :aux)
     reg.fused === nothing && return H
-    W2, reg2 = _unfuse(H.mpo, reg, site_layout(H); cutoff, maxdim)
+    W2, reg2 = _unfuse(H.mpo, reg; cutoff, maxdim)
     return TBHamiltonian(H; sites = _chain_sites(W2), mpo = W2, aux = reg2)
 end
 
-# The new own Index of each fused factor.
-_unfused_indices(reg::AuxRegister, lay::AbstractSiteLayout) =
-    Index[_own_index_after_fusion(lay, reg.fused, f, q) for (f, q) in reg.slots]
-
-function _unfuse(W::Union{MPO, MPS}, reg::AuxRegister, lay::AbstractSiteLayout;
-                 cutoff::Real, maxdim)
+function _unfuse(W::Union{MPO, MPS}, reg::AuxRegister; cutoff::Real, maxdim)
     reg.fused === nothing && return W, reg
-    news = _unfused_indices(reg, lay)
+    news = collect(Index, reg.slot_sites)       # each factor's own Index
     F = reg.fused
     q = [last(p) for p in reg.slots]
     # the fuser: (new_1, …, new_m) → fused, slot 1 slowest

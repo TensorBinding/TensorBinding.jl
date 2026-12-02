@@ -41,9 +41,10 @@ bugs without breaking the API.
   `aux_embed` (an operator on factors, alone or times a position-space term), `aux_block`,
   `aux_blocks` and `aux_trace` (blocks, sectors and partial traces), `aux_state`,
   `layout_state`, `layout_element`, `aux_expectation`, `layout_diagonal` and
-  `layout_diagonal_mpo` (in cell labels and factor values), `unfuse`. In the binary layout
-  every result is unchanged: the golden tests pass bit for bit. Test
-  `test/layout_register.jl`.
+  `layout_diagonal_mpo` (in cell labels and factor values), `unfuse`, and `to_layout(W, H)` for
+  a position-space term built in label order. In the binary layout every result is unchanged:
+  the golden tests pass, and the tensors of 50 Hamiltonians, projections and probes are
+  identical bit for bit to those of the previous commit. Test `test/layout_register.jl`.
 
 ### Changed
 
@@ -52,6 +53,14 @@ bugs without breaking the API.
   layout other than the binary and chain ones; the purifications accept every layout.
   `add_spin!`'s `position` defaults to `nothing`, which is `:pre` as before in the binary
   layout and `:post` in the chain layout, where `:pre` (in any aux mutator) is an error.
+- **The fields of `TBHamiltonian`.** The four fields `spin_s`, `nambu_s`, `layer_s` and
+  `sublattice_s` are gone, replaced by `aux` (and `layout` is new, the last field): the
+  properties `H.spin_s` etc. remain, but `getfield(H, :spin_s)` and `fieldnames(TBHamiltonian)`
+  no longer have them, the all-fields positional constructor takes `aux` and `layout` in their
+  place, `propertynames(H)` lists the fields and then the four names, and assigning something
+  other than an `Index` or `nothing` to one of them is a conversion error. The copy constructor
+  refuses new `sites` on a Hamiltonian in a non-binary layout unless `aux` or `layout` comes
+  with them.
 
 - **Warnings for 1D constructions on a 2D Hamiltonian.** p-wave pairing
   (`add_superconductivity!` on a spinless `H`, also through the `:swave` redirect), the

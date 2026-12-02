@@ -197,6 +197,14 @@ function TBHamiltonian(H::TBHamiltonian; kwargs...)
         (k in names || _is_aux_field(k)) ||
             throw(ArgumentError("TBHamiltonian has no field `$k`"))
     end
+    # New sites under a non-binary layout: the layout and the register describe the old ones,
+    # so the caller must say what the new sites are.
+    if haskey(kwargs, :sites) && !_binary_order_layout(getfield(H, :layout)) &&
+       !haskey(kwargs, :layout) && !haskey(kwargs, :aux)
+        throw(ArgumentError("TBHamiltonian(H; sites=…) on a Hamiltonian in the " *
+                            "$(_layout_name(getfield(H, :layout))) layout: pass `aux` (the " *
+                            "register of the new sites) or `layout` as well"))
+    end
     empty_caches = (_tn_cache=nothing, _tn_mps_cache=nothing, _tn_Ncheb=0,
                     _density_cache=nothing)
     vals = map(names) do f
@@ -269,6 +277,14 @@ function _set_aux_index!(H::TBHamiltonian, f::Symbol, s)
     return H
 end
 
+# The layout and the fused factors, for messages and show: "anti-mirror, fused nambu×spin".
+function _layout_label(H::TBHamiltonian)
+    reg = getfield(H, :aux)
+    name = _layout_name(getfield(H, :layout))
+    reg.fused === nothing && return name
+    return name * ", fused " * join(string.(_reg_fused_factors(reg)), "×")
+end
+
 # The v0.2 fields spin_s, nambu_s, layer_s, sublattice_s, emulated on the register. The
 # switch _AUX_FIELD_READS (core/Register.jl) decides what a read does besides.
 @inline function Base.getproperty(H::TBHamiltonian, name::Symbol)
@@ -333,6 +349,9 @@ function physical_site_state(::BinaryPositionSpace, H::TBHamiltonian, x::Integer
     1 <= x <= H.N || throw(BoundsError(1:H.N, x))
     length(H.sites) == H.L ||
         error("physical_site_state currently requires a position-only TBHamiltonian.")
+    # another site layout: the label's bits sit elsewhere on the chain (the probes of the
+    # LDOS, the online LDOS and the stochastic DOS are built here)
+    _binary_order_layout(getfield(H, :layout)) || return layout_state(H, x - 1)
     return binary_to_MPS(x - 1, H.L, H.sites)
 end
 
@@ -420,7 +439,9 @@ end
 function _require_all_cells(H::TBHamiltonian, api::AbstractString)
     _reorders_sites(H.position_space) && return nothing
     _is_binary_position_space(H) && return nothing
-    return _require_binary_position_space(H, api)
+    # a projected space, in any layout: the message of _require_binary_position_space
+    throw(ArgumentError("$api is not yet supported for $(typeof(H.position_space)); " *
+                        "the first projected-space release supports CPU KPM DOS/LDOS only."))
 end
 
 # ============================================================
@@ -1431,5 +1452,5 @@ function Base.show(io::IO, H::TBHamiltonian)
               "geometry: $geom_str | $tn_str")
     # the layout only when it is not the binary one, whose display is pinned by the goldens
     lay = getfield(H, :layout)
-    lay isa BinaryLayout || print(io, " | layout: $(_layout_name(lay))")
+    lay isa BinaryLayout || print(io, " | layout: $(_layout_label(H))")
 end

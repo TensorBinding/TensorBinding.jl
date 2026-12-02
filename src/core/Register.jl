@@ -91,22 +91,27 @@ _is_aux_field(name::Symbol) =
 
 """
     AuxRegister(; nambu=nothing, spin=nothing, layer=nothing, sublattice=nothing)
-    AuxRegister(own, fused, slots)
+    AuxRegister(own, fused, slots, slot_sites)
 
 The auxiliary factors of a `TBHamiltonian`. Each factor (`:nambu`, `:spin`, `:layer`,
 `:sublattice`) is absent, on a site of its own (`own`, its `Index`), or in a slot of the
 fused site `fused`, whose factors `slots` lists slowest first with their dimensions
 (`(:nambu => 2, :spin => 2)`: fused value `c = 2(a_nambu − 1) + a_spin`). A factor is never
-both. The keyword form registers own sites, stored as given (`BinaryLayout` keeps them
-verbatim). Immutable, built from tuples, so two registers with the same content are `===`.
+both. `slot_sites` gives, per slot, the `Index` that factor takes when it gets a site of its
+own again (unfusing, a reduction that leaves it alone, the binary order): its own site
+before it was fused, or a derived one. The keyword form registers own sites, stored as given
+(`BinaryLayout` keeps them verbatim). Immutable, built from tuples, so two registers with the
+same content are `===`.
 """
 struct AuxRegister
     own::NamedTuple{(:nambu, :spin, :layer, :sublattice)}
     fused::Union{Nothing, Index}
     slots::Tuple{Vararg{Pair{Symbol, Int}}}
+    slot_sites::Tuple{Vararg{Index}}
     function AuxRegister(own::NamedTuple{(:nambu, :spin, :layer, :sublattice)},
                          fused::Union{Nothing, Index},
-                         slots::Tuple{Vararg{Pair{Symbol, Int}}})
+                         slots::Tuple{Vararg{Pair{Symbol, Int}}},
+                         slot_sites::Tuple{Vararg{Index}})
         for v in own
             v === nothing || v isa Index ||
                 throw(ArgumentError("an auxiliary factor's site must be an Index or nothing, " *
@@ -124,12 +129,36 @@ struct AuxRegister
         fused === nothing || dim(fused) == prod(last.(slots)) ||
             throw(DimensionMismatch("the fused site has dimension $(dim(fused)), its slots " *
                                     "$(prod(last.(slots)))"))
-        return new(own, fused, slots)
+        length(slot_sites) == length(slots) &&
+            all(dim(s) == last(p) for (s, p) in zip(slot_sites, slots)) ||
+            throw(ArgumentError("give one own Index per slot, of the slot's dimension"))
+        return new(own, fused, slots, slot_sites)
     end
 end
 
+# Without `slot_sites`, each slot's own Index is derived from the fused one (deterministic).
+AuxRegister(own::NamedTuple, fused::Union{Nothing, Index}, slots::Tuple) =
+    AuxRegister(own, fused, slots,
+                fused === nothing ? () :
+                Tuple(_derived_own_index(fused, f, q) for (f, q) in slots))
+
 AuxRegister(; nambu = nothing, spin = nothing, layer = nothing, sublattice = nothing) =
     AuxRegister((; nambu, spin, layer, sublattice), nothing, ())
+
+# The tags of a factor's own site.
+_factor_tags(f::Symbol) = f === :nambu ? "Nambu" : f === :spin ? "Spin" :
+                          f === :layer ? "Layer" : "Sublattice"
+
+# An Index derived from `parent` deterministically (the same `key` gives the same Index), so
+# that the several terms of one operation, and an operator and its Hamiltonian, land on
+# matching sites. The id is a 64-bit hash of the parent's id and the key.
+function _derived_index(parent::Index, key, d::Integer, tagstr::AbstractString)
+    idv = hash((ITensors.id(parent), key))
+    return Index(idv, d, ITensors.Neither, TagSet(tagstr), 0)
+end
+
+_derived_own_index(fused::Index, f::Symbol, q::Integer) =
+    _derived_index(fused, (:own, f), q, _factor_tags(f))
 
 function _check_aux_factor(f::Symbol)
     f in _AUX_FACTORS && return f
@@ -138,7 +167,17 @@ function _check_aux_factor(f::Symbol)
 end
 
 # The own site of factor f (an Index or nothing).
-_reg_own(reg::AuxRegister, f::Symbol) = getfield(reg.own, _check_aux_factor(f))
+_reg_own(reg::AuxRegister, f::Symbol)::Union{Nothing, Index} =
+    getfield(reg.own, _check_aux_factor(f))
+
+# The Index factor f takes on a site of its own: its own site, else its slot's own Index.
+function _reg_own_index(reg::AuxRegister, f::Symbol)::Index
+    s = _reg_own(reg, f)
+    s === nothing || return s
+    k = _reg_slot(reg, f)
+    k === nothing && throw(ArgumentError("the register has no :$f factor"))
+    return reg.slot_sites[k]
+end
 
 # The slot of factor f in the fused site (1 = slowest), or nothing.
 function _reg_slot(reg::AuxRegister, f::Symbol)
@@ -152,7 +191,7 @@ end
 _reg_has(reg::AuxRegister, f::Symbol) =
     _reg_own(reg, f) !== nothing || _reg_slot(reg, f) !== nothing
 
-function _reg_dim(reg::AuxRegister, f::Symbol)
+function _reg_dim(reg::AuxRegister, f::Symbol)::Int
     s = _reg_own(reg, f)
     s === nothing || return dim(s)
     k = _reg_slot(reg, f)
@@ -178,7 +217,7 @@ function _reg_set_own(reg::AuxRegister, f::Symbol, s)
                             "$(join((":" * string(g) for g in _reg_fused_factors(reg) if g !== f), ", ")) " *
                             "into one site and has no site of its own to replace"))
     own = merge(reg.own, NamedTuple{(f,)}((s,)))
-    return AuxRegister(own, reg.fused, reg.slots)
+    return AuxRegister(own, reg.fused, reg.slots, reg.slot_sites)
 end
 
 # The sites of the register that are not position sites: the own sites and the fused site.
@@ -216,24 +255,32 @@ end
 #                   through the register), set by `TB_AUX_READS=throw` in the test harness.
 const _AUX_FIELD_READS = Ref(:allow)
 
-# The package's src directory, normalized for comparison with stack-frame file names.
-_src_dir_norm() = replace(lowercase(normpath(@__DIR__, "..")), '\\' => '/')
+# The package's src and test directories, normalized for comparison with stack-frame file
+# names.
+_norm_path(p) = replace(lowercase(normpath(p)), '\\' => '/')
+_dir_norm(p) = (d = _norm_path(p); endswith(d, "/") ? d : d * "/")
+_src_dir_norm() = _dir_norm(joinpath(@__DIR__, ".."))
+_test_dir_norm() = _dir_norm(joinpath(@__DIR__, "..", "..", "test"))
 
-# Throw when the read of `name` comes from the package's source (mode :throw_internal).
-# The first stack frame outside the read machinery is the reader.
+# Throw when the read of `name` comes from the package's source (mode :throw_internal). The
+# stack is scanned from the read outwards, past the read machinery and every frame that is
+# in neither the package's src nor its test folder (Base's broadcast, map and logging
+# frames, generator closures): the first src frame is an internal read (thrown), the first
+# test frame a read by a test (allowed). A read with neither on the stack (a script) is
+# allowed.
 function _check_internal_aux_read(name::Symbol)
-    src = _src_dir_norm()
+    src, tst = _src_dir_norm(), _test_dir_norm()
     machinery = (:_check_internal_aux_read, :_aux_field_access, :_aux_field_read,
                  :_aux_field_write, :getproperty, :setproperty!)
     for fr in stacktrace()
         fr.func in machinery && continue
-        file = replace(lowercase(String(fr.file)), '\\' => '/')
+        file = _norm_path(String(fr.file))
         if startswith(file, src)
             throw(ErrorException("internal read of the v0.2 field `$name` " *
                                  "at $(fr.file):$(fr.line) ($(fr.func)): use the register " *
                                  "(has_aux, aux_dim, _aux_index, the aux primitives)"))
         end
-        return nothing
+        startswith(file, tst) && return nothing
     end
     return nothing
 end
