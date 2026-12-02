@@ -37,13 +37,18 @@ using TensorBinding: TBHamiltonian, BinaryPositionSpace, FibonacciPositionSpace,
     @test Hf.aux_side === :post && Hf.Lx === 1 && Hf.position_space === space
     @test Hf.interaction_mpo === mpo && Hf.fock_mpo === mpo
 
-    # A builder's Hamiltonian is its own keyword reconstruction.
+    # A builder's Hamiltonian is its own keyword reconstruction, from the v0.2 names of the
+    # auxiliary indices (properties now, on the register) or from the register itself.
     Hc = get_Hamiltonian("ssh_sublattice", (t=1.0, d=0.5); L=3)
     kw = (:L, :N, :sites, :mpo, :geometry, :geometry_uc, :scale, :center, :spin_s,
           :nambu_s, :layer_s, :sublattice_s, :aux_side, :Lx, :position_space,
-          :interaction_mpo, :fock_mpo)
-    Hk = TBHamiltonian(; (f => getfield(Hc, f) for f in kw)...)
+          :interaction_mpo, :fock_mpo, :layout)
+    Hk = TBHamiltonian(; (f => getproperty(Hc, f) for f in kw)...)
     @test all(getfield(Hk, f) === getfield(Hc, f) for f in fieldnames(TBHamiltonian))
+    kw2 = (:L, :N, :sites, :mpo, :geometry, :geometry_uc, :scale, :center, :aux,
+           :aux_side, :Lx, :position_space, :interaction_mpo, :fock_mpo, :layout)
+    Hk2 = TBHamiltonian(; (f => getfield(Hc, f) for f in kw2)...)
+    @test all(getfield(Hk2, f) === getfield(Hc, f) for f in fieldnames(TBHamiltonian))
 
     # The positional overloads are gone; the all-fields constructor remains.
     @test_throws MethodError TBHamiltonian(3, 8, s, mpo, nothing, 2.0, 0.0,

@@ -71,12 +71,20 @@ Fields
                (`add_superconductivity!` then sets a bound scale again).
 - `center`   : spectral centre; `0.0` for particle-hole symmetric Hamiltonians.
 
-**Auxiliary DOF indices** (`nothing` until the corresponding `add_*!` is called)
-- `spin_s`       : dim-2 spin index (prepended by `add_spin!`)
-- `nambu_s`      : dim-2 Nambu index (prepended by `add_superconductivity!`)
-- `layer_s`      : dim-k layer index (set by bilayer/multilayer constructors)
-- `sublattice_s` : dim-k sublattice index (set by kagomé/Lieb/honeycomb/dice constructors)
+**Auxiliary factors** (none until the corresponding `add_*!` is called)
+- `aux`          : the `AuxRegister` of the auxiliary factors: Nambu (`add_superconductivity!`),
+                   spin (`add_spin!`), layer (bilayer/multilayer constructors), sublattice
+                   (kagomé/Lieb/honeycomb/dice constructors), each on a site of its own or
+                   in a slot of one fused site. Query it with `has_aux(H, :spin)` and
+                   `aux_dim(H, :spin)`. The v0.2 fields `spin_s`, `nambu_s`, `layer_s` and
+                   `sublattice_s` stay readable as properties: the factor's `Index`, or
+                   `nothing` when absent (an error for a fused factor, which has no `Index`
+                   of its own).
 - `aux_side`     : `:pre` or `:post` — position of the outermost aux index in `sites`
+
+**Site layout**
+- `layout`       : the order of the sites (`site_layout(H)`): `BinaryLayout()`, the order of
+                   v0.2, unless the Hamiltonian was built or converted in another one
 
 **Lazy caches** (emptied by the `add_*!` mutators through `_invalidate_cache!`, and when
 `mpo`, `sites`, `position_space`, or a different `scale` or `center` is assigned; editing
@@ -106,11 +114,8 @@ mutable struct TBHamiltonian
     geometry_uc :: Union{Nothing, Function}   # i -> Bravais pos; same for all sublattice atoms in a UC
     scale    :: Float64    # energy half-bandwidth; 0.0 = not yet determined (triggers lazy DMRG)
     center   :: Float64    # spectral center; 0.0 for symmetric spectra
-    # ---- auxiliary indices (nothing until add_spin!/add_superconductivity!) ----
-    spin_s        :: Union{Nothing, Index}
-    nambu_s       :: Union{Nothing, Index}
-    layer_s       :: Union{Nothing, Index}    # set by bilayer/multilayer constructors
-    sublattice_s  :: Union{Nothing, Index}    # set by the multi-atom lattice constructors
+    # ---- auxiliary factors (none until add_spin!/add_superconductivity!/a lattice builder) ----
+    aux      :: AuxRegister                   # replaces the v0.2 fields spin_s … sublattice_s
     aux_side :: Symbol                        # :pre (aux at front) or :post (aux at back)
     # ---- lazy caches (see "Lazy caches" above) ----
     _tn_cache      :: Union{Nothing, Vector{MPO}}   # MPO Chebyshev list (mode=:mpo)
@@ -122,20 +127,27 @@ mutable struct TBHamiltonian
     fock_mpo        :: Union{Nothing, MPO}
     Lx             :: Union{Nothing, Int}           # x-qubit count for 2D (Ly = L - Lx); nothing for 1D
     position_space :: AbstractPositionSpace
+    layout         :: AbstractSiteLayout            # the site order (core/Register.jl)
 end
 
 """
     TBHamiltonian(; L, N, sites, mpo, geometry=nothing, geometry_uc=nothing,
                   scale=0.0, center=0.0, spin_s=nothing, nambu_s=nothing,
-                  layer_s=nothing, sublattice_s=nothing, aux_side=:pre, Lx=nothing,
-                  position_space=BinaryPositionSpace(), interaction_mpo=nothing,
-                  fock_mpo=nothing) -> TBHamiltonian
+                  layer_s=nothing, sublattice_s=nothing, aux=nothing, aux_side=:pre,
+                  Lx=nothing, position_space=BinaryPositionSpace(),
+                  interaction_mpo=nothing, fock_mpo=nothing,
+                  layout=BinaryLayout()) -> TBHamiltonian
 
 Build a `TBHamiltonian` from its fields, by name. `L`, `N`, `sites` and `mpo` are
 required. Every other field defaults to "not set": no geometry, `scale = 0.0` (the KPM
-scale is then estimated by DMRG on first use), no auxiliary index, `aux_side = :pre`, no
-`Lx` (1D), the binary position space and no stored interaction. The lazy caches start
-empty. Values are converted to the field types, so `scale = 3` stores `3.0`.
+scale is then estimated by DMRG on first use), no auxiliary factor, `aux_side = :pre`, no
+`Lx` (1D), the binary position space, no stored interaction and the binary site layout.
+The lazy caches start empty. Values are converted to the field types, so `scale = 3`
+stores `3.0`.
+
+The auxiliary factors are given either as an `AuxRegister` (`aux`) or, as in v0.2, by the
+`Index` of each factor's own site (`spin_s`, `nambu_s`, `layer_s`, `sublattice_s`), which
+are registered as given; the two forms add up, a keyword index replacing that factor.
 
 The builders behind `get_Hamiltonian`, `lattice/` and `position_spaces/` construct their
 Hamiltonians this way. To change some fields of an existing Hamiltonian, use the copy
@@ -148,23 +160,31 @@ H = TBHamiltonian(; L=3, N=8, sites=s, mpo=kinetic_1d_nn(3, s), scale=2.5)
 """
 function TBHamiltonian(; L, N, sites, mpo, geometry=nothing, geometry_uc=nothing,
                        scale=0.0, center=0.0, spin_s=nothing, nambu_s=nothing,
-                       layer_s=nothing, sublattice_s=nothing, aux_side=:pre, Lx=nothing,
-                       position_space=BinaryPositionSpace(), interaction_mpo=nothing,
-                       fock_mpo=nothing)
+                       layer_s=nothing, sublattice_s=nothing, aux=nothing, aux_side=:pre,
+                       Lx=nothing, position_space=BinaryPositionSpace(),
+                       interaction_mpo=nothing, fock_mpo=nothing,
+                       layout=BinaryLayout())
+    reg = something(aux, AuxRegister())
+    for (f, s) in ((:spin, spin_s), (:nambu, nambu_s), (:layer, layer_s),
+                   (:sublattice, sublattice_s))
+        s === nothing || (reg = _reg_set_own(reg, f, s))
+    end
     return TBHamiltonian(L, N, sites, mpo, geometry, geometry_uc, scale, center,
-                         spin_s, nambu_s, layer_s, sublattice_s, aux_side,
+                         reg, aux_side,
                          nothing, nothing, 0, nothing,    # empty lazy caches
-                         interaction_mpo, fock_mpo, Lx, position_space)
+                         interaction_mpo, fock_mpo, Lx, position_space, layout)
 end
 
 """
     TBHamiltonian(H::TBHamiltonian; field=value, ...) -> TBHamiltonian
 
 Copy `H` field by field, replacing the fields named as keywords. Every other field,
-including `Lx`, `interaction_mpo`, `fock_mpo` and `position_space`, keeps the value
-from `H`; MPOs and index vectors are shared, not deep-copied. The lazy caches
+including `Lx`, `interaction_mpo`, `fock_mpo`, `position_space` and `layout`, keeps the
+value from `H`; MPOs and index vectors are shared, not deep-copied. The lazy caches
 (`_tn_cache`, `_tn_mps_cache`, `_tn_Ncheb`, `_density_cache`) start empty unless
-passed explicitly, since a copy usually carries a different operator.
+passed explicitly, since a copy usually carries a different operator. The v0.2 names
+`spin_s`, `nambu_s`, `layer_s` and `sublattice_s` set (or, with `nothing`, remove) the own
+site of that factor in the register, after `aux` if both are given.
 
 ```julia
 Hbdg = TBHamiltonian(H; sites=[nambu_s; spin_s; H.sites], mpo=bdg_mpo,
@@ -174,7 +194,8 @@ Hbdg = TBHamiltonian(H; sites=[nambu_s; spin_s; H.sites], mpo=bdg_mpo,
 function TBHamiltonian(H::TBHamiltonian; kwargs...)
     names = fieldnames(TBHamiltonian)
     for k in keys(kwargs)
-        k in names || throw(ArgumentError("TBHamiltonian has no field `$k`"))
+        (k in names || _is_aux_field(k)) ||
+            throw(ArgumentError("TBHamiltonian has no field `$k`"))
     end
     empty_caches = (_tn_cache=nothing, _tn_mps_cache=nothing, _tn_Ncheb=0,
                     _density_cache=nothing)
@@ -182,8 +203,98 @@ function TBHamiltonian(H::TBHamiltonian; kwargs...)
         haskey(kwargs, f)       ? kwargs[f] :
         haskey(empty_caches, f) ? empty_caches[f] : getfield(H, f)
     end
+    reg = vals[findfirst(==(:aux), names)]
+    for (k, f) in pairs(_AUX_FACTOR_OF_FIELD)
+        haskey(kwargs, k) && (reg = _reg_set_own(reg, f, kwargs[k]))
+    end
+    vals = map((f, v) -> f === :aux ? reg : v, names, vals)
     return TBHamiltonian(vals...)
 end
+
+# ------------------------------------------------------------
+# The auxiliary register and the site layout of a Hamiltonian
+# ------------------------------------------------------------
+
+"""
+    has_aux(H, factor) -> Bool
+
+Whether `H` carries the auxiliary factor `factor` (`:nambu`, `:spin`, `:layer` or
+`:sublattice`), on a site of its own or fused with others. Replaces the v0.2 idiom
+`H.spin_s !== nothing`, which cannot see a fused factor.
+"""
+has_aux(H::TBHamiltonian, f::Symbol) = _reg_has(getfield(H, :aux), f)
+
+"""
+    aux_dim(H, factor) -> Int
+
+The dimension of the auxiliary factor `factor` of `H` (2 for spin and Nambu, the number
+of layers or sublattices). Replaces `dim(H.spin_s)`, which needs the factor's own `Index`.
+An error when `H` does not carry the factor.
+"""
+aux_dim(H::TBHamiltonian, f::Symbol) = _reg_dim(getfield(H, :aux), f)
+
+"""
+    site_layout(H) -> AbstractSiteLayout
+
+The site layout of `H`: `BinaryLayout()` for the order of v0.2.
+"""
+site_layout(H::TBHamiltonian) = getfield(H, :layout)
+
+# The own site (Index) of factor f, or nothing when H does not carry it: the internal
+# replacement of the v0.2 field reads, with their semantics. A fused factor has no Index of
+# its own, so asking for one is an error, never a silent `nothing`.
+function _aux_index(H::TBHamiltonian, f::Symbol)
+    reg = getfield(H, :aux)
+    s = _reg_own(reg, f)
+    s === nothing && _reg_slot(reg, f) !== nothing && _fused_factor_error(H, f)
+    return s
+end
+
+@noinline function _fused_factor_error(H::TBHamiltonian, f::Symbol)
+    reg = getfield(H, :aux)
+    others = [":" * string(g) for g in _reg_fused_factors(reg) if g !== f]
+    throw(ArgumentError("the :$f factor of this Hamiltonian is fused with " *
+                        "$(join(others, ", ")) into one site (layout " *
+                        "$(_layout_name(getfield(H, :layout)))) and has no Index of its own " *
+                        "(the v0.2 field `$(_AUX_FIELD[f])`). Use has_aux(H, :$f) and " *
+                        "aux_dim(H, :$f), the register primitives (aux_block, aux_trace, " *
+                        "aux_embed, aux_operator, aux_state, layout_diagonal), or " *
+                        "to_layout(H, :binary) for the separate sites of v0.2."))
+end
+
+# Replace the own site of factor f (an Index or nothing): the internal replacement of the
+# v0.2 field assignments `H.spin_s = s`.
+function _set_aux_index!(H::TBHamiltonian, f::Symbol, s)
+    setfield!(H, :aux, _reg_set_own(getfield(H, :aux), f, s))
+    return H
+end
+
+# The v0.2 fields spin_s, nambu_s, layer_s, sublattice_s, emulated on the register. The
+# switch _AUX_FIELD_READS (core/Register.jl) decides what a read does besides.
+@inline function Base.getproperty(H::TBHamiltonian, name::Symbol)
+    _is_aux_field(name) && return _aux_field_read(H, name)
+    return getfield(H, name)
+end
+
+@noinline function _aux_field_read(H::TBHamiltonian, name::Symbol)
+    mode = _AUX_FIELD_READS[]
+    mode === :allow || _aux_field_access(name, mode)
+    return _aux_index(H, _AUX_FACTOR_OF_FIELD[name])
+end
+
+function _aux_field_access(name::Symbol, mode::Symbol)
+    if mode === :throw_internal
+        _check_internal_aux_read(name)
+    elseif mode === :warn
+        f = _AUX_FACTOR_OF_FIELD[name]
+        _depwarn_once("`H.$name` is deprecated: use has_aux(H, :$f) and aux_dim(H, :$f), " *
+                      "or the register primitives for an operator on the factor", name)
+    end
+    return nothing
+end
+
+Base.propertynames(H::TBHamiltonian, private::Bool = false) =
+    (fieldnames(TBHamiltonian)..., :spin_s, :nambu_s, :layer_s, :sublattice_s)
 
 # ============================================================
 # 3. Position-space interface
@@ -263,7 +374,8 @@ end
 _is_binary_position_space(H::TBHamiltonian) = H.position_space isa BinaryPositionSpace
 
 function _require_binary_position_space(H::TBHamiltonian, api::AbstractString)
-    _is_binary_position_space(H) && return nothing
+    _is_binary_position_space(H) && _binary_order_layout(H.layout) && return nothing
+    _binary_order_layout(H.layout) || _layout_order_error(H, api)
     _reorders_sites(H.position_space) &&
         throw(ArgumentError("$api is not supported for $(nameof(typeof(H.position_space))), " *
                             "whose sites are permuted; bring the Hamiltonian back with " *
@@ -279,18 +391,35 @@ end
 # QFT, mean-field loops). Those call _require_binary_site_order, which only such spaces trip.
 _reorders_sites(::AbstractPositionSpace) = false
 
+# The guard predicate: the sites are in the binary order (position bits most significant
+# first, auxiliary sites at the ends), so labels can be read off it. Both guards test it: a
+# position space that permutes the sites fails it, and so does a site layout other than
+# the binary and chain ones.
+_is_binary_order(H::TBHamiltonian) =
+    !_reorders_sites(H.position_space) && _binary_order_layout(H.layout)
+
 function _require_binary_site_order(H::TBHamiltonian, api::AbstractString)
-    _reorders_sites(H.position_space) || return nothing
+    _is_binary_order(H) && return nothing
+    _binary_order_layout(H.layout) || _layout_order_error(H, api)
     throw(ArgumentError("$api reads cell labels off the binary site order, which " *
                         "$(nameof(typeof(H.position_space))) permutes; bring the operator " *
                         "back with from_antimirror, or use the layout tools of " *
                         "position_spaces/BitOrder.jl."))
 end
 
+@noinline function _layout_order_error(H::TBHamiltonian, api::AbstractString)
+    throw(ArgumentError("$api reads cell labels off the binary site order, and this " *
+                        "Hamiltonian is in the $(_layout_name(H.layout)) layout; bring it " *
+                        "back with to_layout(H, :binary), or use the layout tools " *
+                        "(layout_state, layout_element, layout_diagonal)."))
+end
+
 # APIs that need every cell of the register but not its site order (the purifications on
-# MPO(H.sites, "Id")): the binary space and the spaces that only permute the sites pass.
+# MPO(H.sites, "Id")): the binary space and the spaces that only permute the sites pass,
+# in any site layout.
 function _require_all_cells(H::TBHamiltonian, api::AbstractString)
     _reorders_sites(H.position_space) && return nothing
+    _is_binary_position_space(H) && return nothing
     return _require_binary_position_space(H, api)
 end
 
@@ -332,12 +461,23 @@ end
 # place is not seen. Up to v0.1.1 an assignment kept every cache, so later calls answered
 # for the old operator or window.
 function Base.setproperty!(H::TBHamiltonian, name::Symbol, x)
+    _is_aux_field(name) && return _aux_field_write(H, name, x)
     v = convert(fieldtype(TBHamiltonian, name), x)
     if name === :mpo || name === :sites || name === :position_space ||
        ((name === :scale || name === :center) && !isequal(getfield(H, name), v))
         _drop_caches!(H)
     end
     return setfield!(H, name, v)
+end
+
+# `H.spin_s = s` and the other three v0.2 fields: the own site of the factor in the
+# register (as in v0.2, the caches are kept).
+@noinline function _aux_field_write(H::TBHamiltonian, name::Symbol, x)
+    mode = _AUX_FIELD_READS[]
+    mode === :allow || _aux_field_access(name, mode)
+    s = x === nothing ? nothing : convert(Index, x)
+    _set_aux_index!(H, _AUX_FACTOR_OF_FIELD[name], s)
+    return s
 end
 
 # The order N of a cached Chebyshev list T_0 … T_N (`_tn_cache` or `_tn_mps_cache`):
@@ -871,8 +1011,8 @@ function add_hopping!(H::TBHamiltonian, f;
         (!isnothing(sublat) || !isnothing(sublat_from) || !isnothing(sublat_to)) &&
             error("add_hopping! sublat keywords are not supported for 2D Hamiltonians; use add_hopping_2D! directly.")
         # add_hopping_2D! would ask for lattice=/geometry= keywords that add_hopping! lacks
-        (H.layer_s !== nothing && H.geometry === nothing &&
-         H.spin_s === nothing && H.nambu_s === nothing) &&
+        (has_aux(H, :layer) && H.geometry === nothing &&
+         !has_aux(H, :spin) && !has_aux(H, :nambu)) &&
             error("add_hopping! cannot be used on a layered Hamiltonian without a geometry " *
                   "(the plain and twisted layered builders leave H.geometry unset). Call " *
                   "add_hopping_2D!(H, f; Lx=H.Lx, Ly=H.L - H.Lx, nn, layer, " *
@@ -883,20 +1023,20 @@ function add_hopping!(H::TBHamiltonian, f;
     any_sublat_kw = !isnothing(sublat) || !isnothing(sublat_from)
 
     if any_sublat_kw
-        isnothing(H.sublattice_s) &&
+        !has_aux(H, :sublattice) &&
             error("add_hopping! with sublat/sublat_from requires H.sublattice_s to be set.")
-        (H.spin_s !== nothing || H.nambu_s !== nothing || H.layer_s !== nothing) &&
+        (has_aux(H, :spin) || has_aux(H, :nambu) || has_aux(H, :layer)) &&
             error("add_hopping! with sublattice keywords must be called before add_spin!/add_superconductivity!.")
     else
-        H.spin_s === nothing && H.nambu_s === nothing &&
-            H.layer_s === nothing && H.sublattice_s === nothing ||
+        !has_aux(H, :spin) && !has_aux(H, :nambu) &&
+            !has_aux(H, :layer) && !has_aux(H, :sublattice) ||
             error("add_hopping! must be called before add_spin!/add_superconductivity! " *
                   "and cannot be used on layered or sublattice Hamiltonians. " *
                   "Use sublat= or sublat_from/sublat_to= for sublattice-specific hoppings.")
     end
 
     pos_s = _pos_sites(H)
-    sl_s  = H.sublattice_s
+    sl_s  = _aux_index(H, :sublattice)
     cut   = _mpo_cutoff(tol, _cutoff_dim(H), "add_hopping!")
     apkw  = isempty(apply_kwargs) ? (; cutoff=cut, maxdim=maxdim) : apply_kwargs
     bc === nothing || (boundary = Symbol(bc))
@@ -1021,28 +1161,28 @@ function add_onsite!(H::TBHamiltonian, f; layer=nothing, sublat=nothing,
                      Lx=nothing, tol=nothing, maxdim=nothing, check::Bool=false)
     _require_binary_position_space(H, "add_onsite!")
     cut = _mpo_cutoff(tol, _cutoff_dim(H), "add_onsite!")
-    if H.layer_s !== nothing
-        (H.spin_s === nothing && H.nambu_s === nothing) ||
+    if has_aux(H, :layer)
+        (!has_aux(H, :spin) && !has_aux(H, :nambu)) ||
             error("Layered add_onsite! currently supports layer/position/sublattice Hamiltonians only.")
 
         pos_s = _pos_sites(H)
-        term_sites = H.sublattice_s === nothing ? pos_s : [pos_s; H.sublattice_s]
-        zero_mpo = H.sublattice_s === nothing ?
+        term_sites = !has_aux(H, :sublattice) ? pos_s : [pos_s; _aux_index(H, :sublattice)]
+        zero_mpo = !has_aux(H, :sublattice) ?
             0.0 * MPO(pos_s, "Id") :
-            0.0 * postpend_op(MPO(pos_s, "Id"), H.sublattice_s,
-                               Matrix{Float64}(I, dim(H.sublattice_s), dim(H.sublattice_s)))
+            0.0 * postpend_op(MPO(pos_s, "Id"), _aux_index(H, :sublattice),
+                               Matrix{Float64}(I, aux_dim(H, :sublattice), aux_dim(H, :sublattice)))
 
-        layers = _resolve_layer_selection(H.layer_s, layer)
+        layers = _resolve_layer_selection(_aux_index(H, :layer), layer)
         f isa Number && iszero(f) && return _add_zero_onsite!(H, sublat)
         H_layered_term = nothing
         for ell in layers
             H_pos = TBHamiltonian(H; sites=term_sites, mpo=copy(zero_mpo),
                                   scale=0.0, center=0.0,
                                   spin_s=nothing, nambu_s=nothing, layer_s=nothing,
-                                  sublattice_s=H.sublattice_s, aux_side=:post)
+                                  sublattice_s=_aux_index(H, :sublattice), aux_side=:post)
             add_onsite!(H_pos, f; layer=nothing, sublat=sublat,
                         Lx=Lx, tol=tol, maxdim=maxdim, check=check)
-            term = prepend_layer_projector(H_pos.mpo, H.layer_s, ell)
+            term = prepend_layer_projector(H_pos.mpo, _aux_index(H, :layer), ell)
             H_layered_term = H_layered_term === nothing ? term :
                 +(H_layered_term, term; cutoff=cut)
         end
@@ -1085,7 +1225,7 @@ function add_onsite!(H::TBHamiltonian, f; layer=nothing, sublat=nothing,
 
     # On a BdG Hamiltonian a complex value is rejected with the error of a complex vector
     # (below), before the real-valued QTCI build would stop on it with an InexactError.
-    bdg = H.nambu_s !== nothing
+    bdg = has_aux(H, :nambu)
     bdg && fkind === :scalar && !isreal(f) && error(_BDG_COMPLEX_ONSITE_MSG)
     val = bdg ? (v -> isreal(v) ? v : error(_BDG_COMPLEX_ONSITE_MSG)) : identity
 
@@ -1099,23 +1239,23 @@ function add_onsite!(H::TBHamiltonian, f; layer=nothing, sublat=nothing,
         get_diagonal_mpo(L, pos_s, i -> (n = round(Int, i) - 1; val(f(n % Nx, n ÷ Nx))); check=check)
     end
 
-    if H.spin_s !== nothing || H.nambu_s !== nothing
+    if has_aux(H, :spin) || has_aux(H, :nambu)
         # Spinful or BdG: the identity on the spin, τ_z ⊗ V on the Nambu index (the hole
         # block −V* of _nambu_normal_block, −V for a real V), the sublattice matrix below on
         # a sublattice index, each on the side H.sites puts it. Up to v0.2.0 the term was
         # added on the position (and sublattice) sites only, which threw.
         ops = Dict{Index,Any}()
-        if H.sublattice_s !== nothing
-            n = dim(H.sublattice_s)
-            ops[H.sublattice_s] = isnothing(sublat) ? Matrix{Float64}(I, n, n) :
+        if has_aux(H, :sublattice)
+            n = aux_dim(H, :sublattice)
+            ops[_aux_index(H, :sublattice)] = isnothing(sublat) ? Matrix{Float64}(I, n, n) :
                 (proj = zeros(Float64, n, n); proj[sublat, sublat] = 1.0; proj)
         elseif !isnothing(sublat)
             error("add_onsite! with sublat=$sublat requires H.sublattice_s to be set.")
         end
-        (H.nambu_s === nothing || _mpo_is_real(diag_mpo)) || error(_BDG_COMPLEX_ONSITE_MSG)
+        (!has_aux(H, :nambu) || _mpo_is_real(diag_mpo)) || error(_BDG_COMPLEX_ONSITE_MSG)
         new_term = _lift_normal_term(H, diag_mpo, ops; cutoff=cut)
-    elseif H.sublattice_s !== nothing
-        sl_s  = H.sublattice_s
+    elseif has_aux(H, :sublattice)
+        sl_s  = _aux_index(H, :sublattice)
         n     = dim(sl_s)
         sl_pos = findfirst(==(sl_s), H.sites)
 
@@ -1129,7 +1269,7 @@ function add_onsite!(H::TBHamiltonian, f; layer=nothing, sublat=nothing,
                    postpend_op(diag_mpo, sl_s, mat) :
                    prepend_op(diag_mpo, sl_s, mat)
     elseif !isnothing(sublat)
-        isnothing(H.sublattice_s) &&
+        !has_aux(H, :sublattice) &&
             error("add_onsite! with sublat=$sublat requires H.sublattice_s to be set.")
     else
         new_term = diag_mpo
@@ -1150,7 +1290,7 @@ const _BDG_COMPLEX_ONSITE_MSG =
 # "maxsamplevalue is zero!"), so H.mpo is left as it is; the `sublat` check and the cache
 # invalidation are those of any other add_onsite! call.
 function _add_zero_onsite!(H::TBHamiltonian, sublat)
-    (isnothing(sublat) || H.sublattice_s !== nothing) ||
+    (isnothing(sublat) || has_aux(H, :sublattice)) ||
         error("add_onsite! with sublat=$sublat requires H.sublattice_s to be set.")
     _invalidate_cache!(H)
     return H
@@ -1171,10 +1311,10 @@ function _pos_sites(H::TBHamiltonian)
     # every caller builds or reads label-based terms in the binary order
     _require_binary_site_order(H, "an operator built from cell labels")
     aux = Index[]
-    isnothing(H.spin_s)       || push!(aux, H.spin_s)
-    isnothing(H.nambu_s)      || push!(aux, H.nambu_s)
-    isnothing(H.layer_s)      || push!(aux, H.layer_s)
-    isnothing(H.sublattice_s) || push!(aux, H.sublattice_s)
+    !has_aux(H, :spin)       || push!(aux, _aux_index(H, :spin))
+    !has_aux(H, :nambu)      || push!(aux, _aux_index(H, :nambu))
+    !has_aux(H, :layer)      || push!(aux, _aux_index(H, :layer))
+    !has_aux(H, :sublattice) || push!(aux, _aux_index(H, :sublattice))
     aux_set = Set(aux)
     return filter(s -> s ∉ aux_set, H.sites)
 end
@@ -1212,8 +1352,8 @@ end
 # indices can also bring a one-particle model to 2L sites (a spinful L = 1 chain).
 _is_exciton_register(H::TBHamiltonian) =
     !_reorders_sites(H.position_space) && length(H.sites) == 2 * H.L &&
-    H.layer_s === nothing && H.sublattice_s === nothing &&
-    H.spin_s  === nothing && H.nambu_s      === nothing
+    !has_aux(H, :layer) && !has_aux(H, :sublattice) &&
+    !has_aux(H, :spin) && !has_aux(H, :nambu)
 
 
 # ============================================================
@@ -1277,10 +1417,10 @@ function Base.show(io::IO, H::TBHamiltonian)
     geom_str = isnothing(H.geometry) ? "no geometry" :
                "$(H.N) sites, $(length(H.geometry(1)))D"
     aux_str  = ""
-    H.layer_s       !== nothing && (aux_str *= " +$(ITensors.dim(H.layer_s))layers")
-    H.sublattice_s  !== nothing && (aux_str *= " +$(ITensors.dim(H.sublattice_s))sublattices")
-    H.spin_s  !== nothing && (aux_str *= " +spin")
-    H.nambu_s !== nothing && (aux_str *= " +BdG")
+    has_aux(H, :layer) && (aux_str *= " +$(aux_dim(H, :layer))layers")
+    has_aux(H, :sublattice) && (aux_str *= " +$(aux_dim(H, :sublattice))sublattices")
+    has_aux(H, :spin) && (aux_str *= " +spin")
+    has_aux(H, :nambu) && (aux_str *= " +BdG")
     is_exc = _is_exciton_register(H)
     N_str = is_exc ? "N=$(H.N) [exciton, D=$(H.N^2)]" : "N=$(H.N)$(aux_str)"
     sc_str = H.scale == 0.0 ? "scale=auto" :
@@ -1289,4 +1429,7 @@ function Base.show(io::IO, H::TBHamiltonian)
     print(io, "TBHamiltonian | L=$(H.L), $N_str, $sc_str, " *
               "maxlinkdim=$(ITensorMPS.maxlinkdim(H.mpo)) | " *
               "geometry: $geom_str | $tn_str")
+    # the layout only when it is not the binary one, whose display is pinned by the goldens
+    lay = getfield(H, :layout)
+    lay isa BinaryLayout || print(io, " | layout: $(_layout_name(lay))")
 end

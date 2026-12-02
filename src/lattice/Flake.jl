@@ -203,7 +203,7 @@ function mask_hamiltonian(H::TBHamiltonian, sdf;
                           maxdim::Int  = 200,
                           cutoff::Real = 1e-8)
     _require_binary_site_order(H, "mask_hamiltonian")
-    H.spin_s === nothing && H.nambu_s === nothing && H.layer_s === nothing ||
+    !has_aux(H, :spin) && !has_aux(H, :nambu) && !has_aux(H, :layer) ||
         error("mask_hamiltonian: call before add_spin!, add_superconductivity!, " *
               "or bilayer construction (auxiliary indices not yet supported).")
     isnothing(H.geometry) &&
@@ -212,7 +212,7 @@ function mask_hamiltonian(H::TBHamiltonian, sdf;
 
     L     = H.L
     N     = H.N
-    sub   = H.sublattice_s
+    sub   = _aux_index(H, :sublattice)
 
     # Logistic sigmoid with numerical clamp
     _sig(x) = 1 / (1 + exp(-clamp(x, -500.0, 500.0)))

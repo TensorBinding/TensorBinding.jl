@@ -190,7 +190,7 @@ function get_rpa_susceptibility(H::TBHamiltonian, MPOV::MPO, ω::Real;
         Π         = get_bubble_mpo(H, H, ω; bubble_kw...)
         out_sites = H.sites
     elseif mode == :magnetic
-        H.spin_s === nothing &&
+        !has_aux(H, :spin) &&
             error("get_rpa_susceptibility: mode=:magnetic requires a spinful H (call add_spin!(H) first)")
         H_up      = _project_spin_sector(H, 1)
         H_dn      = _project_spin_sector(H, 2)
@@ -301,14 +301,14 @@ function get_rpa_susceptibility_column(H::TBHamiltonian, MPOV::MPO, ω::Real,
         "get_rpa_susceptibility_column: pass `eta` or `η`, not both"))
     (fermi === nothing || !haskey(kwargs, :ϵF)) || throw(ArgumentError(
         "get_rpa_susceptibility_column: pass `fermi` or `ϵF`, not both"))
-    mode == :magnetic && H.spin_s === nothing &&
+    mode == :magnetic && !has_aux(H, :spin) &&
         error("get_rpa_susceptibility_column: mode=:magnetic requires a spinful H (call add_spin!(H) first)")
     # the column index, before any bubble work (Π₀ lives on H.sites without the spin
     # index for :magnetic)
     if j isa Integer
         j isa Bool && throw(ArgumentError(
             "get_rpa_susceptibility_column: the column index j is an integer or an MPS, got a Bool"))
-        n_out = mode == :magnetic ? round(Int, _site_space_dim(H.sites) / dim(H.spin_s)) :
+        n_out = mode == :magnetic ? round(Int, _site_space_dim(H.sites) / aux_dim(H, :spin)) :
                                     round(Int, _site_space_dim(H.sites))
         1 <= j <= n_out || throw(BoundsError(1:n_out, j))
     end
@@ -319,7 +319,7 @@ function get_rpa_susceptibility_column(H::TBHamiltonian, MPOV::MPO, ω::Real,
         Π         = get_bubble_mpo(H, H, ω; bubble_kw...)
         out_sites = H.sites
     elseif mode == :magnetic
-        H.spin_s === nothing &&
+        !has_aux(H, :spin) &&
             error("get_rpa_susceptibility_column: mode=:magnetic requires a spinful H (call add_spin!(H) first)")
         H_up      = _project_spin_sector(H, 1)
         H_dn      = _project_spin_sector(H, 2)
@@ -551,7 +551,7 @@ function get_rpa_susceptibility_wynn(H::TBHamiltonian, MPOV::MPO,
 
     mode ∈ (:charge, :magnetic) ||
         error("get_rpa_susceptibility_wynn: unknown mode=$mode. Choose :charge or :magnetic")
-    mode == :magnetic && H.spin_s === nothing &&
+    mode == :magnetic && !has_aux(H, :spin) &&
         error("get_rpa_susceptibility_wynn: mode=:magnetic requires a spinful H (call add_spin!(H) first)")
 
     bubble_kw = (; ϵF, P_method, GF_method, Ncheb, maxdim, cutoff,
@@ -591,7 +591,7 @@ Errors if `H.spin_s === nothing`.  All `get_bubble_mpo` keyword arguments
 are accepted and forwarded.
 """
 function get_magnon_bubble(H::TBHamiltonian, ω::Real; kwargs...)
-    H.spin_s === nothing &&
+    !has_aux(H, :spin) &&
         error("get_magnon_bubble: H is not spinful — call add_spin!(H) first")
     H_up = _project_spin_sector(H, 1)
     H_dn = _project_spin_sector(H, 2)
@@ -627,7 +627,7 @@ function get_magnon_susceptibility(H::TBHamiltonian, MPOV::MPO, ω::Real;
                                    rpa_residual_warn::Real  = 1e-2,
                                    return_info::Bool        = false,
                                    kwargs...)
-    H.spin_s === nothing &&
+    !has_aux(H, :spin) &&
         error("get_magnon_susceptibility: H is not spinful — call add_spin!(H) first")
     H_up = _project_spin_sector(H, 1)
     H_dn = _project_spin_sector(H, 2)
@@ -664,7 +664,7 @@ function get_magnon_susceptibility_wynn(H::TBHamiltonian, MPOV::MPO,
                                          cutoff_apply::Real = 1e-8,
                                          verbose::Bool      = false,
                                          kwargs...)
-    H.spin_s === nothing &&
+    !has_aux(H, :spin) &&
         error("get_magnon_susceptibility_wynn: H is not spinful — call add_spin!(H) first")
 
     H_up = _project_spin_sector(H, 1)

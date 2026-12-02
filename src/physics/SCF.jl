@@ -333,7 +333,7 @@ function _bdg_from_pairing(H0::TBHamiltonian, delta_mps::MPS;
                                maxdim::Int=100,
                                cutoff::Real=1e-8)
     H0_work = H0
-    if H0_work.spin_s === nothing
+    if !has_aux(H0_work, :spin)
         H0_work = deepcopy(H0)
         add_spin!(H0_work; cutoff=cutoff, maxdim=maxdim)
     end
@@ -347,7 +347,7 @@ function _bdg_from_pairing(H0::TBHamiltonian, delta_mps::MPS;
     hartree_dn === nothing || (Hkin_dn = +(Hkin_dn, hartree_dn; maxdim=maxdim, cutoff=cutoff))
 
     H_pair = mps_to_diagonal_mpo(delta_mps, sites)
-    spin_s = H0_work.spin_s
+    spin_s = _aux_index(H0_work, :spin)
     nambu_s = nambu_index()
     Hbdg_mpo = bdg_spin_hamiltonian(Hkin_up, Hkin_dn, H_pair, spin_s, nambu_s;
                                     cutoff=cutoff)
@@ -371,12 +371,12 @@ projected onto the spin-singlet tensor `(i sigma_y)`.
 function swave_anomalous_profile(density_mpo::MPO, Hbdg::TBHamiltonian;
                                      maxdim::Int=100,
                                      cutoff::Real=1e-8)
-    Hbdg.nambu_s === nothing && error("swave_anomalous_profile requires a BdG Hamiltonian.")
-    Hbdg.spin_s === nothing && error("swave_anomalous_profile requires a spinful BdG Hamiltonian.")
+    !has_aux(Hbdg, :nambu) && error("swave_anomalous_profile requires a BdG Hamiltonian.")
+    !has_aux(Hbdg, :spin) && error("swave_anomalous_profile requires a spinful BdG Hamiltonian.")
 
-    ph = _project_aux_block(density_mpo, Hbdg.nambu_s, 1, 2; tag="Nambu")
-    f_ud = _project_aux_block(ph, Hbdg.spin_s, 1, 2; tag="Spin")
-    f_du = _project_aux_block(ph, Hbdg.spin_s, 2, 1; tag="Spin")
+    ph = _project_aux_block(density_mpo, _aux_index(Hbdg, :nambu), 1, 2; tag="Nambu")
+    f_ud = _project_aux_block(ph, _aux_index(Hbdg, :spin), 1, 2; tag="Spin")
+    f_du = _project_aux_block(ph, _aux_index(Hbdg, :spin), 2, 1; tag="Spin")
     singlet = +(0.5 * f_ud, -0.5 * f_du; maxdim=maxdim, cutoff=cutoff)
     ITensorMPS.truncate!(singlet; maxdim=maxdim, cutoff=cutoff)
     return extract_diagonal_to_mps(singlet)
@@ -395,21 +395,21 @@ function swave_normal_profiles(density_mpo::MPO, Hbdg::TBHamiltonian;
                                    mode::Symbol=:particle,
                                    maxdim::Int=100,
                                    cutoff::Real=1e-8)
-    Hbdg.nambu_s === nothing && error("swave_normal_profiles requires a BdG Hamiltonian.")
-    Hbdg.spin_s === nothing && error("swave_normal_profiles requires a spinful BdG Hamiltonian.")
+    !has_aux(Hbdg, :nambu) && error("swave_normal_profiles requires a BdG Hamiltonian.")
+    !has_aux(Hbdg, :spin) && error("swave_normal_profiles requires a spinful BdG Hamiltonian.")
 
     if mode === :particle
-        block = _project_aux_block(density_mpo, Hbdg.nambu_s, 1, 1; tag="Nambu")
+        block = _project_aux_block(density_mpo, _aux_index(Hbdg, :nambu), 1, 1; tag="Nambu")
         rho_mode = :direct
     elseif mode === :hole_complement
-        block = _project_aux_block(density_mpo, Hbdg.nambu_s, 2, 2; tag="Nambu")
+        block = _project_aux_block(density_mpo, _aux_index(Hbdg, :nambu), 2, 2; tag="Nambu")
         rho_mode = :complement
     else
         error("Unsupported s-wave normal density mode :$mode. Use :particle or :hole_complement.")
     end
 
-    rho_up_mpo = _project_aux_block(block, Hbdg.spin_s, 1, 1; tag="Spin")
-    rho_dn_mpo = _project_aux_block(block, Hbdg.spin_s, 2, 2; tag="Spin")
+    rho_up_mpo = _project_aux_block(block, _aux_index(Hbdg, :spin), 1, 1; tag="Spin")
+    rho_dn_mpo = _project_aux_block(block, _aux_index(Hbdg, :spin), 2, 2; tag="Spin")
     ITensorMPS.truncate!(rho_up_mpo; maxdim=maxdim, cutoff=cutoff)
     ITensorMPS.truncate!(rho_dn_mpo; maxdim=maxdim, cutoff=cutoff)
     return density_profile_from_dm(rho_up_mpo, Hbdg.sites[3:end]; mode=rho_mode),
@@ -440,7 +440,7 @@ function _triplet_equalspin_bdg(H0::TBHamiltonian, delta_up::MPS, delta_dn::MPS;
                                     maxdim::Int=100,
                                     cutoff::Real=1e-8)
     H0_work = H0
-    if H0_work.spin_s === nothing
+    if !has_aux(H0_work, :spin)
         H0_work = deepcopy(H0)
         add_spin!(H0_work; cutoff=cutoff, maxdim=maxdim)
     end
@@ -458,7 +458,7 @@ function _triplet_equalspin_bdg(H0::TBHamiltonian, delta_up::MPS, delta_dn::MPS;
     P_up_adj = swapprime(dag(P_up), 0, 1)
     P_dn_adj = swapprime(dag(P_dn), 0, 1)
 
-    spin_s = H0_work.spin_s
+    spin_s = _aux_index(H0_work, :spin)
     nambu_s = nambu_index()
     # particle block Hkin, hole block −Hkin* (τ_z ⊗ Hkin for a real Hkin, as up to v0.2.0
     # for every Hkin; see _nambu_normal_block)
@@ -502,12 +502,12 @@ function pwave_equalspin_anomalous_profiles(density_mpo::MPO, Hbdg::TBHamiltonia
                                                 distance::Integer=1,
                                                 maxdim::Int=100,
                                                 cutoff::Real=1e-8)
-    Hbdg.nambu_s === nothing && error("pwave_equalspin_anomalous_profiles requires a BdG Hamiltonian.")
-    Hbdg.spin_s === nothing && error("pwave_equalspin_anomalous_profiles requires a spinful BdG Hamiltonian.")
+    !has_aux(Hbdg, :nambu) && error("pwave_equalspin_anomalous_profiles requires a BdG Hamiltonian.")
+    !has_aux(Hbdg, :spin) && error("pwave_equalspin_anomalous_profiles requires a spinful BdG Hamiltonian.")
 
-    ph = _project_aux_block(density_mpo, Hbdg.nambu_s, 1, 2; tag="Nambu")
-    f_up_mpo = _project_aux_block(ph, Hbdg.spin_s, 1, 1; tag="Spin")
-    f_dn_mpo = _project_aux_block(ph, Hbdg.spin_s, 2, 2; tag="Spin")
+    ph = _project_aux_block(density_mpo, _aux_index(Hbdg, :nambu), 1, 2; tag="Nambu")
+    f_up_mpo = _project_aux_block(ph, _aux_index(Hbdg, :spin), 1, 1; tag="Spin")
+    f_dn_mpo = _project_aux_block(ph, _aux_index(Hbdg, :spin), 2, 2; tag="Spin")
     sites = Hbdg.sites[3:end]
     return _pwave_bond_profile(f_up_mpo, sites, distance;
                                    maxdim=maxdim, cutoff=cutoff),
@@ -841,7 +841,7 @@ function scf_swave_superconducting(H0::TBHamiltonian, g::Number;
                                    purif_tol::Real = 1e-6,
                                    verbose::Bool = true)
     _require_binary_site_order(H0, "scf_swave_superconducting")
-    H_base_up, _ = _split_spin_channels(H0.spin_s === nothing ? (Htmp = deepcopy(H0); add_spin!(Htmp; cutoff=cutoff, maxdim=maxdim); Htmp) : H0)
+    H_base_up, _ = _split_spin_channels(!has_aux(H0, :spin) ? (Htmp = deepcopy(H0); add_spin!(Htmp; cutoff=cutoff, maxdim=maxdim); Htmp) : H0)
     sites = H_base_up.sites
     delta = _pairing_profile_mps(initial_delta, H_base_up.L, sites;
                                      type=ComplexF64, tol=cutoff)
@@ -1031,7 +1031,7 @@ function scf_pwave_equalspin(H0::TBHamiltonian, V::Number;
                              verbose::Bool = true)
     _require_binary_site_order(H0, "scf_pwave_equalspin")
     _warn_linear_index_2d(H0, "scf_pwave_equalspin", distance)
-    H_base_up, _ = _split_spin_channels(H0.spin_s === nothing ? (Htmp = deepcopy(H0); add_spin!(Htmp; cutoff=cutoff, maxdim=maxdim); Htmp) : H0)
+    H_base_up, _ = _split_spin_channels(!has_aux(H0, :spin) ? (Htmp = deepcopy(H0); add_spin!(Htmp; cutoff=cutoff, maxdim=maxdim); Htmp) : H0)
     sites = H_base_up.sites
     delta_up = _pairing_profile_mps(initial_up, H_base_up.L, sites;
                                         type=ComplexF64, tol=cutoff)
@@ -1168,7 +1168,7 @@ function _copy_with_mpo(H0::TBHamiltonian, mpo::MPO; scale=0.0, center=0.0)
 end
 
 function _split_spin_channels(H0::TBHamiltonian)
-    H0.spin_s === nothing && return H0, H0
+    !has_aux(H0, :spin) && return H0, H0
     return _project_spin_sector(H0, 1), _project_spin_sector(H0, 2)
 end
 

@@ -29,8 +29,8 @@
 # ============================================================
 
 """
-    AntiMirrorLayout(H::TBHamiltonian; fuse=true)
-    AntiMirrorLayout(binary_sites, Lx, aux; fuse=true)
+    AntiMirrorLayout(H::TBHamiltonian; fuse=true, order=:sites)
+    AntiMirrorLayout(binary_sites, Lx, aux; fuse=true, fuse_order=nothing, aux_names=nothing)
 
 The anti-mirror site order of a 2D register: the y bits from the most to the least
 significant, the auxiliary sites, the x bits from the least to the most significant. With
@@ -46,11 +46,19 @@ other `binary_sites` are the position bits, the last `Lx` of them the x bits. Th
 takes them from `H` and refuses a register whose non-auxiliary sites are not its `H.L`
 position bits (a hermitized or exciton register).
 
+The auxiliary sites sit in the middle in the order `aux[fuse_order]` (by default the order
+of `aux`), which is also the slot order of the fused site, the first slowest. The first
+form takes `order = :sites` (the order of `H.sites`, as `to_antimirror` does) or
+`order = :canonical` (Nambu, spin, layer, sublattice, as `to_layout` does). `aux_names`
+names the factor of each index of `aux` (by default from its tags: `"Nambu"`, `"Spin"`,
+`"Layer"`, anything else the sublattice).
+
 Fields: `Lx`, `Ly`, `binary_sites`, `aux` (the auxiliary indices in their binary order),
 `ysites` (y bits, most significant first), `xsites` (x bits, least significant first),
-`fused` (the fused index or `nothing`) and `sites` (the layout's order).
+`fused` (the fused index or `nothing`), `sites` (the layout's order), `fuse_order` and
+`aux_names`.
 """
-struct AntiMirrorLayout
+struct AntiMirrorLayout <: AbstractSiteLayout
     Lx::Int
     Ly::Int
     binary_sites::Vector{Index}
@@ -59,10 +67,17 @@ struct AntiMirrorLayout
     xsites::Vector{Index}
     fused::Union{Nothing,Index}
     sites::Vector{Index}
+    fuse_order::Vector{Int}
+    aux_names::Vector{Symbol}
 end
 
+# The factor of an auxiliary index without a register, from its tags.
+_factor_from_tags(s::Index) = hastags(s, "Nambu") ? :nambu : hastags(s, "Spin") ? :spin :
+                              hastags(s, "Layer") ? :layer : :sublattice
+
 function AntiMirrorLayout(binary_sites::AbstractVector{<:Index}, Lx::Integer,
-                          aux::AbstractVector{<:Index}; fuse::Bool = true)
+                          aux::AbstractVector{<:Index}; fuse::Bool = true,
+                          fuse_order = nothing, aux_names = nothing)
     pos = [s for s in binary_sites if !(s in aux)]
     Ly = length(pos) - Lx
     (Lx >= 1 && Ly >= 1) ||
@@ -71,15 +86,22 @@ function AntiMirrorLayout(binary_sites::AbstractVector{<:Index}, Lx::Integer,
     binary_sites[first_pos:first_pos+length(pos)-1] == pos ||
         throw(ArgumentError("the position sites must be contiguous, with the auxiliary " *
                             "sites at the start or at the end"))
+    ord = fuse_order === nothing ? collect(1:length(aux)) : collect(Int, fuse_order)
+    sort(ord) == 1:length(aux) ||
+        throw(ArgumentError("fuse_order must be a permutation of 1:$(length(aux))"))
+    names = aux_names === nothing ? Symbol[_factor_from_tags(s) for s in aux] :
+                                    collect(Symbol, aux_names)
+    length(names) == length(aux) ||
+        throw(ArgumentError("give one name per auxiliary index"))
     ysites = pos[1:Ly]
     xsites = reverse(pos[Ly+1:end])
     fused = (fuse && length(aux) >= 2) ? Index(prod(dim.(aux)), "Qudit,Site,AuxFused") : nothing
-    mid = fused === nothing ? collect(Index, aux) : Index[fused]
+    mid = fused === nothing ? collect(Index, aux[ord]) : Index[fused]
     return AntiMirrorLayout(Lx, Ly, collect(Index, binary_sites), collect(Index, aux),
-                            ysites, xsites, fused, Index[ysites; mid; xsites])
+                            ysites, xsites, fused, Index[ysites; mid; xsites], ord, names)
 end
 
-function AntiMirrorLayout(H::TBHamiltonian; fuse::Bool = true)
+function AntiMirrorLayout(H::TBHamiltonian; fuse::Bool = true, order::Symbol = :sites)
     _is_binary_position_space(H) ||
         throw(ArgumentError("AntiMirrorLayout needs a Hamiltonian in the binary position " *
                             "space, not $(typeof(H.position_space))"))
@@ -90,24 +112,58 @@ function AntiMirrorLayout(H::TBHamiltonian; fuse::Bool = true)
                             "H.L = $(H.L) position bits (a hermitized or two-particle " *
                             "register?); only one-particle 2D registers are supported"))
     aux = [s for s in H.sites if !(s in pos)]
-    return AntiMirrorLayout(H.sites, H.Lx, aux; fuse)
+    reg = getfield(H, :aux)
+    names = Symbol[something(_own_factor_of(reg, s), _factor_from_tags(s)) for s in aux]
+    order in (:sites, :canonical) ||
+        throw(ArgumentError("order must be :sites or :canonical, got :$order"))
+    ord = order === :sites ? collect(1:length(aux)) :
+          sortperm(names; by = f -> findfirst(==(f), _AUX_FACTORS))
+    return AntiMirrorLayout(H.sites, H.Lx, aux; fuse, fuse_order = ord, aux_names = names)
 end
 
 Base.show(io::IO, lay::AntiMirrorLayout) =
     print(io, "AntiMirrorLayout(Lx=$(lay.Lx), Ly=$(lay.Ly), aux=$(dim.(lay.aux))",
           lay.fused === nothing ? "" : " fused", ")")
 
+_layout_name(lay::AntiMirrorLayout) =
+    "anti-mirror" * (lay.fused === nothing ? "" :
+                     " (fused " * join(string.(lay.aux_names[lay.fuse_order]), "×") * ")")
+
+# The auxiliary indices in the order of the middle sites (the slot order of the fused site).
+_mid_aux(lay::AntiMirrorLayout) = lay.aux[lay.fuse_order]
+
 # The sites of the layout before fusion: y bits, every auxiliary site, x bits.
-_unfused_order(lay::AntiMirrorLayout) = Index[lay.ysites; lay.aux; lay.xsites]
+_unfused_order(lay::AntiMirrorLayout) = Index[lay.ysites; _mid_aux(lay); lay.xsites]
 
 # Dense tensor mapping the auxiliary indices to the fused one, first factor slowest.
 function _fuser(lay::AntiMirrorLayout)
-    q = dim.(lay.aux)
+    aux = _mid_aux(lay)
+    q = dim.(aux)
     F = zeros(Float64, q..., prod(q))
     for (k, I) in enumerate(CartesianIndices(Tuple(reverse(q))))
         F[reverse(Tuple(I))..., k] = 1.0
     end
-    return ITensor(F, lay.aux..., lay.fused)
+    return ITensor(F, aux..., lay.fused)
+end
+
+# The cell-label bit of each position site (core/AuxPrimitives.jl): y bits from the most
+# significant, x bits from the least.
+function _position_bits(lay::AntiMirrorLayout, H::TBHamiltonian)
+    d = Dict{Index, Int}()
+    L = lay.Lx + lay.Ly
+    for (j, s) in enumerate(lay.ysites)
+        d[s] = L - j
+    end
+    for (j, s) in enumerate(lay.xsites)
+        d[s] = j - 1
+    end
+    return d
+end
+
+# The Index a factor had before fusing, when the layout recorded it.
+function _factor_original_index(lay::AntiMirrorLayout, f::Symbol)
+    k = findfirst(==(f), lay.aux_names)
+    return k === nothing ? nothing : lay.aux[k]
 end
 
 # Default cutoff of the swaps, a relative weight: about eps, the precision floor of the
@@ -208,8 +264,9 @@ function _unfuse_aux(W::Union{MPO,MPS}, lay::AntiMirrorLayout; cutoff::Real, max
     left = p > 1 ? commonind(W[p-1], W[p]) : nothing
     tensors = ITensor[]
     kw = maxdim === nothing ? (; cutoff) : (; cutoff, maxdim)
+    mid = _mid_aux(lay)
     for k in 1:na-1
-        a = lay.aux[k]
+        a = mid[k]
         legs = W isa MPO ? (a, a') : (a,)
         li = left === nothing ? legs : (left, legs...)
         U, S, V = svd(rest, li...; lefttags = "Link,aux=$k", kw...)
@@ -297,11 +354,11 @@ function _layout_values(lay::AntiMirrorLayout, n::Integer, aux)
         push!(vals, ((iy >> (lay.Ly - j)) & 1) + 1)
     end
     if lay.fused === nothing
-        append!(vals, aux)
+        append!(vals, collect(aux)[lay.fuse_order])
     elseif !isempty(aux)
         c = 0
-        for (a, s) in zip(aux, lay.aux)
-            c = c * dim(s) + (a - 1)
+        for k in lay.fuse_order
+            c = c * dim(lay.aux[k]) + (aux[k] - 1)
         end
         push!(vals, c + 1)
     end
@@ -500,8 +557,8 @@ function to_antimirror(H::TBHamiltonian; fuse::Bool = true,
                        cutoff::Real = _swap_cutoff(H.sites), maxdim = nothing)
     lay = AntiMirrorLayout(H; fuse)
     W = to_antimirror(H.mpo, lay; cutoff, maxdim)
-    kept = (spin_s = H.spin_s, nambu_s = H.nambu_s, layer_s = H.layer_s,
-            sublattice_s = H.sublattice_s, aux_side = H.aux_side,
+    kept = (spin_s = _aux_index(H, :spin), nambu_s = _aux_index(H, :nambu), layer_s = _aux_index(H, :layer),
+            sublattice_s = _aux_index(H, :sublattice), aux_side = H.aux_side,
             interaction_mpo = H.interaction_mpo, fock_mpo = H.fock_mpo)
     return TBHamiltonian(H; sites = lay.sites, mpo = W,
                          position_space = AntiMirrorSpace(lay, kept),
@@ -524,3 +581,206 @@ function from_antimirror(H::TBHamiltonian; cutoff::Real = _swap_cutoff(H.sites),
     return TBHamiltonian(H; sites = sp.layout.binary_sites, mpo = W,
                          position_space = BinaryPositionSpace(), f...)
 end
+
+# ============================================================
+# 6. to_layout: a Hamiltonian, an operator or a state in another site layout
+# ============================================================
+
+"""
+    to_layout(H, layout = :auto; cutoff=min(1e-16, 1e-3/D), maxdim=nothing) -> TBHamiltonian
+    to_layout(W, from::TBHamiltonian, to::TBHamiltonian; cutoff, maxdim) -> MPO or MPS
+    to_layout(W, from::AbstractSiteLayout, to::AbstractSiteLayout; cutoff, maxdim) -> MPO or MPS
+
+A Hamiltonian, an operator or a state in another site layout, exact up to `cutoff` (a
+relative weight; see [`permute_mpo_sites`](@ref) for what the default keeps). The cell
+labels and the auxiliary values stay what they were: only the order of the sites changes,
+and the auxiliary factors are fused into one site or split back.
+
+`layout` is one of
+- `:auto`: the layout chosen from the dimension, `ChainLayout()` in 1D (the auxiliary sites
+  appended after the least significant bit) and the anti-mirror layout in 2D (`H.Lx` set),
+  with the auxiliary factors fused at the centre in canonical order (Nambu, spin, layer,
+  sublattice);
+- `:binary`: the order of v0.2 (`BinaryLayout()`); from the anti-mirror layout, the
+  auxiliary sites return to their side of the chain with their v0.2 indices;
+- `:chain`, `:antimirror`, or a layout object (an `AntiMirrorLayout` built from `H`).
+
+The `TBHamiltonian` form keeps `scale`, `center`, the geometry and `Lx`, converts the stored
+interaction kernels (`interaction_mpo`, `fock_mpo`, on the position sites) along, and
+starts with empty caches. It needs every cell of the register (the binary position space)
+and a one-particle register.
+
+The operator form converts `W` the way `H` was converted: `from` and `to` are the
+Hamiltonian before and after (`to = to_layout(from, …)`), and `W` lives on the sites of
+`from` (all of them, or its position sites only). `to_layout(W, BinaryLayout(), lay)` and
+the reverse are [`to_antimirror`](@ref) and [`from_antimirror`](@ref).
+"""
+function to_layout(H::TBHamiltonian, target = :auto; cutoff::Union{Nothing, Real} = nothing,
+                   maxdim = nothing)
+    _is_binary_position_space(H) ||
+        throw(ArgumentError("to_layout needs every cell of the register (the binary position " *
+                            "space), not $(nameof(typeof(H.position_space)))"))
+    cut = something(cutoff, _swap_cutoff(H.sites))
+    from = site_layout(H)
+    if target === :auto
+        target = (H.Lx === nothing || H.Lx >= H.L) ? :chain : :antimirror
+    end
+    if from isa AntiMirrorLayout
+        (target === :antimirror || target === from) && return H
+        Hb = _antimirror_to_binary(H; cutoff = cut, maxdim)
+        (target === :binary || target isa BinaryLayout) && return Hb
+        return to_layout(Hb, target; cutoff = cut, maxdim)
+    end
+    if target === :binary || target isa BinaryLayout
+        return from isa BinaryLayout ? H : TBHamiltonian(H; layout = BinaryLayout())
+    elseif target === :chain || target isa ChainLayout
+        return from isa ChainLayout ? H : _binary_to_chain(H; cutoff = cut, maxdim)
+    elseif target === :antimirror || target isa AntiMirrorLayout
+        lay = target isa AntiMirrorLayout ? target :
+              AntiMirrorLayout(H; fuse = true, order = :canonical)
+        lay.binary_sites == H.sites ||
+            throw(ArgumentError("to_layout: the AntiMirrorLayout was not built from the sites " *
+                                "of this Hamiltonian"))
+        return _binary_to_antimirror(H, lay; cutoff = cut, maxdim)
+    end
+    throw(ArgumentError("unknown layout $(repr(target)): use :auto, :binary, :chain, " *
+                        ":antimirror or a layout object"))
+end
+
+# The register of a Hamiltonian in the anti-mirror layout `lay`: the fused site, or the
+# factors on their own sites in the middle.
+function _antimirror_register(H::TBHamiltonian, lay::AntiMirrorLayout)
+    lay.fused === nothing && return getfield(H, :aux)
+    slots = Tuple(lay.aux_names[k] => dim(lay.aux[k]) for k in lay.fuse_order)
+    return AuxRegister((nambu = nothing, spin = nothing, layer = nothing, sublattice = nothing),
+                       lay.fused, slots)
+end
+
+# The position-only part of an anti-mirror layout (the interaction kernels live there).
+_position_layout(lay::AntiMirrorLayout) =
+    AntiMirrorLayout(Index[s for s in lay.binary_sites if !(s in lay.aux)], lay.Lx, Index[])
+
+_convert_kernel(::Nothing, f) = nothing
+_convert_kernel(K::MPO, f) = f(K)
+
+function _binary_to_antimirror(H::TBHamiltonian, lay::AntiMirrorLayout; cutoff, maxdim)
+    W = to_antimirror(H.mpo, lay; cutoff, maxdim)
+    lp = _position_layout(lay)
+    conv(K) = to_antimirror(K, lp; cutoff, maxdim)
+    return TBHamiltonian(H; sites = lay.sites, mpo = W, aux = _antimirror_register(H, lay),
+                         layout = lay,
+                         interaction_mpo = _convert_kernel(H.interaction_mpo, conv),
+                         fock_mpo = _convert_kernel(H.fock_mpo, conv))
+end
+
+function _antimirror_to_binary(H::TBHamiltonian; cutoff, maxdim)
+    lay = site_layout(H)::AntiMirrorLayout
+    reg = getfield(H, :aux)
+    present = _reg_factors(reg)
+    keep(s) = !(s in lay.aux) || lay.aux_names[findfirst(==(s), lay.aux)] in present
+    dst_sites = Index[s for s in lay.binary_sites if keep(s)]
+    own = (nambu = nothing, spin = nothing, layer = nothing, sublattice = nothing)
+    for f in present
+        own = merge(own, NamedTuple{(f,)}((_factor_original_index(lay, f),)))
+    end
+    dst_reg = AuxRegister(own, nothing, ())
+    W = _convert_register(H.mpo, reg, lay, dst_sites, dst_reg; cutoff, maxdim)
+    posb = Index[s for s in lay.binary_sites if !(s in lay.aux)]
+    conv(K) = permute_mpo_sites(K, posb; cutoff, maxdim)
+    return TBHamiltonian(H; sites = dst_sites, mpo = W, aux = dst_reg, layout = BinaryLayout(),
+                         interaction_mpo = _convert_kernel(H.interaction_mpo, conv),
+                         fock_mpo = _convert_kernel(H.fock_mpo, conv))
+end
+
+function _binary_to_chain(H::TBHamiltonian; cutoff, maxdim)
+    pos = _pos_sites(H)
+    reg = getfield(H, :aux)
+    aux = Index[s for s in H.sites if !(s in pos)]
+    rank(s) = something(findfirst(==(_own_factor_of(reg, s)), _AUX_FACTORS), 99)
+    dst = Index[pos; sort(aux; by = rank)]
+    W = dst == H.sites ? H.mpo : permute_mpo_sites(H.mpo, dst; cutoff, maxdim)
+    return TBHamiltonian(H; sites = dst, mpo = W, layout = ChainLayout(), aux_side = :post)
+end
+
+# Fuse the contiguous sites p, …, p+m−1 (indices `idxs`, slowest first) into `fused`.
+function _fuse_sites(W::Union{MPO, MPS}, p::Integer, idxs::AbstractVector{<:Index},
+                     fused::Index)
+    q = dim.(idxs)
+    A = zeros(Float64, q..., dim(fused))
+    for a in CartesianIndices(Tuple(q))
+        A[Tuple(a)..., _fused_value(Tuple(a), q)] = 1.0
+    end
+    F = ITensor(A, idxs..., fused)
+    m = length(idxs)
+    T = W[p]
+    for k in 1:m-1
+        T *= W[p+k]
+    end
+    T = W isa MPO ? T * F * prime(F) : T * F
+    tensors = ITensor[W[1:p-1]..., T, W[p+m:end]...]
+    return W isa MPO ? MPO(tensors) : MPS(tensors)
+end
+
+# W on the register (src sites, src_reg, src_lay) brought onto (dst_sites, dst_reg): unfuse,
+# permute, rename each factor's own index to the destination's, fuse.
+function _convert_register(W::Union{MPO, MPS}, src_reg::AuxRegister, src_lay::AbstractSiteLayout,
+                           dst_sites::AbstractVector{<:Index}, dst_reg::AuxRegister;
+                           cutoff::Real, maxdim)
+    W, reg = _unfuse(W, src_reg, src_lay; cutoff, maxdim)
+    Set(_reg_factors(reg)) == Set(_reg_factors(dst_reg)) ||
+        throw(ArgumentError("the two registers carry different auxiliary factors"))
+    target = Index[]
+    renames = Pair{Index, Index}[]
+    for s in dst_sites
+        if dst_reg.fused !== nothing && s == dst_reg.fused
+            append!(target, Index[_reg_own(reg, f) for f in _reg_fused_factors(dst_reg)])
+        elseif (f = _own_factor_of(dst_reg, s)) !== nothing
+            I_f = _reg_own(reg, f)
+            push!(target, I_f)
+            I_f == s || push!(renames, I_f => s)
+        else
+            push!(target, s)
+        end
+    end
+    V = permute_mpo_sites(W, target; cutoff, maxdim)
+    if !isempty(renames)
+        V = copy(V)
+        for i in eachindex(V), (a, b) in renames
+            hasind(V[i], a) || continue
+            V[i] = V isa MPO ? replaceinds(V[i], (a, a') => (b, b')) : replaceind(V[i], a => b)
+        end
+    end
+    if dst_reg.fused !== nothing
+        idxs = Index[_reg_own(reg, f) for f in _reg_fused_factors(dst_reg)]
+        idxs = [something(get(Dict(renames), I, nothing), I) for I in idxs]
+        p = findfirst(==(first(idxs)), _chain_sites(V))
+        V = _fuse_sites(V, p, idxs, dst_reg.fused)
+    end
+    return V
+end
+
+function to_layout(W::Union{MPO, MPS}, from::TBHamiltonian, to::TBHamiltonian;
+                   cutoff::Union{Nothing, Real} = nothing, maxdim = nothing)
+    cut = something(cutoff, _swap_cutoff(from.sites))
+    ws = _chain_sites(W)
+    if ws == from.sites
+        return _convert_register(W, getfield(from, :aux), site_layout(from), to.sites,
+                                 getfield(to, :aux); cutoff = cut, maxdim)
+    end
+    fpos = Index[s for s in from.sites if !(s in aux_sites(from))]
+    ws == fpos ||
+        throw(ArgumentError("to_layout: W must be on the sites of `from` (all of them, or " *
+                            "its position sites), in their order"))
+    tpos = Index[s for s in to.sites if !(s in aux_sites(to))]
+    Set(tpos) == Set(fpos) ||
+        throw(ArgumentError("to_layout: `from` and `to` have different position sites"))
+    return permute_mpo_sites(W, tpos; cutoff = cut, maxdim)
+end
+
+to_layout(W::Union{MPO, MPS}, ::BinaryLayout, lay::AntiMirrorLayout; kwargs...) =
+    to_antimirror(W, lay; kwargs...)
+to_layout(W::Union{MPO, MPS}, lay::AntiMirrorLayout, ::BinaryLayout; kwargs...) =
+    from_antimirror(W, lay; kwargs...)
+to_layout(W::Union{MPO, MPS}, from::AbstractSiteLayout, to::AbstractSiteLayout; kwargs...) =
+    throw(ArgumentError("to_layout(W, $(_layout_name(from)), $(_layout_name(to))): give the " *
+                        "Hamiltonians before and after, to_layout(W, H, to_layout(H, …))"))

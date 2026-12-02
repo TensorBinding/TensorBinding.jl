@@ -197,9 +197,9 @@ function winding_marker(H::TBHamiltonian, xfunc=nothing;
     Λ      = _renamed_kw(:winding_marker, :Lambda, Lambda, :Λ, Λ, 10)
     method = _kpm_method(:winding_marker, :method, method)
     _require_binary_position_space(H, "winding_marker")
-    H.sublattice_s === nothing || dim(H.sublattice_s) == 2 ||
-        error("winding_marker requires a 2-component sublattice index (dim=2); got dim=$(dim(H.sublattice_s)).")
-    H.sublattice_s !== nothing ||
+    !has_aux(H, :sublattice) || aux_dim(H, :sublattice) == 2 ||
+        error("winding_marker requires a 2-component sublattice index (dim=2); got dim=$(aux_dim(H, :sublattice)).")
+    has_aux(H, :sublattice) ||
         error("winding_marker requires H.sublattice_s to be set (n_sub=2 sublattice model).")
 
     if xfunc === nothing
@@ -210,7 +210,7 @@ function winding_marker(H::TBHamiltonian, xfunc=nothing;
     end
 
     pos_sites = _pos_sites(H)
-    sub_s     = H.sublattice_s
+    sub_s     = _aux_index(H, :sublattice)
     I_mat     = Matrix{Float64}(LinearAlgebra.I, 2, 2)
     σ_z_mat   = Float64[1 0; 0 -1]
 
@@ -833,10 +833,10 @@ function get_valley_operator(H::TBHamiltonian;
     _require_binary_position_space(H, "get_valley_operator")
     H.Lx !== nothing ||
         error("get_valley_operator requires a 2D Hamiltonian (H.Lx must be set).")
-    H.sublattice_s !== nothing ||
+    has_aux(H, :sublattice) ||
         error("get_valley_operator requires a sublattice Hamiltonian.")
-    dim(H.sublattice_s) == 2 ||
-        error("get_valley_operator requires 2 sublattices (honeycomb); got $(dim(H.sublattice_s)).")
+    aux_dim(H, :sublattice) == 2 ||
+        error("get_valley_operator requires 2 sublattices (honeycomb); got $(aux_dim(H, :sublattice)).")
 
     Lx = H.Lx
     Ly = H.L - Lx

@@ -215,8 +215,8 @@ end
 # ============================================================
 
 function _nh_position_sites_only(H::TBHamiltonian)
-    (H.spin_s === nothing && H.nambu_s === nothing &&
-     H.layer_s === nothing && H.sublattice_s === nothing) ||
+    (!has_aux(H, :spin) && !has_aux(H, :nambu) &&
+     !has_aux(H, :layer) && !has_aux(H, :sublattice)) ||
         error("NH_tk model-building helpers currently expect a position-only TBHamiltonian. " *
               "Add non-Hermitian terms before adding spin/Nambu/layer/sublattice auxiliaries, " *
               "or use a custom MPO term directly.")

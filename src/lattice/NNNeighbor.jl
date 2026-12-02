@@ -92,7 +92,7 @@ function _nth_shell_disps(H::TBHamiltonian, n::Int, Lx::Int)
     @assert !isnothing(H.geometry) "H.geometry must be set for add_hopping_2D!"
 
     Nx    = 2^Lx
-    n_sub = H.sublattice_s === nothing ? 1 : dim(H.sublattice_s)
+    n_sub = !has_aux(H, :sublattice) ? 1 : aux_dim(H, :sublattice)
 
     # Extract lattice vectors from three cheap anchor cells.
     # Atom indices used: 1..n_sub (cell 0,0), n_sub+1..2*n_sub (cell 1,0),
@@ -256,18 +256,18 @@ function add_hopping_2D!(H::TBHamiltonian, f;
                           maxdim::Int = 50,
                           tol::Union{Nothing,Real} = nothing)
     cut = _mpo_cutoff(tol, _site_space_dim(H.sites) / 2.0^min(Lx, Ly), "add_hopping_2D!")
-    if H.layer_s !== nothing
-        (H.spin_s === nothing && H.nambu_s === nothing) ||
+    if has_aux(H, :layer)
+        (!has_aux(H, :spin) && !has_aux(H, :nambu)) ||
             error("Layered add_hopping_2D! currently supports layer/position/sublattice Hamiltonians only.")
 
         pos_s  = _pos_sites(H)
         geom   = _resolve_2d_geometry(H, lattice, geometry, Lx, Ly)
-        layers = _resolve_layer_selection(H.layer_s, layer)
-        term_sites = H.sublattice_s === nothing ? pos_s : [pos_s; H.sublattice_s]
-        zero_mpo = H.sublattice_s === nothing ?
+        layers = _resolve_layer_selection(_aux_index(H, :layer), layer)
+        term_sites = !has_aux(H, :sublattice) ? pos_s : [pos_s; _aux_index(H, :sublattice)]
+        zero_mpo = !has_aux(H, :sublattice) ?
             0.0 * MPO(pos_s, "Id") :
-            0.0 * postpend_op(MPO(pos_s, "Id"), H.sublattice_s,
-                               Matrix{Float64}(I, dim(H.sublattice_s), dim(H.sublattice_s)))
+            0.0 * postpend_op(MPO(pos_s, "Id"), _aux_index(H, :sublattice),
+                               Matrix{Float64}(I, aux_dim(H, :sublattice), aux_dim(H, :sublattice)))
 
         H_layered_term = nothing
         for ell in layers
@@ -277,7 +277,7 @@ function add_hopping_2D!(H::TBHamiltonian, f;
             add_hopping_2D!(H_pos, f;
                             Lx=Lx, Ly=Ly, nn=nn,
                             maxdim=maxdim, tol=tol)
-            term = prepend_layer_projector(H_pos.mpo, H.layer_s, ell)
+            term = prepend_layer_projector(H_pos.mpo, _aux_index(H, :layer), ell)
             H_layered_term = H_layered_term === nothing ? term :
                 +(H_layered_term, term; cutoff=cut)
         end
@@ -296,7 +296,7 @@ function add_hopping_2D!(H::TBHamiltonian, f;
     end
 
     apkw   = (; cutoff=cut, maxdim=maxdim)
-    n_sub  = H.sublattice_s === nothing ? 1 : dim(H.sublattice_s)
+    n_sub  = !has_aux(H, :sublattice) ? 1 : aux_dim(H, :sublattice)
     pos_s  = _pos_sites(H)
     Nx     = 2^Lx
     L      = H.L
@@ -372,13 +372,13 @@ function add_hopping_2D!(H::TBHamiltonian, f;
         K_fwd_m = V === nothing ? K_fwd : apply(V,     K_fwd; apkw...)
         K_bwd_m = V === nothing ? K_bwd : apply(K_bwd, dag(V); apkw...)
 
-        fwd, bwd = if H.sublattice_s === nothing
+        fwd, bwd = if !has_aux(H, :sublattice)
             amp * K_fwd_m, conj(amp) * K_bwd_m
         else
             M_fwd = zeros(ComplexF64, n_sub, n_sub);  M_fwd[to_s,   from_s] = 1
             M_bwd = zeros(ComplexF64, n_sub, n_sub);  M_bwd[from_s, to_s  ] = 1
-            amp       * postpend_op(K_fwd_m, H.sublattice_s, M_fwd),
-            conj(amp) * postpend_op(K_bwd_m, H.sublattice_s, M_bwd)
+            amp       * postpend_op(K_fwd_m, _aux_index(H, :sublattice), M_fwd),
+            conj(amp) * postpend_op(K_bwd_m, _aux_index(H, :sublattice), M_bwd)
         end
 
         pair     = +(fwd, bwd; cutoff=cut)
@@ -438,7 +438,7 @@ function get_shell_disps(H::TBHamiltonian, nn::Int; Lx::Int, Ly::Int)
     disps = _nth_shell_disps(H, nn, Lx)
     Nx    = 2^Lx
     Ny    = 2^Ly
-    n_sub = H.sublattice_s === nothing ? 1 : dim(H.sublattice_s)
+    n_sub = !has_aux(H, :sublattice) ? 1 : aux_dim(H, :sublattice)
 
     println("nn=$nn shell: $(length(disps)) canonical bond type(s)  [Nx=$Nx, Ny=$Ny]")
     if n_sub > 1

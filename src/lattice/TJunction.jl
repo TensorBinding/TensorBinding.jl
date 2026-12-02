@@ -47,7 +47,7 @@ tjunction_index() = Index(3, "TJunction")
 # A T-junction Hamiltonian (add_tjunction!, tjunction_hamiltonian,
 # tjunction_lattice_hamiltonian): chains drawn in 2D, whose position register is not a
 # row-major 2^Lx × 2^Ly grid, so grid, window, box and block LDOS maps do not apply.
-_is_tjunction(H) = H.sublattice_s !== nothing && hastags(H.sublattice_s, "TJunction")
+_is_tjunction(H) = has_aux(H, :sublattice) && hastags(_aux_index(H, :sublattice), "TJunction")
 
 
 # ============================================================
@@ -115,8 +115,8 @@ function add_tjunction!(H::TBHamiltonian, t_j;
     # the default min(1e-8, 0.1/D), D the dimension of the 3-branch site space; capped
     # below by the junction's weight once the term is built
     cut = _mpo_cutoff(cutoff, 3 * _cutoff_dim(H), "add_tjunction!"; keyword="cutoff")
-    isnothing(H.sublattice_s) && isnothing(H.layer_s) &&
-        isnothing(H.spin_s)   && isnothing(H.nambu_s) ||
+    !has_aux(H, :sublattice) && !has_aux(H, :layer) &&
+        !has_aux(H, :spin)   && !has_aux(H, :nambu) ||
         error("add_tjunction! requires H with no existing auxiliary indices " *
               "(spin, Nambu, layer, or sublattice).")
 
@@ -156,7 +156,7 @@ function add_tjunction!(H::TBHamiltonian, t_j;
     H.mpo          = +(H_intra, H_junc; cutoff=cut, maxdim=maxdim)
     ITensorMPS.truncate!(H.mpo; maxdim=maxdim, cutoff=cut)
     H.sites        = [pos_s; tj_s]
-    H.sublattice_s = tj_s
+    _set_aux_index!(H, :sublattice, tj_s)
     H.aux_side     = :post
     _invalidate_cache!(H)
     return H

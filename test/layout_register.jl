@@ -1,0 +1,322 @@
+# The auxiliary register, the site layouts and the register primitives (core/Register.jl,
+# core/AuxPrimitives.jl, the to_layout section of position_spaces/BitOrder.jl).
+#
+# The gate of the layout plan's phase A1: every primitive against the v0.2 function it
+# replaces, dense, on every model with two or more auxiliary factors (BdG × spin, sublattice
+# × spin both ways round, layer × sublattice, kagome × spin with q = 6, BdG × spin ×
+# sublattice with q = 8, factors added :pre and :post), in the binary layout (factors on
+# their own sites) and in the anti-mirror layout (factors fused at the centre), all sectors
+# and the off-diagonal blocks. Dense comparisons are in label order (`_label_matrix`), so a
+# result in any layout is compared with the binary reference as the same matrix.
+module LayoutRegisterTests
+
+using TensorBinding, ITensors, ITensorMPS, Test, LinearAlgebra
+const TB = TensorBinding
+using TensorBinding: TBHamiltonian, get_Hamiltonian, add_spin!, add_zeeman!,
+                     add_superconductivity!, add_soc!
+
+labmat(H::TBHamiltonian, W = H.mpo) = TB._label_matrix(H, W)
+labmat(W::MPO, reg, bits) = TB._label_matrix(W, reg, bits)
+isclose(A, B; tol = 1e-11) = norm(A - B) <= tol * max(1.0, norm(B))
+
+const σx = ComplexF64[0 1; 1 0]
+const σy = ComplexF64[0 -im; im 0]
+const σz = ComplexF64[1 0; 0 -1]
+
+# The models: binary Hamiltonians with two or more auxiliary factors, on 4 × 4 cells.
+sq() = get_Hamiltonian("square_2d", 1.0; L = 4, Lx = 2)
+hc() = get_Hamiltonian("honeycomb", 1.0; L = 4, Lx = 2)
+const MODELS = [
+    "BdG×spin, :pre" => () -> (H = sq(); add_zeeman!(H, 0.3; direction = :x);
+                               add_superconductivity!(H, 0.2); H),
+    "BdG×spin, :post" => () -> (H = sq(); add_zeeman!(H, 0.3; direction = :y, position = :post);
+                                add_superconductivity!(H, 0.2; position = :post); H),
+    "sublattice×spin, spin :post" => () -> (H = hc(); add_zeeman!(H, 0.2; direction = :x);
+                                            add_soc!(H, 0.1; type = :ising); H),
+    "sublattice×spin, spin :pre" => () -> (H = hc(); add_zeeman!(H, 0.2; direction = :y,
+                                                                 position = :pre); H),
+    "layer×sublattice (bilayer)" => () -> TB.bilayer_hamiltonian(:honeycomb, 2, 2;
+                                                                 sublattice = true, t_inter = 0.3),
+    "kagome×spin (q = 6)" => () -> (H = get_Hamiltonian("kagome", 1.0; L = 4, Lx = 2);
+                                    add_zeeman!(H, 0.25; direction = :x); H),
+    "BdG×spin×sublattice (q = 8), :post" => () -> (H = hc(); add_zeeman!(H, 0.3; direction = :x);
+                                                    add_superconductivity!(H, 0.2); H),
+    "BdG×spin×sublattice (q = 8), :pre" => () -> (H = hc();
+                                                   add_zeeman!(H, 0.3; direction = :x, position = :pre);
+                                                   add_superconductivity!(H, 0.2; position = :pre); H),
+    # Lx ≠ Ly, so that a mix-up of the x and y bits cannot pass: 8 × 4 and 4 × 8 cells, with
+    # complex amplitudes (a transpose or a conjugation shows) on a non-symmetric lattice
+    "spin×sublattice, 8 × 4 honeycomb, complex t" =>
+        () -> (H = get_Hamiltonian("honeycomb", 0.8 + 0.3im; L = 5, Lx = 3);
+               add_zeeman!(H, 0.2; direction = :y); add_soc!(H, 0.1; type = :ising); H),
+    "BdG×spin, 4 × 8 square" =>
+        () -> (H = get_Hamiltonian("square_2d", 1.0; L = 5, Lx = 2);
+               add_onsite!(H, collect(range(-0.5, 0.5; length = 32)));
+               add_zeeman!(H, 0.3; direction = :x); add_superconductivity!(H, 0.2); H),
+]
+
+factors(H) = TB._reg_factors(H.aux)
+pos_bits(H) = TB._position_bits(H)
+without(reg, fs...) = foldl((r, f) -> TB._reg_set_own(r, f, nothing), fs; init = reg)
+
+@testset "auxiliary register and site layouts" begin
+
+@testset "the v0.2 fields on the register" begin
+    H = get_Hamiltonian("chain_1d", 1.0; L = 3)
+    @test H.aux === TB.AuxRegister() && TB.site_layout(H) === TB.BinaryLayout()
+    @test !TB.has_aux(H, :spin) && H.spin_s === nothing
+    add_spin!(H)
+    @test TB.has_aux(H, :spin) && TB.aux_dim(H, :spin) == 2 && H.spin_s === H.sites[1]
+    @test :spin_s in propertynames(H) && :aux in propertynames(H)
+    H2 = deepcopy(H)
+    H2.spin_s = nothing
+    @test !TB.has_aux(H2, :spin) && TB.has_aux(H, :spin)
+    @test_throws ArgumentError TB.has_aux(H, :orbital)
+    @test_throws ArgumentError TB.aux_dim(H, :nambu)
+    @test_throws ArgumentError TB.TBHamiltonian(H; spinn_s = nothing)
+    # the register is immutable and structural: equal content is ===
+    @test TB.AuxRegister(; spin = H.spin_s) === H.aux
+end
+
+@testset "fused register: the v0.2 fields error, the accessors work" begin
+    H = MODELS[1][2]()
+    Hl = TB.to_layout(H, :antimirror)
+    @test TB.site_layout(Hl) isa TB.AntiMirrorLayout
+    @test Hl.aux.fused !== nothing && first.(Hl.aux.slots) == (:nambu, :spin)
+    @test TB.has_aux(Hl, :spin) && TB.has_aux(Hl, :nambu) && TB.aux_dim(Hl, :spin) == 2
+    err = try Hl.spin_s; nothing catch e; e end
+    @test err isa ArgumentError && occursin("has_aux(H, :spin)", sprint(showerror, err))
+    @test_throws ArgumentError (Hl.nambu_s = nothing)
+    @test_throws ArgumentError TB.TBHamiltonian(Hl; spin_s = nothing)
+    @test Hl.layer_s === nothing                       # absent factors read as in v0.2
+    @test occursin("layout: anti-mirror (fused nambu×spin)", sprint(show, Hl))
+    @test !occursin("layout", sprint(show, H))
+end
+
+@testset "the guard predicate" begin
+    H = MODELS[1][2]()
+    Hl = TB.to_layout(H, :antimirror)
+    @test TB._is_binary_order(H) && !TB._is_binary_order(Hl)
+    @test_throws ArgumentError TB._require_binary_site_order(Hl, "x")
+    @test_throws ArgumentError TB._require_binary_position_space(Hl, "x")
+    @test TB._require_all_cells(Hl, "x") === nothing
+    @test_throws ArgumentError TB._pos_sites(Hl)
+    @test_throws ArgumentError add_zeeman!(deepcopy(Hl), 0.1)
+    @test_throws ArgumentError TB.probe_state(Hl, 1)
+    # the chain layout reads labels like the binary one
+    Hc = get_Hamiltonian("chain_1d", 1.0; L = 4)
+    add_spin!(Hc); add_superconductivity!(Hc, 0.2)
+    Hch = TB.to_layout(Hc, :auto)
+    @test TB.site_layout(Hch) === TB.ChainLayout() && TB._is_binary_order(Hch)
+    @test Hch.sites[end-1:end] == [Hc.nambu_s, Hc.spin_s] && Hch.aux_side === :post
+    @test length(TB._pos_sites(Hch)) == 4
+    @test isclose(labmat(Hch), labmat(Hc))
+end
+
+@testset "to_layout round trips: $name" for (name, build) in MODELS
+    H = build()
+    Hl = TB.to_layout(H, :auto)
+    @test TB.site_layout(Hl) isa TB.AntiMirrorLayout
+    @test length(Hl.sites) == H.L + 1                  # every factor fused at the centre
+    @test collect(first.(Hl.aux.slots)) == factors(H)  # canonical order
+    @test isclose(labmat(Hl), labmat(H))
+    Hb = TB.to_layout(Hl, :binary)
+    @test Hb.sites == H.sites && Hb.aux === H.aux && TB.site_layout(Hb) === TB.BinaryLayout()
+    @test isclose(labmat(Hb), labmat(H))
+    Hu = TB.unfuse(Hl)
+    @test Hu.aux.fused === nothing && length(Hu.sites) == length(H.sites)
+    @test isclose(labmat(Hu), labmat(H))
+    # the sites-order fusing of private/dft gives the same matrix
+    lay = TB.AntiMirrorLayout(H; order = :sites)
+    @test isclose(labmat(TB.to_layout(H, lay)), labmat(H))
+end
+
+@testset "aux_block (primitive 2): $name" for (name, build) in MODELS
+    H = build()
+    Hl = TB.to_layout(H, :auto)
+    bits = pos_bits(H)
+    for f in factors(H)
+        idx = TB._aux_index(H, f)
+        q = TB.aux_dim(H, f)
+        reg′ = without(H.aux, f)
+        for a in 1:q, b in 1:q
+            ref = labmat(TB._project_aux_block(H.mpo, idx, a, b), reg′, bits)
+            Wb = TB.aux_block(H.mpo, H, f => (a, b))
+            @test isclose(labmat(Wb, reg′, bits), ref)
+            Hlb = TB.aux_block(Hl, f => (a, b))
+            @test TB.aux_block(Hl.mpo, Hl, f => (a, b)) isa MPO
+            @test TB._chain_sites(TB.aux_block(Hl.mpo, Hl, f => (a, b))) == Hlb.sites
+            @test !TB.has_aux(Hlb, f) && Set(factors(Hlb)) == Set(setdiff(factors(H), [f]))
+            @test isclose(labmat(Hlb), ref)
+        end
+    end
+    # two factors at once, off-diagonal: sequential v0.2 blocks as the reference
+    fs = factors(H)
+    f1, f2 = fs[1], fs[2]
+    i1, i2 = TB._aux_index(H, f1), TB._aux_index(H, f2)
+    for (a1, b1, a2, b2) in ((1, 2, 1, 2), (2, 1, 1, 1), (1, 1, 2, 1))
+        ref = TB._project_aux_block(TB._project_aux_block(H.mpo, i1, a1, b1), i2, a2, b2)
+        reg′ = without(H.aux, f1, f2)
+        R = labmat(ref, reg′, bits)
+        @test isclose(labmat(TB.aux_block(H.mpo, H, f1 => (a1, b1), f2 => (a2, b2)), reg′, bits), R)
+        @test isclose(labmat(TB.aux_block(Hl, f1 => (a1, b1), f2 => (a2, b2))), R)
+    end
+    # the spin sector of SCF/RPA (_project_spin_sector)
+    if TB.has_aux(H, :spin)
+        for σ in 1:2
+            ref = TB._project_spin_sector(H, σ)
+            @test isclose(labmat(TB.aux_block(H, :spin => (σ, σ))), labmat(ref))
+            @test isclose(labmat(TB.aux_block(Hl, :spin => (σ, σ))), labmat(ref))
+        end
+    end
+end
+
+@testset "aux_blocks (primitive 3) in the order of _project_aux_sectors: $name" for (name, build) in MODELS
+    H = build()
+    Hl = TB.to_layout(H, :auto)
+    aux = TB._aux_projection(H; autoenable = false, nambu_proj = TB.has_aux(H, :nambu),
+                             spin_proj = TB.has_aux(H, :spin), layer_proj = TB.has_aux(H, :layer),
+                             sublat_proj = TB.has_aux(H, :sublattice))
+    refs = collect(TB._project_aux_sectors(H.mpo, aux))
+    order = Tuple(f for f in (:spin, :nambu, :layer, :sublattice) if TB.has_aux(H, f))
+    regs = TB.AuxRegister()
+    bits = pos_bits(H)
+    for Hx in (H, Hl)
+        blks = TB.aux_blocks(Hx.mpo, Hx, factors(H)...; order)
+        @test length(blks) == length(refs)
+        for ((T, s), blk) in zip(refs, blks)
+            @test isclose(labmat(blk.block, regs, bits), labmat(T, regs, bits))
+            TB.has_aux(H, :sublattice) && @test blk.sector.sublattice == s
+        end
+    end
+    # a restricted sector
+    if TB.has_aux(H, :spin)
+        one = TB.aux_blocks(Hl.mpo, Hl, factors(H)...; order, sectors = (spin = 2,))
+        @test all(b.sector.spin == 2 for b in one)
+        @test length(one) == length(refs) ÷ 2
+    end
+end
+
+@testset "aux_trace (primitive 4): $name" for (name, build) in MODELS
+    H = build()
+    Hl = TB.to_layout(H, :auto)
+    bits = pos_bits(H)
+    for f in factors(H)
+        q = TB.aux_dim(H, f)
+        reg′ = without(H.aux, f)
+        ref = sum(labmat(TB.aux_block(H.mpo, H, f => (a, a)), reg′, bits) for a in 1:q)
+        @test isclose(labmat(TB.aux_trace(H.mpo, H, f), reg′, bits), ref)
+        @test isclose(labmat(TB.aux_trace(Hl, f)), ref)
+    end
+    # every factor: the position-space trace
+    Tall = TB.aux_trace(Hl, factors(H)...)
+    @test isempty(factors(Tall)) && length(Tall.sites) == H.L
+    @test isclose(labmat(Tall), labmat(TB.aux_trace(H, factors(H)...)))
+end
+
+@testset "aux_operator and aux_embed (primitive 1): $name" for (name, build) in MODELS
+    H = build()
+    Hl = TB.to_layout(H, :auto)
+    pos = TB._pos_sites(H)
+    # a complex, non-diagonal position-space operator on the same position sites
+    W = get_Hamiltonian("square_2d", 0.7; L = H.L, Lx = H.Lx, ref_sites = pos).mpo
+    W = +(W, TB.get_diagonal_mpo(H.L, pos, ComplexF64[0.1i + 0.05im for i in 1:2^H.L]); cutoff = 1e-14)
+    Wl = TB.to_layout(W, H, Hl)
+    for f in factors(H)
+        q = TB.aux_dim(H, f)
+        M = q == 2 ? σx + 0.3σz : ComplexF64[i == j ? 0.2i : 0.1(i + 2j) for i in 1:q, j in 1:q]
+        ref = TB._lift_to_aux_sites(H, W, Dict{Index, Any}(TB._aux_index(H, f) => M))
+        @test isclose(labmat(H, TB.aux_embed(W, H, f => M)), labmat(H, ref))
+        @test isclose(labmat(Hl, TB.aux_embed(Wl, Hl, f => M)), labmat(H, ref))
+        refI = TB._lift_to_aux_sites(H, MPO(pos, "Id"), Dict{Index, Any}(TB._aux_index(H, f) => M))
+        @test isclose(labmat(Hl, TB.aux_operator(Hl, f => M)), labmat(H, refI))
+        @test isclose(labmat(H, TB.aux_operator(H, f => M)), labmat(H, refI))
+    end
+    # two factors at once
+    fs = factors(H)
+    M1 = TB.aux_dim(H, fs[1]) == 2 ? σy : Matrix{ComplexF64}(I, TB.aux_dim(H, fs[1]), TB.aux_dim(H, fs[1]))
+    M2 = TB.aux_dim(H, fs[2]) == 2 ? σz : diagm(ComplexF64.(1:TB.aux_dim(H, fs[2])))
+    ref = TB._lift_to_aux_sites(H, W, Dict{Index, Any}(TB._aux_index(H, fs[1]) => M1,
+                                                       TB._aux_index(H, fs[2]) => M2))
+    @test isclose(labmat(Hl, TB.aux_embed(Wl, Hl, fs[1] => M1, fs[2] => M2)), labmat(H, ref))
+    # the BdG lift of a complex term: τ_p ⊗ W + τ_h ⊗ (−W*)
+    if TB.has_aux(H, :nambu)
+        ref = TB._lift_normal_term(H, W, Dict{Index, Any}(); cutoff = 1e-14)
+        Pp, Ph = ComplexF64[1 0; 0 0], ComplexF64[0 0; 0 1]
+        lift = +(TB.aux_embed(Wl, Hl, :nambu => Pp), TB.aux_embed((-1) * dag(Wl), Hl, :nambu => Ph);
+                 cutoff = 1e-14)
+        @test isclose(labmat(Hl, lift), labmat(H, ref))
+    end
+end
+
+@testset "aux_state, layout_state, layout_element (primitive 5): $name" for (name, build) in MODELS
+    H = build()
+    Hl = TB.to_layout(H, :auto)
+    fs = factors(H)
+    getv(σ, f) = σ[findfirst(==(f), (:nambu, :spin, :layer, :sublattice))]
+    bits = pos_bits(H)
+    for x in (1, 6, H.N), σ in Iterators.product((1:(TB.has_aux(H, f) ? TB.aux_dim(H, f) : 1)
+                                                 for f in (:nambu, :spin, :layer, :sublattice))...)
+        ref = TB._ldos_make_psi0(H, x, σ...)
+        vals = NamedTuple{Tuple(fs)}(Tuple(getv(σ, f) for f in fs))
+        vref = TB._label_vector(ref, H.aux, bits)
+        @test TB._label_vector(TB.layout_state(H, x - 1; aux = vals), H.aux, bits) ≈ vref
+        @test TB._label_vector(TB.layout_state(Hl, x - 1; aux = vals), Hl.aux,
+                               TB._position_bits(Hl)) ≈ vref
+    end
+    # elements against the dense matrix
+    A = labmat(H)
+    vals = NamedTuple{Tuple(fs)}(Tuple(1 for _ in fs))
+    vals2 = NamedTuple{Tuple(fs)}(Tuple(TB.aux_dim(H, f) for f in fs))
+    lin(n, v) = 1 + n + H.N * sum((v[f] - 1) * prod((TB.aux_dim(H, g) for g in fs[1:k-1]); init = 1)
+                                 for (k, f) in enumerate(fs))
+    for (n, v, m, w) in ((0, vals, 1, vals), (5, vals2, 5, vals), (9, vals, 13, vals2))
+        @test TB.layout_element(Hl, Hl.mpo, (n, v), (m, w)) ≈ A[lin(n, v), lin(m, w)] atol = 1e-12
+    end
+    @test_throws ArgumentError TB.layout_state(Hl, 0; aux = (spin = 1,)) # factors missing
+    # a superposition on one factor
+    if TB.has_aux(H, :spin)
+        v = merge(vals, (spin = [1, 1] / √2,))
+        ψ = TB.layout_state(Hl, 3; aux = v)
+        @test TB.aux_expectation(Hl, ψ, :spin => σx) ≈ 1 atol = 1e-12            # primitive 7
+        @test TB.aux_expectation(Hl, ψ, :spin => σz) ≈ 0 atol = 1e-12
+        sv = TB.aux_state(Hl; v...)
+        @test only(keys(sv)) == Hl.aux.fused && length(sv[Hl.aux.fused]) == 2^0 * prod(last.(Hl.aux.slots))
+    end
+end
+
+@testset "layout_diagonal and layout_diagonal_mpo (primitive 6): $name" for (name, build) in MODELS
+    H = build()
+    Hl = TB.to_layout(H, :auto)
+    Db = TB.layout_diagonal(H, H.mpo)
+    @test size(Db) == (H.N, (TB.aux_dim(H, f) for f in factors(H))...)
+    @test vec(Db) ≈ diag(labmat(H))
+    @test TB.layout_diagonal(Hl, Hl.mpo) ≈ Db atol = 1e-12
+    V = randn(size(Db)...)
+    @test TB.layout_diagonal(Hl, TB.layout_diagonal_mpo(Hl, V)) ≈ V
+    @test TB.layout_diagonal(H, TB.layout_diagonal_mpo(H, V)) ≈ V
+    # the position sites by axis, in label order, in both layouts
+    for Hx in (H, Hl)
+        @test TB.position_sites(Hx, :y) == TB._pos_sites(H)[1:H.L-H.Lx]
+        @test TB.position_sites(Hx, :x) == TB._pos_sites(H)[H.L-H.Lx+1:end]
+    end
+end
+
+@testset "the internal-read switch" begin
+    H = MODELS[end][2]()
+    old = TB._AUX_FIELD_READS[]
+    TB._AUX_FIELD_READS[] = :throw_internal
+    try
+        @test H.spin_s isa Index                      # a read from a test is allowed
+        Hl = TB.to_layout(H, :auto)                   # nothing inside reads the fields
+        @test TB.has_aux(TB.aux_block(Hl, :spin => (1, 1)), :nambu)
+        @test TB.to_layout(Hl, :binary).aux === H.aux
+        @test occursin("TBHamiltonian", sprint(show, Hl))
+    finally
+        TB._AUX_FIELD_READS[] = old
+    end
+end
+
+end # testset
+
+end # module LayoutRegisterTests

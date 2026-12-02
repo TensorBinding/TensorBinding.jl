@@ -139,8 +139,8 @@ function get_qpi(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
     _require_binary_position_space(H, "get_qpi")
 
     # ── Sanity: no aux DOFs ───────────────────────────────────────────────────
-    (H.spin_s !== nothing || H.nambu_s !== nothing ||
-     H.layer_s !== nothing || H.sublattice_s !== nothing) &&
+    (has_aux(H, :spin) || has_aux(H, :nambu) ||
+     has_aux(H, :layer) || has_aux(H, :sublattice)) &&
         error("get_qpi: auxiliary DOFs (spin, Nambu, layer, sublattice) are not supported. " *
               "Call get_qpi on the position-only Hamiltonian before add_spin! etc.")
 

@@ -308,8 +308,8 @@ function get_ldos_spatial(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
         full_resolution = num_x == H.N && num_y === nothing && num_avg == 1 &&
             x_start == 1 && x_end == H.N && x_groups === nothing && !grid &&
             xwin === nothing && ywin === nothing && box_half == 0 && reduce === :point &&
-            H.spin_s === nothing && H.nambu_s === nothing && H.layer_s === nothing &&
-            H.sublattice_s === nothing
+            !has_aux(H, :spin) && !has_aux(H, :nambu) && !has_aux(H, :layer) &&
+            !has_aux(H, :sublattice)
         full_resolution || throw(ArgumentError(
             "ordering=:conumber currently requires full-resolution 1D point sampling " *
             "without averaging, grids, blocks, custom groups, or auxiliary degrees of freedom"
@@ -338,7 +338,7 @@ function get_ldos_spatial(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
         error("get_ldos_spatial: reduce=:block is only supported in mode=:mpo.")
     Lx_uc   = something(H.Lx, H.L ÷ 2)
     Ly_uc   = H.L - Lx_uc
-    n_sub_H = isnothing(H.sublattice_s) ? 1 : dim(H.sublattice_s)
+    n_sub_H = !has_aux(H, :sublattice) ? 1 : aux_dim(H, :sublattice)
     plan = spatial_sampling_plan(H.L;
         Lx       = Lx_uc,
         grid     = grid,

@@ -103,12 +103,20 @@ export chern_marker_gpu, get_bands_gpu, get_dos_stochastic_gpu,
 #                            → Utils
 # core/Hamiltonian.jl        1D kinetic MPOs, the QTCI hopping builder hopping2MPO
 #                            → Utils, MPOTools
+# core/Register.jl          the site layout types (BinaryLayout, ChainLayout) and the auxiliary
+#                            register AuxRegister; the switch for reads of the v0.2 aux fields
+#                            → —
 # core/TBSystem.jl           TBHamiltonian, position spaces, get_Hamiltonian, add_hopping!/add_onsite!
 #                            → Utils, MPOTools, Hamiltonian, AuxDOF*, geometry*, ModelRegistry*,
 #                              NNNeighbor*
 # core/AuxDOF.jl             spin/Nambu indices, add_spin! & co., project_aux, sector projectors,
 #                            the aux projection AuxProjection/_project_aux_sectors, probe_state
 #                            → Utils, MPOTools, Hamiltonian, TBSystem, hopping2d*, Supercond*
+# core/AuxPrimitives.jl     the label interface of a site layout (position_sites, layout_state,
+#                            layout_element, layout_diagonal(_mpo)) and the register primitives
+#                            (aux_operator, aux_embed, aux_block(s), aux_trace, aux_state,
+#                            aux_expectation, unfuse), in any layout, fused or not
+#                            → Utils, Register, TBSystem, BitOrder*
 # lattice/geometry.jl        i → position closures, *_positions tables, _resolve_2d_geometry
 #                            → TBSystem
 # position_spaces/Fibonacci.jl  Zeckendorf space, Fib* ops, constructors, conumbering
@@ -241,8 +249,10 @@ export chern_marker_gpu, get_bands_gpu, get_dos_stochastic_gpu,
 include("core/Utils.jl")
 include("core/MPOTools.jl")
 include("core/Hamiltonian.jl")
+include("core/Register.jl")
 include("core/TBSystem.jl")
 include("core/AuxDOF.jl")
+include("core/AuxPrimitives.jl")
 include("lattice/geometry.jl")
 include("position_spaces/Fibonacci.jl")
 include("position_spaces/MetallicMean.jl")

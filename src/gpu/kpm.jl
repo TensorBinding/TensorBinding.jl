@@ -204,7 +204,7 @@ function get_ldos_spatial_gpu(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
     end
     Lx_uc   = something(H.Lx, H.L ÷ 2)
     Ly_uc   = H.L - Lx_uc
-    n_sub_H = isnothing(H.sublattice_s) ? 1 : dim(H.sublattice_s)
+    n_sub_H = !has_aux(H, :sublattice) ? 1 : aux_dim(H, :sublattice)
     plan = spatial_sampling_plan(H.L;
         Lx       = Lx_uc,
         grid     = grid,
@@ -467,10 +467,10 @@ function get_ldos_spatial_mps_gpu(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
     aux_requested = nambu_proj || spin_proj || layer_proj || sublat_proj ||
                     proj_nambu !== nothing || proj_s !== nothing ||
                     proj_layer !== nothing || proj_sl !== nothing
-    has_aux = !isnothing(H.nambu_s) || !isnothing(H.spin_s) ||
-              !isnothing(H.layer_s) || !isnothing(H.sublattice_s) ||
+    any_aux = has_aux(H, :nambu) || has_aux(H, :spin) ||
+              has_aux(H, :layer) || has_aux(H, :sublattice) ||
               length(H.sites) != H.L
-    (aux_requested || has_aux) && throw(ArgumentError(
+    (aux_requested || any_aux) && throw(ArgumentError(
         "get_ldos_spatial_mps_gpu: only position-only Hamiltonians are supported; " *
         "auxiliary degrees of freedom and auxiliary projections are not available " *
         "on this MPS GPU path."

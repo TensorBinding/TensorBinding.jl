@@ -25,8 +25,33 @@ bugs without breaking the API.
   and the mean-field loops refuse such a Hamiltonian instead of reading scrambled labels.
   The purifications (`mcweeny_purify`, `sp2_purify`, `get_density`,
   `purification_initial_guess`) accept it.
+- **Site layouts and the auxiliary register** (`core/Register.jl`, `core/AuxPrimitives.jl`;
+  not exported yet). A `TBHamiltonian` records its site order in a new field `layout`
+  (`site_layout(H)`: `BinaryLayout()`, the order of v0.2, unless converted) and its
+  auxiliary factors in `aux::AuxRegister`, which replaces the fields `spin_s`, `nambu_s`,
+  `layer_s` and `sublattice_s`: each factor sits on a site of its own or in a slot of one
+  fused site. The four names stay readable and writable as properties, with their v0.2
+  values; on a fused factor, which has no `Index` of its own, reading one is an error that
+  names the replacements. `has_aux(H, :spin)` and `aux_dim(H, :spin)` replace the idioms
+  `H.spin_s !== nothing` and `dim(H.spin_s)`. `to_layout` converts a Hamiltonian, an
+  operator or a state between the binary order, the 1D chain layout (`ChainLayout`, the
+  auxiliary sites after the position bits) and the anti-mirror layout with the factors fused
+  at the centre in canonical order (Nambu, spin, layer, sublattice), exact up to its cutoff.
+  The register primitives work in every layout, fused or not: `aux_operator` and
+  `aux_embed` (an operator on factors, alone or times a position-space term), `aux_block`,
+  `aux_blocks` and `aux_trace` (blocks, sectors and partial traces), `aux_state`,
+  `layout_state`, `layout_element`, `aux_expectation`, `layout_diagonal` and
+  `layout_diagonal_mpo` (in cell labels and factor values), `unfuse`. In the binary layout
+  every result is unchanged: the golden tests pass bit for bit. Test
+  `test/layout_register.jl`.
 
 ### Changed
+
+- **The site-order guards also test the site layout.** The label-reading APIs
+  (`_require_binary_position_space`, `_require_binary_site_order`) refuse a Hamiltonian in a
+  layout other than the binary and chain ones; the purifications accept every layout.
+  `add_spin!`'s `position` defaults to `nothing`, which is `:pre` as before in the binary
+  layout and `:post` in the chain layout, where `:pre` (in any aux mutator) is an error.
 
 - **Warnings for 1D constructions on a 2D Hamiltonian.** p-wave pairing
   (`add_superconductivity!` on a spinless `H`, also through the `:swave` redirect), the
