@@ -71,6 +71,44 @@ end
     @test norm(dl - db) <= tolA * norm(db)
 end
 
+@testset "get_qpi: the (k_x, k_y) map of a dense KPM reference" begin
+    Lx, Ly = 3, 2                                            # Lx ≠ Ly: a linear QFT scrambles
+    Hl = get_Hamiltonian("square_2d", 1.0; L = Lx + Ly, Lx, layout = :auto)
+    Hl.scale, Hl.center = 4.5, 0.0
+    ω, Ncheb, V = [-0.7, 0.5], 30, 1.5
+    x0 = 1 + 3 + 2 * 2^Lx                                    # the cell (3, 2), 1-based
+    q = TB.get_qpi(Hl, Ncheb, ω; impurity_site = x0, V, maxdim = 400, cutoff = 1e-14)
+    # the impurity Hamiltonian's window, estimated as get_qpi does (_invalidate_cache! resets it)
+    Hi = deepcopy(Hl)
+    Hi.mpo = +(Hi.mpo, TB.to_layout(TB._impurity_mpo(x0, Hl.L, TB.position_sites(Hl), V), Hl);
+               cutoff = 1e-14)
+    TB._invalidate_cache!(Hi); TB._ensure_scale!(Hi)
+    H0 = real(TB._label_matrix(Hl)); N = size(H0, 1)
+    H1 = copy(H0); H1[x0, x0] += V
+    function ldos(Hm, sc, c)
+        _, W, den, _ = TB._kpm_energy_grid(Ncheb, (ω .- c) ./ sc)
+        Ht = (Hm - c * I) / sc
+        Tm, T = Matrix(1.0I, N, N), Ht
+        A = W[1, :]' .* diag(Tm)
+        A += W[2, :]' .* diag(T)
+        for n in 3:Ncheb
+            Tm, T = T, 2Ht * T - Tm
+            A += W[n, :]' .* diag(T)
+        end
+        return A ./ den'
+    end
+    δA = ldos(H1, Hi.scale, Hi.center) - ldos(H0, Hl.scale, Hl.center)
+    Nx, Ny = 2^Lx, 2^Ly
+    for iω in eachindex(ω)
+        d = δA[:, iω] .- sum(δA[:, iω]) / N
+        F = [sum(d[x + y * Nx + 1] * cis(2π * (kx * x / Nx + ky * y / Ny)) for x in 0:Nx-1, y in 0:Ny-1) / sqrt(N)
+             for kx in 0:Nx-1, ky in 0:Ny-1]
+        want = vec(abs2.(F))                                 # k = k_x + k_y·2^Lx
+        @test q[iω, :] ≈ want rtol = 1e-4
+        @test sum(q[iω, :]) ≈ sum(abs2, d) rtol = 1e-4         # Parseval: the QFT is unitary
+    end
+end
+
 @testset "2D momentum diagonal: per-axis QFT on a torus" begin
     for (Lx, Ly) in ((3, 2), (2, 3))
         Hs = get_Hamiltonian("square_2d", 1.0; L = Lx + Ly, Lx, layout = :auto)

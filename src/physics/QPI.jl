@@ -121,7 +121,10 @@ times `1/π`; multiply by `π/H.scale` for physical units.
     As in [`get_bands`](@ref), the momenta come from one QFT over the linear index
     `n = ix + iy·2^Lx`, not from a QFT along x times one along y, so the reshape above does
     not give a `(kx, ky)` map: a modulation along x shows up along y, with a shear, and for
-    `Lx ≠ Ly` the map is scrambled. 1D is not affected.
+    `Lx ≠ Ly` the map is scrambled. 1D is not affected. In the anti-mirror layout
+    (`to_layout(H, :auto)`, or `layout = :auto` at the build) the transform is
+    `QFT_y ⊗ QFT_x`: column `k + 1` is the true momentum `k = k_x + k_y·2^Lx`, and
+    `reshape(qpi[1, :], 2^Lx, 2^Ly)` is the `(k_x, k_y)` map.
 """
 function get_qpi(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
                  impurity_site::Union{Int,Nothing}  = nothing,
@@ -136,7 +139,10 @@ function get_qpi(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
                  cutoff::Real        = 1e-8,
                  verbose::Bool       = false)
 
-    _require_binary_position_space(H, "get_qpi")
+    # the anti-mirror layout: labels through the binary frame, the per-axis QFT (true 2D
+    # momenta) and its momentum states (phase A3 of the layout plan)
+    lay_mode = _in_layout(H)
+    lay_mode || _require_binary_position_space(H, "get_qpi")
 
     # ── Sanity: no aux DOFs ───────────────────────────────────────────────────
     (has_aux(H, :spin) || has_aux(H, :nambu) ||
@@ -159,7 +165,8 @@ function get_qpi(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
     # ── Build perturbed Hamiltonian ───────────────────────────────────────────
     H_imp = deepcopy(H)
     if impurity_mode === :delta
-        imp_mpo   = _impurity_mpo(x0, H.L, H.sites, V)
+        imp_mpo   = lay_mode ? to_layout(_impurity_mpo(x0, H.L, position_sites(H), V), H) :
+                               _impurity_mpo(x0, H.L, H.sites, V)
         H_imp.mpo = +(H_imp.mpo, imp_mpo; cutoff=cutoff)
     else  # :gaussian
         r0 = collect(Float64, H.geometry(x0))
@@ -221,9 +228,13 @@ function get_qpi(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
 
     # sign=+1 → U_{kr} = e^{+2πikr/N}/√N  (physics forward QFT).
     # TCI.reverse places LSB at site 1, matching the quantics QFT convention.
-    FT_mpo = fix_sites(
+    # (in the layout: U = FTrevᵀ, the unitary _layout_conjugate_by_qft conjugates with, so
+    # that the momenta read with _kspace_bits are those of get_bands)
+    FT_mpo = lay_mode ? swapprime(_layout_qft_mpo(H; sign = +1.0), 0 => 1) : fix_sites(
         MPO(QuanticsTCI.quanticsfouriermpo(L_pos; sign=+1.0, normalize=true)),
         pos_s)
+    # the label order the window is learned in (the binary frame in the layout)
+    lab_s = lay_mode ? position_sites(H) : pos_s
 
     # ── Spatial window MPO (optional, built once, reused for all ω) ──────────
     # Smooth disk (2D) or interval (1D) mask learned via QTCI; same SDF machinery
@@ -260,14 +271,14 @@ function get_qpi(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
             xvals_w     = range(0, H.N - 1; length=H.N)
             qtt_w, _, _ = quanticscrossinterpolate(Float64,
                                x -> mfn(round(Int, x) + 1), xvals_w; tolerance=1e-6)
-            w_mps       = MPS(TCI.tensortrain(qtt_w.tci); sites=pos_s)
+            w_mps       = MPS(TCI.tensortrain(qtt_w.tci); sites=lab_s)
 
             # Promote MPS → diagonal MPO (same as mask_hamiltonian)
             w_mpo = outer(w_mps', w_mps)
             for i in 1:L_pos
-                w_mpo[i] = Quantics._asdiagonal(w_mps[i], pos_s[i])
+                w_mpo[i] = Quantics._asdiagonal(w_mps[i], lab_s[i])
             end
-            window_mpo = w_mpo
+            window_mpo = lay_mode ? to_layout(w_mpo, H) : w_mpo
         end
     end
 
@@ -303,6 +314,14 @@ function get_qpi(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
         # QPI(k,ω) = |δÃ(k,ω)|²  evaluated at every momentum index.
         # Read out with LSB-first encoding (site 1 = bit 0), consistent with the
         # QFT MPO convention after TCI.reverse — same as _eval_diag_mps in core/Utils.jl.
+        if lay_mode
+            # the momentum states of the per-axis QFT, k = k_x + k_y·2^Lx
+            for k in 0:H.N-1
+                qpi[iω, k+1] = abs2(inner(_layout_kspace_state(H, k), δÃ_mps))
+            end
+            verbose && iω % 10 == 0 && println("QPI: processed $iω / $Nω energies")
+            continue
+        end
         for k in 0:H.N-1
             acc = ITensor(1.0)
             for i in 1:L_pos
