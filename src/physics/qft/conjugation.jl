@@ -29,6 +29,8 @@ diagonal gives the k-resolved contribution to A(k,ω).
 """
 function conjugate_by_qft(W; tol=1e-9, maxdim::Int=100)
     sites  = _mpo_ket_sites(W)
+    # one QFT over the sites read as the bits of the label: refused on a layout's sites
+    _require_label_sites(sites, "conjugate_by_qft / get_spect_k")
     R      = length(sites)
     FTirev = fix_sites(MPO(TCI.reverse(QuanticsTCI.quanticsfouriermpo(R; sign=-1.0, normalize=true))), sites)
     FTrev  = fix_sites(MPO(TCI.reverse(QuanticsTCI.quanticsfouriermpo(R; sign=+1.0, normalize=true))), sites)

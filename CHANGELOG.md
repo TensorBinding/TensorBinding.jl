@@ -108,6 +108,15 @@ bugs without breaking the API.
   p-wave bond is a displacement `distance = (dx, dy)` with open per-axis shifts, on a
   position-only spin block; `get_scf(…, :pwave; distance)` passes it on in the layout (in
   the binary order it still does not, as before). Test `test/layout_scf.jl`.
+- **RPA in the anti-mirror layout.** `get_bubble_mpo`, `get_bubble_mpo_haydock`,
+  `get_rpa_susceptibility`, `get_rpa_susceptibility_column`, `get_rpa_susceptibility_wynn`
+  and the magnon bubble and susceptibilities take a Hamiltonian in the layout: the bubble
+  is MPO algebra on the interleaved register, the spin channels are the register's spin
+  blocks, the column index `j` is the binary label (its basis state built on the binary
+  frame), and the Wynn drivers read `χ(q)` by the per-axis transform at the true
+  `q = q_x + q_y·2^Lx`. `conjugate_by_qft(W)` and `get_spect_k` (one QFT over the sites
+  read as label bits) refuse the layout's sites, and with them `rpa_wynn_from_bubbles` on
+  bubbles in the layout. Test `test/layout_rpa.jl`.
 - **Non-Hermitian terms and KPM in the anti-mirror layout.** `add_nh_onsite!`,
   `loss_profile_mpo` (both spaces; `:full` reads the binary label of every site, as before),
   `add_loss!` and `hermitized_hamiltonian`/`hermitize` take a Hamiltonian in the layout (the

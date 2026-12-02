@@ -170,3 +170,9 @@ function _layout_get_bands(H::TBHamiltonian, Ncheb::Int, ω_resc; aux::AuxProjec
     end
     return Ak_w
 end
+
+# get_spect_k in the anti-mirror layout (the q-readout of the Wynn RPA drivers): the
+# momentum-space diagonal of W (on the sites of H) by the per-axis transform, dense, at
+# k = k_x + k_y·2^Lx (then the auxiliary factors, as layout_kspace_diagonal).
+_layout_spect_k(H::TBHamiltonian, W::MPO; tol::Real = 1e-9, maxdim::Int = 100) =
+    ComplexF64.(vec(layout_kspace_diagonal(H, W; tol, maxdim)))

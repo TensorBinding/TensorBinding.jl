@@ -138,7 +138,9 @@ function get_bubble_mpo(H1::TBHamiltonian, H2::TBHamiltonian, ω::Real;
                         krylov_start::Symbol  = :random,
                         krylov_residual_warn::Real = 0.1,
                         verbose::Bool         = false)
-    _require_binary_site_order(H1, "get_bubble_mpo"); _require_binary_site_order(H2, "get_bubble_mpo")
+    # generic MPO algebra on the interleaved register: any site layout (phase A3)
+    _in_layout(H1) || _require_binary_site_order(H1, "get_bubble_mpo")
+    _in_layout(H2) || _require_binary_site_order(H2, "get_bubble_mpo")
 
     L1 = H1.L; L2 = H2.L
     @assert L1 == L2 "H1 and H2 must have the same number of sites (got $L1 vs $L2)"
@@ -264,7 +266,8 @@ function get_bubble_mpo_haydock(H1::TBHamiltonian, H2::TBHamiltonian,
                                   purify_tol::Float64   = 1e-5,
                                   Ncheb::Int            = 150,
                                   verbose::Bool         = false)
-    _require_binary_site_order(H1, "get_bubble_mpo_haydock"); _require_binary_site_order(H2, "get_bubble_mpo_haydock")
+    _in_layout(H1) || _require_binary_site_order(H1, "get_bubble_mpo_haydock")
+    _in_layout(H2) || _require_binary_site_order(H2, "get_bubble_mpo_haydock")
 
     L1 = H1.L; L2 = H2.L
     @assert L1 == L2 "H1 and H2 must have the same number of sites (got $L1 vs $L2)"
