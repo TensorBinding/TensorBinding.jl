@@ -734,6 +734,24 @@ end
 function _antimirror_to_binary(H::TBHamiltonian; cutoff, maxdim)
     lay = site_layout(H)::AntiMirrorLayout
     reg = getfield(H, :aux)
+    dst_sites, dst_reg, posb = _binary_frame(H)
+    W = _convert_register(H.mpo, reg, lay, dst_sites, dst_reg; cutoff, maxdim)
+    conv(K) = _permute_matching(K, posb; cutoff, maxdim)
+    return TBHamiltonian(H; sites = dst_sites, mpo = W, aux = dst_reg, layout = BinaryLayout(),
+                         interaction_mpo = _convert_kernel(H.interaction_mpo, conv),
+                         fock_mpo = _convert_kernel(H.fock_mpo, conv))
+end
+
+# The binary frame of a Hamiltonian in the anti-mirror layout: the sites of the binary
+# register it converts back to (`_antimirror_to_binary`) and that register, without building
+# anything. Position sites untagged, in label order; each factor on its own site with its
+# register Index, in the order of the binary register the layout was made from, without the
+# factors removed since; a factor added since goes outermost on the side `H.aux_side` (start
+# for :pre, end for :post), as the v0.2 mutators add one, so that the v0.2 projection chain
+# (outermost first, from the ends) still applies. Returns (sites, register, position sites).
+function _binary_frame(H::TBHamiltonian)
+    lay = site_layout(H)::AntiMirrorLayout
+    reg = getfield(H, :aux)
     present = _reg_factors(reg)
     own = (nambu = nothing, spin = nothing, layer = nothing, sublattice = nothing)
     for f in present
@@ -751,11 +769,20 @@ function _antimirror_to_binary(H::TBHamiltonian; cutoff, maxdim)
             dst_sites = Index[dst_sites; [_reg_own_index(reg, f) for f in reverse(added)]]
         end
     end
-    W = _convert_register(H.mpo, reg, lay, dst_sites, dst_reg; cutoff, maxdim)
-    conv(K) = _permute_matching(K, posb; cutoff, maxdim)
-    return TBHamiltonian(H; sites = dst_sites, mpo = W, aux = dst_reg, layout = BinaryLayout(),
-                         interaction_mpo = _convert_kernel(H.interaction_mpo, conv),
-                         fock_mpo = _convert_kernel(H.fock_mpo, conv))
+    return dst_sites, dst_reg, posb
+end
+
+# An MPS or MPO built on the binary frame of H (all its sites, `_binary_frame(H)[1]`, in that
+# order) brought onto the sites of H: the same object as a binary-order build would give,
+# exact up to `cutoff` (the swap default keeps what an exact builder put in). This is how
+# the layout paths take label functions (initial guesses, kernels f(i, j)): they make the
+# object with the binary builder on the frame and convert it.
+function _from_binary_frame(W::Union{MPO, MPS}, H::TBHamiltonian;
+                            cutoff::Real = _swap_cutoff(H.sites), maxdim = nothing)
+    fsites, freg, _ = _binary_frame(H)
+    _chain_sites(W) == fsites ||
+        throw(ArgumentError("the object must be on the binary frame of H, in its order"))
+    return _convert_register(W, freg, BinaryLayout(), H.sites, getfield(H, :aux); cutoff, maxdim)
 end
 
 # The chain layout: the auxiliary sites after the position bits, outermost last in the

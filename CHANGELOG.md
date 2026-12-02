@@ -86,6 +86,16 @@ bugs without breaking the API.
   `pairing2MPO`, `bond_current_x`, the low-level `get_bands`) refuse tagged sites with an
   `ArgumentError` naming that route, instead of reading the layout's x bits backwards.
   Untagged sites behave as before. Test `test/layout_bare_helpers.jl`.
+- **Mean-field loops in the anti-mirror layout.** `scf_meanfield`, `scf_magnetic_hubbard`,
+  `staggered_magnetic_initial`, `add_interaction!` and `get_scf(…, :cdw | :magnetic)` take a
+  Hamiltonian in the layout. The loops are site-local; what is built from cell labels (the
+  staggered start, a kernel V(i, j)) is made by the binary builder on the binary frame and
+  converted, so it is the object of the binary path; the spin channels are the register's
+  spin blocks. `interaction = :distance` takes a displacement `distance = (dx, dy)`, or
+  terms `[(dx, dy) => w, …]`, with open per-axis shifts (no pair across the row ends; the
+  binary order's integer distance is refused there); `:dense` and `:distance` need a
+  position-only Hamiltonian. `get_scf`'s `distance` keyword is no longer typed `Integer`.
+  The BdG channels (`:swave`, `:pwave`) still refuse the layout. Test `test/layout_scf.jl`.
 - **`chern_marker` in the anti-mirror layout**, with or without a sublattice factor: the
   position operators are embedded through the register and the cell probes are
   `layout_state`s, so the marker matches the binary one (to the purification tolerance).

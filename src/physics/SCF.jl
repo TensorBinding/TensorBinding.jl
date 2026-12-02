@@ -294,8 +294,16 @@ profiles live on the same spinless position/sublattice sites as each spin block.
 function staggered_magnetic_initial(H::TBHamiltonian;
                                         amplitude::Real = 0.05,
                                         background::Real = 0.5)
-    _require_binary_site_order(H, "staggered_magnetic_initial")
+    _in_layout(H) || _require_binary_site_order(H, "staggered_magnetic_initial")
     H_up, _ = _split_spin_channels(H)
+    if _in_layout(H)
+        # the binary profile n ↦ background ± amplitude·(−1)^n on the binary frame of the
+        # spin block, brought over: the same initial state as the binary path
+        fs = _binary_frame(H_up)[1]
+        up = get_mps(H_up.L, fs, n -> background + amplitude * (-1)^n; type=Float64)
+        dn = get_mps(H_up.L, fs, n -> background - amplitude * (-1)^n; type=Float64)
+        return _from_binary_frame(up, H_up), _from_binary_frame(dn, H_up)
+    end
     rho_up = get_mps(H_up.L, H_up.sites,
                     n -> background + amplitude * (-1)^n;
                     type=Float64)
@@ -563,7 +571,7 @@ function scf_meanfield(H0::TBHamiltonian, hartree_builder;
                        purif_tol::Real = 1e-6,
                        stop_on_increase::Bool = false,
                        verbose::Bool = true)
-    _require_binary_site_order(H0, "scf_meanfield")
+    _in_layout(H0) || _require_binary_site_order(H0, "scf_meanfield")
     # max_scf_iter = 0 ended in a MethodError (no best state to return) up to v0.1.1
     max_scf_iter >= 1 ||
         throw(ArgumentError("scf_meanfield: max_scf_iter must be at least 1, got $max_scf_iter"))
@@ -683,7 +691,7 @@ function scf_magnetic_hubbard(H0::TBHamiltonian, U::Union{Number, MPO};
                               purif_maxiter::Int = 40,
                               purif_tol::Real = 1e-6,
                               verbose::Bool = true)
-    _require_binary_site_order(H0, "scf_magnetic_hubbard")
+    _in_layout(H0) || _require_binary_site_order(H0, "scf_magnetic_hubbard")
     H0_up, H0_dn = _split_spin_channels(H0)
     sites = H0_up.sites
     if initial_up === nothing || initial_dn === nothing
@@ -1169,18 +1177,86 @@ end
 
 function _split_spin_channels(H0::TBHamiltonian)
     !has_aux(H0, :spin) && return H0, H0
+    # in the anti-mirror layout the spin can share the fused site: its sector blocks, on the
+    # reduced register (the same sites for both)
+    _in_layout(H0) && return aux_block(H0, :spin => (1, 1)), aux_block(H0, :spin => (2, 2))
     return _project_spin_sector(H0, 1), _project_spin_sector(H0, 2)
+end
+
+# The SCF paths of a Hamiltonian in the anti-mirror layout (phase A3 of the layout plan).
+# Everything in the loops is site-local (diagonals, constants, sums, purification) except
+# what is built from cell labels: those objects are made with the binary builders on the
+# binary frame of H and converted (`_from_binary_frame`, `to_layout`), so they are the
+# objects of the binary path, and the pair kernels use the per-axis shifts.
+function _layout_position_only(H::TBHamiltonian, what::AbstractString)
+    isempty(auxiliary_sites(H)) ||
+        throw(ArgumentError("$what in the anti-mirror layout needs a position-only " *
+                            "Hamiltonian (its interaction kernel acts on the position sites)"))
+    return nothing
+end
+
+# A pair term `(dx, dy) => w` (or `((dx, dy), w)`) of a 2D pair interaction.
+function _pair_term_2d(term)
+    d, w = term isa Pair ? (term.first, term.second) :
+           (term isa Tuple && length(term) == 2) ? term :
+           throw(ArgumentError("pair terms in the anti-mirror layout are `(dx, dy) => weight`"))
+    (d isa Tuple && length(d) == 2 && all(x -> x isa Integer, d)) ||
+        throw(ArgumentError("a pair distance in the anti-mirror layout is a displacement " *
+                            "(dx, dy) of cells, not $(repr(d)): the binary order's integer " *
+                            "distance runs along the linear index and crosses the row ends"))
+    return (Int(d[1]), Int(d[2])), w
+end
+
+# The pair interaction Σ_(d, w) S_d·D_w + D_w·S_d† on the position sites of H (chain
+# order), S_d the open per-axis shift by d = (dx, dy) and D_w the diagonal of w(i) (the
+# cell label i, 0-based): rows i + d, columns i with weight w(i), and the transpose, as
+# pair_distance_interaction_mpo in the binary order, with no bond across the row ends.
+function _layout_pair_interaction_mpo(H::TBHamiltonian, terms; type = Float64,
+                                      tol::Real = 1e-8, maxdim::Int = 100, cutoff::Real = 1e-8)
+    isempty(terms) && throw(ArgumentError("at least one pair term is required"))
+    chainpos = _chain_position_sites(H)
+    acc = nothing
+    for term in terms
+        d, w = _pair_term_2d(term)
+        d == (0, 0) && throw(ArgumentError("a pair displacement must not be (0, 0)"))
+        D = w isa MPO ? w :
+            w isa Number ? w * MPO(chainpos, "Id") :
+            w isa Function ?
+                to_layout(get_diagonal_mpo(H.L, position_sites(H), x -> w(round(Int, x) - 1);
+                                           type, tol), H) :
+            throw(ArgumentError("a pair weight is a Number, a Function of the cell label or an MPO"))
+        S = axis_shift_mpo(H, d...; boundary = :open)
+        op = +(apply(S, D; maxdim, cutoff), apply(D, shift_adjoint_mpo(S); maxdim, cutoff);
+               maxdim, cutoff)
+        acc = acc === nothing ? op : +(acc, op; maxdim, cutoff)
+    end
+    ITensorMPS.truncate!(acc; maxdim, cutoff)
+    return acc
 end
 
 function _make_cdw_builder(H0::TBHamiltonian, U;
                           interaction::Symbol,
                           background,
-                          distance::Integer,
+                          distance,
                           maxdim::Int,
                           cutoff::Real,
                           tol::Real,
                           kwargs...)
     mode = lowercase(String(interaction))
+    if _in_layout(H0) && !(mode in ("local", "onsite", "on_site"))
+        what = "get_scf(…, :cdw; interaction=:$interaction)"
+        _layout_position_only(H0, what)
+        hartree(op) = (ρ::MPS, sites) -> hartree_mpo_from_density(ρ, op, sites; background,
+                                                                  maxdim, cutoff)
+        if mode in ("dense", "longrange", "long_range")
+            # a kernel V(i, j) on the cell labels: the binary build, brought over
+            op = U isa MPO ? U : to_layout(get_mpo(H0.L, position_sites(H0), U; tol, kwargs...), H0)
+            return hartree(op)
+        elseif mode in ("distance", "pair", "pairs")
+            terms = U isa AbstractVector ? U : [distance => U]
+            return hartree(_layout_pair_interaction_mpo(H0, terms; tol, maxdim, cutoff))
+        end
+    end
     if mode in ("local", "onsite", "on_site")
         U isa Number || error("get_scf(..., :CDW; interaction=:local) requires numeric U.")
         return cdw_hartree_builder(U; background=background,
@@ -1233,7 +1309,7 @@ docstrings for the fields.
 function get_scf(H0::TBHamiltonian, channel::Symbol;
                  interaction::Symbol = :dense,
                  kwargs...)
-    _require_binary_position_space(H0, "get_scf")
+    _in_layout(H0) || _require_binary_position_space(H0, "get_scf")
     ch = _canonical_channel(channel)
     ch === :swave &&
         error("get_scf(H0, :swave) requires an explicit coupling: use get_scf(H0, g, :swave).")
@@ -1287,7 +1363,7 @@ list the fields, which differ by channel.
 function get_scf(H0::TBHamiltonian, U, channel::Symbol;
                  interaction::Symbol = :local,
                  background::Real = 0.5,
-                 distance::Integer = 1,
+                 distance = 1,               # an Integer; (dx, dy) in the anti-mirror layout
                  initial_density::Union{Nothing,MPS}=nothing,
                  initial_hartree::Union{Nothing,MPO}=nothing,
                  density_mode::Symbol = :direct,
@@ -1309,7 +1385,7 @@ function get_scf(H0::TBHamiltonian, U, channel::Symbol;
                  stop_on_increase::Bool = false,
                  verbose::Bool = true,
                  builder_kwargs...)
-    _require_binary_position_space(H0, "get_scf")
+    _in_layout(H0) || _require_binary_position_space(H0, "get_scf")
     ch = _canonical_channel(channel)
     dmethod = _canonical_density_method(method === nothing ? density_method : method)
     # A scale not given is left to the driver: scf_magnetic_hubbard defaults to H0.scale

@@ -1435,23 +1435,19 @@ Store a pre-built interaction MPO in `H` for later use with `get_scf(H, channel)
 
 `type`, `tol` and `kwargs` are passed to [`get_mpo`](@ref) for a `Function` `V`
 (it forwards `kwargs` to the QTCI of a 2-arg kernel).
+
+In the anti-mirror layout the kernel is stored on the position sites of `H` in their chain
+order: a function is built in label order and converted, a number is `V · Id` there, and an
+`MPO` is taken on those sites or on `position_sites(H)` (label order) and converted.
 """
 function add_interaction!(H::TBHamiltonian, V;
                           channel::Symbol = :hartree,
                           type::Type = Float64,
                           tol::Real = 1e-8,
                           kwargs...)
-    _require_binary_position_space(H, "add_interaction!")
-    pos_s = _pos_sites(H)
-    mpo = if V isa MPO
-        V
-    elseif V isa Number
-        V * MPO(collect(pos_s), "Id")
-    elseif V isa Function
-        get_mpo(H.L, pos_s, V; type=type, tol=tol, kwargs...)
-    else
-        error("add_interaction!: unsupported V type $(typeof(V)). Use Number, Function, or MPO.")
-    end
+    _in_layout(H) || _require_binary_position_space(H, "add_interaction!")
+    mpo = _in_layout(H) ? _layout_interaction_mpo(H, V; type, tol, kwargs...) :
+          _binary_interaction_mpo(H, V; type, tol, kwargs...)
 
     ch = lowercase(String(channel))
     if ch in ("hartree", "default")
@@ -1462,6 +1458,40 @@ function add_interaction!(H::TBHamiltonian, V;
         error("add_interaction!: unknown channel :$channel. Use :hartree or :fock.")
     end
     return H
+end
+
+function _binary_interaction_mpo(H::TBHamiltonian, V; type, tol, kwargs...)
+    pos_s = _pos_sites(H)
+    return if V isa MPO
+        V
+    elseif V isa Number
+        V * MPO(collect(pos_s), "Id")
+    elseif V isa Function
+        get_mpo(H.L, pos_s, V; type=type, tol=tol, kwargs...)
+    else
+        error("add_interaction!: unsupported V type $(typeof(V)). Use Number, Function, or MPO.")
+    end
+end
+
+# In the anti-mirror layout the kernel lives on the position sites of H in their chain
+# order (as to_layout converts a stored kernel): a function is built in label order on the
+# binary frame and brought over; an MPO is taken on those sites, or on position_sites(H) in
+# label order and converted.
+function _layout_interaction_mpo(H::TBHamiltonian, V; type, tol, kwargs...)
+    chainpos = _chain_position_sites(H)
+    if V isa MPO
+        vs = _chain_sites(V)
+        vs == chainpos && return V
+        vs == position_sites(H) && return to_layout(V, H)
+        throw(ArgumentError("add_interaction!: in the anti-mirror layout an MPO kernel must be " *
+                            "on the position sites of H in their chain order, or on " *
+                            "position_sites(H) in label order"))
+    elseif V isa Number
+        return V * MPO(chainpos, "Id")
+    elseif V isa Function
+        return to_layout(get_mpo(H.L, position_sites(H), V; type, tol, kwargs...), H)
+    end
+    error("add_interaction!: unsupported V type $(typeof(V)). Use Number, Function, or MPO.")
 end
 
 
