@@ -5,7 +5,7 @@ reading of semantic versioning: before 1.0, a change in the minor number (0.1 �
 is breaking, and a change in the last number (0.1.0 → 0.1.1) adds features or fixes
 bugs without breaking the API.
 
-## Unreleased
+## [Unreleased]
 
 ### Added
 
@@ -25,6 +25,19 @@ bugs without breaking the API.
   and the mean-field loops refuse such a Hamiltonian instead of reading scrambled labels.
   The purifications (`mcweeny_purify`, `sp2_purify`, `get_density`,
   `purification_initial_guess`) accept it.
+
+### Changed
+
+- **Warnings for 1D constructions on a 2D Hamiltonian.** p-wave pairing
+  (`add_superconductivity!` on a spinless `H`, also through the `:swave` redirect), the
+  non-Hermitian directional hops (`nh_nonreciprocal_hopping_mpo`,
+  `add_nh_nonreciprocal_hopping!`, `add_nh_skin_hopping!`) and `scf_pwave_equalspin` shift
+  the linear position index n = ix + iy·2^Lx. On a 2D Hamiltonian (`H.Lx` set) they
+  therefore bond the last site of each row to the first of the next and make no y bonds,
+  as `add_soc!(:rashba)` does, which has warned since 0.2.1. They now warn there too,
+  except for a shift by whole rows (`nn` or `distance` a multiple of 2^Lx), which is a
+  pure y hop. The terms are unchanged. Hamiltonians from the direct sublattice builders
+  leave `Lx` unset and are not caught. Test `test/bugfix_linear_index_2d_warn.jl`.
 
 ## [0.2.2] — 2026-11-18
 

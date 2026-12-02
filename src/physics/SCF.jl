@@ -1000,6 +1000,10 @@ Delta_dn(i) = pairing_sign * V * F_dn(i, i + distance)
 `eta_down=-1` gives a helical initial seed, while `eta_down=1` starts the two
 equal-spin channels with the same sign.
 
+The bonds `(i, i + distance)` are on the linear position index, so on a 2D Hamiltonian
+(`H0.Lx` set) they run along x and across the row ends, with no y bonds (unless
+`distance` is a multiple of 2^Lx); the function warns there.
+
 Returns `(; converged, iterations, rms_error, delta_up_mps, delta_dn_mps,
 anomalous_up_mps, anomalous_dn_mps, density_mpo, ham, history)`: the mixed equal-spin
 gap profiles and the last anomalous profiles (MPS), the last BdG density matrix and BdG
@@ -1026,6 +1030,7 @@ function scf_pwave_equalspin(H0::TBHamiltonian, V::Number;
                              purif_tol::Real = 1e-6,
                              verbose::Bool = true)
     _require_binary_site_order(H0, "scf_pwave_equalspin")
+    _warn_linear_index_2d(H0, "scf_pwave_equalspin", distance)
     H_base_up, _ = _split_spin_channels(H0.spin_s === nothing ? (Htmp = deepcopy(H0); add_spin!(Htmp; cutoff=cutoff, maxdim=maxdim); Htmp) : H0)
     sites = H_base_up.sites
     delta_up = _pairing_profile_mps(initial_up, H_base_up.L, sites;
