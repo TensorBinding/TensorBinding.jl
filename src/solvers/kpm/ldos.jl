@@ -299,7 +299,10 @@ function get_ldos_spatial(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
                            proj_layer        = nothing,
                            sublat_proj::Bool = false,   # kept for backward compat; auto-on when H.sublattice_s is set
                            proj_sl           = nothing)
-    (reduce === :block || length(H.sites) != H.L) && _require_binary_site_order(H, "get_ldos_spatial")
+    # the block readout reads the binary bits; auxiliary sites are read in the binary order
+    # or through the register primitives of a layout (solvers/kpm/layout_kpm.jl)
+    (reduce === :block || (length(H.sites) != H.L && !_in_layout(H))) &&
+        _require_binary_site_order(H, "get_ldos_spatial")
 
     ordering in (:physical, :conumber) ||
         throw(ArgumentError("ordering must be :physical or :conumber"))
@@ -451,7 +454,11 @@ function get_ldos_spatial(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
                                  if d.on && !isnothing(d.index))
         pos_sites = filter(s -> s ∉ aux_to_drop, H.sites)
 
-        psi_dict = if isempty(aux_to_drop)
+        psi_dict = if _in_layout(H) && !isempty(aux_to_drop)
+            # a layout: the factors are projected by aux_blocks, the probes live on the
+            # chain's position sites
+            Dict(x => _layout_position_state(H, x - 1) for x in all_xs)
+        elseif isempty(aux_to_drop)
             Dict(x => probe_state(H, x) for x in all_xs)
         else
             @assert length(pos_sites) == H.L "get_ldos_spatial: $(length(pos_sites)) position sites after dropping aux but expected H.L=$(H.L)."
@@ -482,7 +489,10 @@ function get_ldos_spatial(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
         # n_sub atoms). Without a sublattice (n_sub = s = 1, scale 1.0) the
         # column is the pixel u.
         function accumulate_Tn!(Tk, n)
-            for (Tp, s) in _project_aux_sectors(Tk, aux; sublattice=has_sublat)
+            Tsectors = _in_layout(H) ?
+                _layout_project_aux_sectors(Tk, H, aux; sublattice=has_sublat) :
+                _project_aux_sectors(Tk, aux; sublattice=has_sublat)
+            for (Tp, s) in Tsectors
                 diag_n = ITensorMPS.truncate!(extract_diagonal_to_mps(Tp); cutoff=cutoff)
                 scale  = average_sl ? 1.0 / n_sub : 1.0
                 for (u, val) in spatial_vals_cpu(diag_n)

@@ -60,7 +60,15 @@ bugs without breaking the API.
   and y bonds, `2λ(σ_y sin k_x − σ_x sin k_y)` in the convention of the 1D term, and the
   spinless p-wave pairing needs a choice, `pairing = :px`, `:py` or `:px_ipy`. The non-Hermitian
   directional hops (`nh_nonreciprocal_hopping_mpo`, `add_nh_nonreciprocal_hopping!`,
-  `add_nh_skin_hopping!`) take `axis = :x` or `:y` there. Tests
+  `add_nh_skin_hopping!`) take `axis = :x` or `:y` there.
+- **Spectral methods in the anti-mirror layout.** `get_ldos_spatial` (both modes, sublattice
+  resolved or averaged, single sectors), `get_ldos_online`, `get_dos_stochastic` and
+  `get_dos_trace` work on a Hamiltonian whose auxiliary factors are fused at the centre: the
+  projections go through the register primitives, the probes through `layout_state`, with the
+  same results as on the binary Hamiltonian. The 2D Fourier transform of the layout is
+  `QFT_y ⊗ QFT_x` (`layout_kspace_diagonal`), a true 2D transform with the momentum label
+  k = k_x + k_y·2^Lx (the binary `conjugate_by_qft` transforms the linear index). Test
+  `test/layout_spectral.jl`. Tests
   `test/layout_lattices.jl`, `test/layout_mutators.jl`, `test/layout_builders.jl`.
 
 ### Changed

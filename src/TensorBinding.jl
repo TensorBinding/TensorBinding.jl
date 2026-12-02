@@ -183,6 +183,9 @@ export chern_marker_gpu, get_bands_gpu, get_dos_stochastic_gpu,
 #                            → Utils, TBSystem, AuxDOF, DMRG, kpm/kernels, kpm/recursion
 # solvers/kpm/exciton.jl     exciton LDOS
 #                            → Utils, TBSystem, DMRG, kpm/kernels, kpm/recursion
+# solvers/kpm/layout_kpm.jl  the spectral methods' auxiliary projection in a non-binary layout:
+#                            the register's dimensions, layout probes, aux_blocks sectors
+#                            → Register, TBSystem, AuxDOF, AuxPrimitives
 # solvers/Krylov.jl          get_green_krylov (GMRES or MINRES local solver), Haydock
 #                              recursion (haydock_cf & co.)
 #                            → Utils, MPOTools, TBSystem
@@ -207,6 +210,9 @@ export chern_marker_gpu, get_bands_gpu, get_dos_stochastic_gpu,
 # physics/qft/bands.jl       get_bands; the overview of physics/qft/
 #                            → Utils, TBSystem, AuxDOF, masks2d, DMRG, kpm/kernels,
 #                              kpm/recursion, qft/conjugation, qft/kpath
+# physics/qft/layout_qft.jl  the 2D Fourier transform of an anti-mirror register (QFT_y ⊗ QFT_x),
+#                            its momentum labels, layout_kspace_diagonal
+#                            → Utils, TBSystem, AuxPrimitives, BitOrder, LayoutLattices
 # physics/qft/exciton_spectra.jl  exciton bands and continuum
 #                            → Utils, TBSystem, DMRG, kpm/kernels, kpm/recursion, TwoParticle
 # physics/rpa/bubble.jl      polarization bubble Π₀(ω) via KPM, Krylov or Haydock
@@ -290,6 +296,7 @@ include("solvers/kpm/cached.jl")
 include("solvers/kpm/ldos.jl")
 include("solvers/kpm/dos.jl")
 include("solvers/kpm/exciton.jl")
+include("solvers/kpm/layout_kpm.jl")
 include("solvers/Krylov.jl")
 include("solvers/CorrectionVector.jl")
 include("solvers/Timeev.jl")
@@ -300,6 +307,7 @@ include("physics/TwoParticle.jl")
 include("physics/qft/conjugation.jl")
 include("physics/qft/kpath.jl")
 include("physics/qft/bands.jl")
+include("physics/qft/layout_qft.jl")
 include("physics/qft/exciton_spectra.jl")
 include("physics/rpa/bubble.jl")
 include("physics/rpa/cheb2d.jl")

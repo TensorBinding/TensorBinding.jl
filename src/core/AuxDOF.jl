@@ -1075,6 +1075,9 @@ function _aux_projection(H::TBHamiltonian;
         nambu_proj, spin_proj, layer_proj, sublat_proj =
             _autoenable_proj(H, nambu_proj, spin_proj, layer_proj, sublat_proj)
     end
+    # another layout: the factors' dimensions from the register (solvers/kpm/layout_kpm.jl)
+    _in_layout(H) && return _layout_aux_projection(H, nambu_proj, proj_nambu, spin_proj, proj_s,
+                                                   layer_proj, proj_layer, sublat_proj, proj_sl)
     nambu_s,  nambu_side  = has_aux(H, :nambu)      ? aux_site(H, :nambu)      : (nothing, :pre)
     spin_s,   spin_side   = has_aux(H, :spin)       ? aux_site(H, :spin)       : (nothing, :pre)
     layer_s,  layer_side  = has_aux(H, :layer)      ? aux_site(H, :layer)      : (nothing, :pre)
@@ -1266,4 +1269,4 @@ function probe_state(H::TBHamiltonian, x::Integer, ::Nothing = nothing)
 end
 
 probe_state(H::TBHamiltonian, x::Integer, σ::NTuple{4,Integer}) =
-    _ldos_make_psi0(H, x, σ...)
+    _in_layout(H) ? _layout_probe_state(H, x, σ) : _ldos_make_psi0(H, x, σ...)
