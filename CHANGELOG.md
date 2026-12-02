@@ -74,7 +74,10 @@ bugs without breaking the API.
   k = k_x + k_y·2^Lx (the binary `conjugate_by_qft` transforms the linear index), and
   `get_bands` uses it there: A(k, ω) at the true (k_x, k_y) of each k-group label
   `(k_y << Lx) | k_x`, with `H.Lx` (the binary sampling plan takes `L ÷ 2`), k-paths
-  included. Test `test/layout_spectral.jl`.
+  included. Test `test/layout_spectral.jl`. Also the purification readouts `get_ldos_drho`
+  and `get_dos_drho` (the result on the sites of `H`; `layout_diagonal` reads it in label
+  order) and `mask_hamiltonian` (the masks built in label order and converted, one per
+  sublattice; test `test/layout_builders.jl`).
 - **The layout tag.** The position sites of a Hamiltonian in the anti-mirror layout are its
   binary sites with the tag `"antimirror"` added (the same ids), so an object of the layout
   and one of the binary order share no site index, and `to_layout(…, :binary)` gives the

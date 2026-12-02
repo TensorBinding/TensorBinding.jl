@@ -129,6 +129,20 @@ end
                                             sublat_from = 1, sublat_to = 2)
 end
 
+@testset "mask_hamiltonian (A3): $name" for (name, build) in (
+        ("square", () -> get_Hamiltonian("square_2d", 1.0; L = 6, Lx = 3)),
+        ("honeycomb, one mask per sublattice", () -> get_Hamiltonian("honeycomb", 1.0; L = 4, Lx = 2)),
+    )
+    Hb = build(); Hl = TB.to_layout(Hb, :auto)
+    sdf = TB.sdf_disk(2.0, 2.0, 2.2)
+    Mb = TB.mask_hamiltonian(Hb, sdf; sigma = 0.4, tol = 1e-12, maxdim = 400, cutoff = 1e-14)
+    Ml = TB.mask_hamiltonian(Hl, sdf; sigma = 0.4, tol = 1e-12, maxdim = 400, cutoff = 1e-14)
+    @test TB.site_layout(Ml) isa TB.AntiMirrorLayout
+    # the masks are exact; M·H·M is two truncated products at cutoff 1e-14 (the policy's 1e-5)
+    @test TB._label_matrix(Ml) ≈ TB._label_matrix(Mb) atol = 1e-5
+    @test norm(TB._label_matrix(Mb) - TB._label_matrix(Hb)) > 0.1      # the mask does act
+end
+
 end # testset
 
 end # module LayoutBuildersTests

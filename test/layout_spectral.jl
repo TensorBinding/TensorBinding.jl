@@ -52,6 +52,25 @@ end
     @test get_dos_trace(Hl, 12, ω; KW...) ≈ get_dos_trace(Hb, 12, ω; KW...) atol = 1e-9
 end
 
+@testset "purification readouts get_ldos_drho / get_dos_drho" begin
+    Hb = get_Hamiltonian("honeycomb", 1.0; L = 4, Lx = 2)
+    add_zeeman!(Hb, 0.3; direction = :x)                      # spin × sublattice, fused
+    Hb.scale, Hb.center = 5.0, 0.0
+    Hl = TB.to_layout(Hb, :auto)
+    kw = (; dmu = 0.1, maxdim = 400, cutoff = 1e-14, maxiters = 80, tol = 1e-10)
+    @test TB.get_dos_drho(Hl, [-0.6, 0.4]; kw...) ≈ TB.get_dos_drho(Hb, [-0.6, 0.4]; kw...) rtol = 1e-5
+    # A = (ρ₊ − ρ₋)/(2δμ): the densities' 1e-5 (the policy, relative Frobenius) times 1/(2δμ)
+    tolA = 1e-5 / (2 * kw.dmu)
+    Ab, Al = TB.get_ldos_drho(Hb, -0.6; kw...), TB.get_ldos_drho(Hl, -0.6; kw...)
+    db, dl = TB.layout_diagonal(Hb, Ab), TB.layout_diagonal(Hl, Al)
+    @test norm(dl - db) <= tolA * norm(db)
+    ab = TB.get_ldos_drho(Hb, -0.6; mode = :mps, kw...)
+    al = TB.get_ldos_drho(Hl, -0.6; mode = :mps, kw...)
+    db = TB.layout_diagonal(Hb, TB.mps_to_diagonal_mpo(ab, Hb.sites))
+    dl = TB.layout_diagonal(Hl, TB.mps_to_diagonal_mpo(al, Hl.sites))
+    @test norm(dl - db) <= tolA * norm(db)
+end
+
 @testset "2D momentum diagonal: per-axis QFT on a torus" begin
     for (Lx, Ly) in ((3, 2), (2, 3))
         Hs = get_Hamiltonian("square_2d", 1.0; L = Lx + Ly, Lx, layout = :auto)

@@ -643,6 +643,10 @@ where ρ(μ) = θ(μ − H) is the purified density matrix at Fermi level μ.
 - `maxiters`: maximum McWeeny iterations per purification call
 - `tol`     : idempotency convergence threshold ‖ρ²−ρ‖/‖ρ‖
 - `verbose` : print McWeeny residuals
+
+In a site layout other than the binary one (the anti-mirror layout) the result lives on the
+sites of `H`: read the `:mpo` result in label order with `layout_diagonal(H, A)`, and the
+`:mps` one with `layout_diagonal(H, mps_to_diagonal_mpo(A, H.sites))`.
 """
 function get_ldos_drho(H::TBHamiltonian, ω::Real;
                        mode::Symbol    = :mpo,
@@ -652,7 +656,7 @@ function get_ldos_drho(H::TBHamiltonian, ω::Real;
                        maxiters::Int   = 30,
                        tol::Float64    = 1e-5,
                        verbose::Bool   = false)
-    _require_binary_position_space(H, "get_ldos_drho")
+    _in_layout(H) || _require_binary_position_space(H, "get_ldos_drho")
     mode in (:mpo, :mps) ||
         error("get_ldos_drho: mode must be :mpo or :mps, got :$mode")
     _ensure_scale!(H)
@@ -697,7 +701,7 @@ function get_dos_drho(H::TBHamiltonian, ω::Real;
                       maxiters::Int   = 30,
                       tol::Float64    = 1e-5,
                       verbose::Bool   = false)
-    _require_binary_position_space(H, "get_dos_drho")
+    _in_layout(H) || _require_binary_position_space(H, "get_dos_drho")
     _ensure_scale!(H)
 
     guess(ϵ) = purification_initial_guess(H; ϵF=ϵ, maxdim=maxdim, cutoff=cutoff)
