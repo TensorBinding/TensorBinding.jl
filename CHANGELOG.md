@@ -75,6 +75,17 @@ bugs without breaking the API.
   `get_bands` uses it there: A(k, ω) at the true (k_x, k_y) of each k-group label
   `(k_y << Lx) | k_x`, with `H.Lx` (the binary sampling plan takes `L ÷ 2`), k-paths
   included. Test `test/layout_spectral.jl`.
+- **The layout tag.** The position sites of a Hamiltonian in the anti-mirror layout are its
+  binary sites with the tag `"antimirror"` added (the same ids), so an object of the layout
+  and one of the binary order share no site index, and `to_layout(…, :binary)` gives the
+  binary indices back verbatim. `position_sites(H)` returns the binary frame (untagged, label
+  order), on which the package's builders work; `to_layout(W, H)` brings the result over.
+  The helpers that read a bare site list as the bits of the cell label (`get_mps`,
+  `get_mpo`, `get_diagonal_mpo`, `shift_mpo`, `shift_pair_mpos`, `binary_to_MPS`,
+  `eval_mps`, `basis_amplitude`, `compute_basis_overlaps`, `get_matrix`, `hopping2MPO`,
+  `pairing2MPO`, `bond_current_x`, the low-level `get_bands`) refuse tagged sites with an
+  `ArgumentError` naming that route, instead of reading the layout's x bits backwards.
+  Untagged sites behave as before. Test `test/layout_bare_helpers.jl`.
 - **`chern_marker` in the anti-mirror layout**, with or without a sublattice factor: the
   position operators are embedded through the register and the cell probes are
   `layout_state`s, so the marker matches the binary one (to the purification tolerance).

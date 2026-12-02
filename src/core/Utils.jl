@@ -38,6 +38,33 @@ ITensors.op(::OpName"sigma_minus", ::SiteType"Qubit") =
 ITensors.op(::OpName"sigma_d",::SiteType"Qubit") = [0 0; 0 1]   # |1><1|
 ITensors.op(::OpName"sigma_u",::SiteType"Qubit") = [1 0; 0 0]   # |0><0|
 
+# The layout tag. Every position site that a non-binary site layout moves (the anti-mirror
+# layout, position_spaces/BitOrder.jl) is the binary site with this tag added: the same id,
+# so `_frame_site` gives back the site of the binary register (the "binary frame"), but a
+# different Index, so an object of the layout and one of the binary order share no site
+# index. The helpers below that build or read in the binary label order from a bare site
+# list (get_mps, get_mpo, get_diagonal_mpo, shift_mpo, eval_mps, get_matrix, …) refuse
+# tagged sites through `_require_label_sites` instead of reading layout positions as label
+# bits. Build on `position_sites(H)` (the binary frame, label order) and bring the result
+# over with `to_layout(W, H)`.
+const _LAYOUT_TAG = "antimirror"
+_layout_site(s::Index) = addtags(s, _LAYOUT_TAG)
+_frame_site(s::Index) = removetags(s, _LAYOUT_TAG)
+_is_layout_site(s::Index) = hastags(s, _LAYOUT_TAG)
+
+function _require_label_sites(sites, api::AbstractString)
+    for s in sites
+        s isa Index && _is_layout_site(s) &&
+            throw(ArgumentError("$api reads the sites it is given as the bits of the cell " *
+                                "label, most significant first, but these are the sites of " *
+                                "a Hamiltonian in the anti-mirror layout. Build on " *
+                                "position_sites(H) (the label order) and bring the result " *
+                                "over with to_layout(W, H), or use the layout tools " *
+                                "(layout_state, layout_diagonal, aux_embed)."))
+    end
+    return nothing
+end
+
 # ============================================================
 # 2. Shift MPOs: |n⟩ → |n + q⟩ on a binary-encoded chain, so (Qψ)(x) = ψ(x − q)
 # ============================================================
@@ -54,6 +81,7 @@ default `true` was never reached: a two-argument call dispatches to the keyword 
 Negative shifts: `shift_mpo`.
 """
 function build_shift_mpo(sites, q, cyclic)
+    _require_label_sites(sites, "shift_mpo")
     N      = length(sites)
     q_bits = [(q >> (N - i)) & 1 for i in 1:N]
     links  = [Index(2, "Link,l$n") for n in 0:N+1]
@@ -151,6 +179,7 @@ psi   = binary_to_MPS(5, 4, sites)   # |0101>
 ```
 """
 function binary_to_MPS(n::Integer, L::Integer, sites)
+    _require_label_sites(sites, "binary_to_MPS")
     return MPS(sites, to_binary_vector(n, L))
 end
 
@@ -389,6 +418,7 @@ convention.
 """
 function eval_mps(A::MPS, n::Int)
     sites = siteinds(A)
+    _require_label_sites(sites, "eval_mps")
     psi = binary_to_MPS(n, length(sites), sites)
     return real(inner(psi, A))
 end
@@ -1202,13 +1232,15 @@ lost for 3 of 5 seeds; a single nonzero site threw for 5 of 5). Two ways round i
 `check=false` (the default) keeps the plain QTCI build of v0.2.0.
 """
 function get_mps(L::Int, sites, f; type=Float64, tol::Real=1e-8, check::Bool=false)
+    _require_label_sites(sites, "get_mps")
     check && return _checked_qtci_mps(L, sites, f; type=type, tol=tol)
     return _qtci_mps(L, sites, f; type=type, tol=tol)
 end
 
 # A vector needs no check (TT-SVD samples nothing); `check` is accepted for generic callers.
 get_mps(L::Int, sites, v::AbstractVector; type=nothing, tol::Real=1e-8, check::Bool=false) =
-    _ttsvd_mps(L, sites, type === nothing ? v : convert(Vector{type}, collect(v)); tol=tol)
+    (_require_label_sites(sites, "get_mps");
+     _ttsvd_mps(L, sites, type === nothing ? v : convert(Vector{type}, collect(v)); tol=tol))
 
 # The QTCI build of get_mps (what it runs without `check`).
 function _qtci_mps(L::Int, sites, f; type, tol)
@@ -1411,6 +1443,7 @@ Compress a function into an MPO via QTCI using 0-indexed coordinates
 A vector `v` (`v[n+1] = f(n)`) gives the diagonal MPO by TT-SVD, exact up to `tol`.
 """
 function get_mpo(L::Int, sites, f; type=Float64, tol::Real=1e-8, check::Bool=false, kwargs...)
+    _require_label_sites(sites, "get_mpo / get_diagonal_mpo")
     if applicable(f, 0, 0)
         check && throw(ArgumentError("get_mpo: check=true is for a one-argument profile f(n); " *
                                      "check a two-argument f with hopping2MPO(f, N, sites; check=true)"))
@@ -1758,6 +1791,7 @@ Works for any site types (Qubit, Layer, Spin, Nambu, ...).
 Feasible only for small systems (D <= 512).
 """
 function get_matrix(mpo, sites)
+    _require_label_sites(sites, "get_matrix")
     sz  = prod(dim(s) for s in sites)
     mat = Matrix{ComplexF64}(undef, sz, sz)
     for i in 0:sz-1, j in 0:sz-1

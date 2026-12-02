@@ -56,7 +56,10 @@ function _axis_block(sites::AbstractVector{<:Index}, q::Integer, cyclic::Bool)
         M = MPO(collect(sites), "Id")
         return ITensor[M[i] for i in eachindex(M)]
     end
-    M = shift_mpo(collect(sites), q; cyclic = cyclic)
+    # the shift in the axis's own bit order (most significant first), built on the
+    # binary-frame twins of the sites (shift_mpo refuses the layout tag) and renamed back
+    frame = Index[_frame_site(s) for s in sites]
+    M = _rename_sites(shift_mpo(frame, q; cyclic = cyclic), frame, collect(Index, sites))
     return ITensor[M[i] for i in eachindex(M)]
 end
 

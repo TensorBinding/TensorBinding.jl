@@ -38,7 +38,7 @@ end
 function _to_chain_positions(W::MPO, H::TBHamiltonian; cutoff::Real = _swap_cutoff(H.sites))
     target = _chain_position_sites(H)
     _chain_sites(W) == target && return W
-    return permute_mpo_sites(W, target; cutoff)
+    return _permute_matching(W, target; cutoff)       # the layout tag added (BitOrder)
 end
 
 const _PAULI = (x = ComplexF64[0 1; 1 0], y = ComplexF64[0 -im; im 0], z = ComplexF64[1 0; 0 -1])

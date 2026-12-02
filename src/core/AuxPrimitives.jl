@@ -116,10 +116,16 @@ end
 The position sites of `H` that carry the bits of the cell label `n = ix + iy·2^Lx`, most
 significant first, in any site layout: `:all` (the bits of `n`), `:x` or `:y` (2D; in 1D
 `:x` is every bit). The order is that of the label, not of the chain.
+
+These are the sites of the binary frame: in the anti-mirror layout, whose position sites
+carry the layout tag, the same sites without it. The package's builders (`get_diagonal_mpo`,
+`hopping2MPO`, `get_mps`, …) work on them in label order, and [`to_layout`](@ref)`(W, H)`
+brings the result onto the sites of `H`.
 """
 function position_sites(H::TBHamiltonian, axis::Symbol = :all)
     bits = _position_bits(H)
-    order = sort(collect(keys(bits)); by = s -> -bits[s])
+    order = Index[_frame_site(s) for s in sort(collect(keys(bits)); by = s -> -bits[s])]
+    bits = Dict(_frame_site(s) => b for (s, b) in bits)
     axis === :all && return order
     Lx = something(H.Lx, H.L)
     axis === :x && return [s for s in order if bits[s] < Lx]

@@ -53,8 +53,14 @@ form takes `order = :sites` (the order of `H.sites`, as `to_antimirror` does) or
 names the factor of each index of `aux` (by default from its tags: `"Nambu"`, `"Spin"`,
 `"Layer"`, anything else the sublattice).
 
+The position sites of the layout are the binary ones with the layout tag `"antimirror"`
+added (the same ids): objects of the two orders share no site index, and the helpers that
+read a bare site list as label bits (`get_mps`, `get_diagonal_mpo`, `eval_mps`, …) refuse
+the layout's sites. The auxiliary sites keep their indices.
+
 Fields: `Lx`, `Ly`, `binary_sites`, `aux` (the auxiliary indices in their binary order),
-`ysites` (y bits, most significant first), `xsites` (x bits, least significant first),
+`ysites` (y bits, most significant first), `xsites` (x bits, least significant first; both
+tagged),
 `fused` (the fused index or `nothing`), `sites` (the layout's order), `fuse_order`,
 `aux_names` and `fuse` (whether a factor added later is fused with the others or gets a site
 of its own).
@@ -80,6 +86,9 @@ _factor_from_tags(s::Index) = hastags(s, "Nambu") ? :nambu : hastags(s, "Spin") 
 function AntiMirrorLayout(binary_sites::AbstractVector{<:Index}, Lx::Integer,
                           aux::AbstractVector{<:Index}; fuse::Bool = true,
                           fuse_order = nothing, aux_names = nothing)
+    any(_is_layout_site, binary_sites) &&
+        throw(ArgumentError("AntiMirrorLayout: the sites carry the layout tag (they are the " *
+                            "sites of a Hamiltonian already in the layout); give the binary sites"))
     pos = [s for s in binary_sites if !(s in aux)]
     Ly = length(pos) - Lx
     (Lx >= 1 && Ly >= 1) ||
@@ -95,8 +104,10 @@ function AntiMirrorLayout(binary_sites::AbstractVector{<:Index}, Lx::Integer,
                                     collect(Symbol, aux_names)
     length(names) == length(aux) ||
         throw(ArgumentError("give one name per auxiliary index"))
-    ysites = pos[1:Ly]
-    xsites = reverse(pos[Ly+1:end])
+    # the position sites of the layout carry the layout tag (core/Utils.jl): the binary
+    # sites with the tag added, so the binary frame is `_frame_site` of each
+    ysites = Index[_layout_site(s) for s in pos[1:Ly]]
+    xsites = Index[_layout_site(s) for s in reverse(pos[Ly+1:end])]
     fused = (fuse && length(aux) >= 2) ? Index(prod(dim.(aux)), "Qudit,Site,AuxFused") : nothing
     mid = fused === nothing ? collect(Index, aux[ord]) : Index[fused]
     return AntiMirrorLayout(Lx, Ly, collect(Index, binary_sites), collect(Index, aux),
@@ -241,6 +252,31 @@ function permute_mpo_sites(W::Union{MPO,MPS}, target::AbstractVector{<:Index};
     return V
 end
 
+# W brought into the order of `target`, whose sites may differ from those of W by the layout
+# tag (a layout site for its binary-frame twin, or the reverse): permute, then rename.
+function _permute_matching(W::Union{MPO,MPS}, target::AbstractVector{<:Index};
+                           cutoff::Real = _swap_cutoff(target), maxdim = nothing)
+    current = Index[_ket_site(W, i) for i in eachindex(W)]
+    byframe = Dict(_frame_site(s) => s for s in current)
+    length(byframe) == length(current) ||
+        throw(ArgumentError("two sites of the operator differ only by the layout tag"))
+    src = Index[get(byframe, _frame_site(t), t) for t in target]
+    V = permute_mpo_sites(W, src; cutoff, maxdim)
+    return _rename_sites(V, src, target)
+end
+
+# Rename site k of W (in chain order) from `from[k]` to `to[k]`, both legs of an MPO.
+function _rename_sites(W::Union{MPO,MPS}, from::AbstractVector{<:Index},
+                       to::AbstractVector{<:Index})
+    from == to && return W
+    V = copy(W)
+    for (k, (a, b)) in enumerate(zip(from, to))
+        a == b && continue
+        V[k] = V isa MPO ? replaceinds(V[k], (a, a') => (b, b')) : replaceind(V[k], a => b)
+    end
+    return V
+end
+
 # Fuse the auxiliary sites (contiguous after the permutation, at Ly+1 … Ly+na) into one.
 function _fuse_aux(W::Union{MPO,MPS}, lay::AntiMirrorLayout)
     p, na = lay.Ly + 1, length(lay.aux)
@@ -313,7 +349,7 @@ the MPO-level tools of this file, the purifications (`mcweeny_purify(H)`, `sp2_p
 function to_antimirror(W::Union{MPO,MPS}, lay::AntiMirrorLayout;
                        cutoff::Real = _swap_cutoff(lay.binary_sites), maxdim = nothing)
     _check_order(W, lay.binary_sites, "to_antimirror")
-    V = permute_mpo_sites(W, _unfused_order(lay); cutoff, maxdim)
+    V = _permute_matching(W, _unfused_order(lay); cutoff, maxdim)
     return lay.fused === nothing ? V : _fuse_aux(V, lay)
 end
 
@@ -332,7 +368,7 @@ function from_antimirror(W::Union{MPO,MPS}, lay::AntiMirrorLayout;
                          cutoff::Real = _swap_cutoff(lay.binary_sites), maxdim = nothing)
     _check_order(W, lay.sites, "from_antimirror")
     V = lay.fused === nothing ? W : _unfuse_aux(W, lay; cutoff, maxdim)
-    return permute_mpo_sites(V, lay.binary_sites; cutoff, maxdim)
+    return _permute_matching(V, lay.binary_sites; cutoff, maxdim)
 end
 
 # ============================================================
@@ -524,11 +560,11 @@ What works on it: the layout-agnostic MPO algebra (KPM moments and `get_dos_trac
 bounds, Krylov and correction-vector solves of a given right-hand side, TDVP), and position
 probes through
 `physical_site_state` when `H` has no auxiliary site (`get_ldos_spatial` point sampling,
-`get_ldos_online`, the stochastic DOS). Helpers that take a bare site list (`binary_to_MPS`,
-`eval_mps`, `get_matrix`, `compute_basis_overlaps`, `basis_amplitude`, `bond_current_x`)
-read basis indices in the order of the list they are given: on the layout's sites these are
-layout indices, not cell labels; use [`antimirror_state`](@ref) and
-[`antimirror_diagonal`](@ref) instead.
+`get_ldos_online`, the stochastic DOS). Helpers that take a bare site list and read it as
+the bits of the cell label (`binary_to_MPS`, `eval_mps`, `get_matrix`,
+`compute_basis_overlaps`, `basis_amplitude`, `bond_current_x`, `get_mps`, …) refuse the
+layout's sites, which carry the layout tag; use [`antimirror_state`](@ref) and
+[`antimirror_diagonal`](@ref) instead, or build on the binary sites and convert.
 """
 struct AntiMirrorSpace <: AbstractPositionSpace
     layout::AntiMirrorLayout
@@ -716,7 +752,7 @@ function _antimirror_to_binary(H::TBHamiltonian; cutoff, maxdim)
         end
     end
     W = _convert_register(H.mpo, reg, lay, dst_sites, dst_reg; cutoff, maxdim)
-    conv(K) = permute_mpo_sites(K, posb; cutoff, maxdim)
+    conv(K) = _permute_matching(K, posb; cutoff, maxdim)
     return TBHamiltonian(H; sites = dst_sites, mpo = W, aux = dst_reg, layout = BinaryLayout(),
                          interaction_mpo = _convert_kernel(H.interaction_mpo, conv),
                          fock_mpo = _convert_kernel(H.fock_mpo, conv))
@@ -765,6 +801,9 @@ function _convert_register(W::Union{MPO, MPS}, src_reg::AuxRegister, src_lay::Ab
         throw(ArgumentError("the two registers carry different auxiliary factors"))
     target = Index[]
     renames = Pair{Index, Index}[]
+    # a position site of W for each of the destination: the same, or its twin across the
+    # layout tag (renamed after the permutation)
+    wframe = Dict(_frame_site(x) => x for x in _chain_sites(W))
     for s in dst_sites
         if dst_reg.fused !== nothing && s == dst_reg.fused
             append!(target, Index[_reg_own(reg, f) for f in _reg_fused_factors(dst_reg)])
@@ -773,7 +812,9 @@ function _convert_register(W::Union{MPO, MPS}, src_reg::AuxRegister, src_lay::Ab
             push!(target, I_f)
             I_f == s || push!(renames, I_f => s)
         else
-            push!(target, s)
+            w = get(wframe, _frame_site(s), s)
+            push!(target, w)
+            w == s || push!(renames, w => s)
         end
     end
     V = permute_mpo_sites(W, target; cutoff, maxdim)
@@ -806,9 +847,9 @@ function to_layout(W::Union{MPO, MPS}, from::TBHamiltonian, to::TBHamiltonian;
         throw(ArgumentError("to_layout: W must be on the sites of `from` (all of them, or " *
                             "its position sites), in their order"))
     tpos = Index[s for s in to.sites if !(s in auxiliary_sites(to))]
-    Set(tpos) == Set(fpos) ||
+    Set(_frame_site.(tpos)) == Set(_frame_site.(fpos)) ||
         throw(ArgumentError("to_layout: `from` and `to` have different position sites"))
-    return permute_mpo_sites(W, tpos; cutoff = cut, maxdim)
+    return _permute_matching(W, tpos; cutoff = cut, maxdim)
 end
 
 """
@@ -826,7 +867,8 @@ function to_layout(W::Union{MPO, MPS}, H::TBHamiltonian; cutoff::Union{Nothing, 
         throw(ArgumentError("to_layout(W, H): W must be on position_sites(H), in label order"))
     target = Index[s for s in H.sites if !(s in auxiliary_sites(H))]
     target == position_sites(H) && return W
-    return permute_mpo_sites(W, target; cutoff = something(cutoff, _swap_cutoff(target)), maxdim)
+    # label order (the binary frame) to the chain order of the layout, tag added
+    return _permute_matching(W, target; cutoff = something(cutoff, _swap_cutoff(target)), maxdim)
 end
 
 to_layout(W::Union{MPO, MPS}, ::BinaryLayout, lay::AntiMirrorLayout; kwargs...) =

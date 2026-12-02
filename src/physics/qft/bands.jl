@@ -295,6 +295,7 @@ function get_bands(H_mpo::MPO, scale::Real, center::Real, sites,
                           maxdim::Int     = 100,
                           cutoff::Real    = 1e-10,
                           printinfo::Bool = false)
+    _require_label_sites(sites, "get_bands(H_mpo, scale, center, sites, …)")
 
     # An aux index is counted out of the position qubits (L_pos below) whether or
     # not it is projected; unprojected, its site would reach the QFT as one more

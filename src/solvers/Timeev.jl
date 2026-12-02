@@ -872,6 +872,7 @@ for a single bond at 0-indexed site `j` in density-matrix MPO `ρ`.
 `tx` is the hopping amplitude.
 """
 function bond_current_x(ρ::MPO, j::Int, tx::Number, L::Int, sites)
+    _require_label_sites(sites, "bond_current_x")
     ρ_fwd = TensorBinding.matrix_checker(ρ, L, sites, j,     j + 1)
     ρ_bwd = TensorBinding.matrix_checker(ρ, L, sites, j + 1, j    )
     return im * tx * (ρ_fwd - ρ_bwd)

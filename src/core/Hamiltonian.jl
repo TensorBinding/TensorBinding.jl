@@ -91,6 +91,7 @@ bond across the middle of a chain (see "Large systems" in [`get_Hamiltonian`](@r
 function hopping2MPO(f, N, sites; tol=1e-8, initial_positions=[], type=Float64,
                      unfoldingscheme=:interleaved, nrandominitpivot::Int=5,
                      nsearchglobalpivot::Int=5, check::Bool=false)
+    _require_label_sites(sites, "hopping2MPO")
     build(pivots, nrand, nsearch) =
         _hopping2MPO(f, N, sites; tol, initial_positions=pivots, type, unfoldingscheme,
                      nrandominitpivot=nrand, nsearchglobalpivot=nsearch)

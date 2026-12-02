@@ -11,14 +11,18 @@ const _TBa = TensorBinding
 _dm(W) = _TBa._mpo_dense_matrix(W)
 
 # Basis index (1-based, first site most significant) of the label (n, aux) in a site order.
+# The layout's position sites are the binary ones with the layout tag: compared in the
+# binary frame, so one function serves both orders.
 function _am_index(sites, lay, n, aux)
     ix, iy = n & ((1 << lay.Lx) - 1), n >> lay.Lx
+    ys, xs = _TBa._frame_site.(lay.ysites), _TBa._frame_site.(lay.xsites)
     k = 0
     for s in sites
-        v = if s in lay.ysites
-            (iy >> (lay.Ly - findfirst(==(s), lay.ysites))) & 1
-        elseif s in lay.xsites
-            (ix >> (findfirst(==(s), lay.xsites) - 1)) & 1
+        f = _TBa._frame_site(s)
+        v = if f in ys
+            (iy >> (lay.Ly - findfirst(==(f), ys))) & 1
+        elseif f in xs
+            (ix >> (findfirst(==(f), xs) - 1)) & 1
         elseif lay.fused !== nothing && s == lay.fused
             c = 0
             for (a, t) in zip(aux, lay.aux)
@@ -69,8 +73,11 @@ end
     for (name, Hb) in _am_models(), fuse in (true, false)
         @testset "$name, fuse=$fuse" begin
             lay = _TBa.AntiMirrorLayout(Hb; fuse)
-            @test lay.ysites == _TBa._pos_sites(Hb)[1:lay.Ly]
-            @test lay.xsites == reverse(_TBa._pos_sites(Hb)[lay.Ly+1:end])
+            # the binary sites with the layout tag (the same ids)
+            @test _TBa._frame_site.(lay.ysites) == _TBa._pos_sites(Hb)[1:lay.Ly]
+            @test _TBa._frame_site.(lay.xsites) == reverse(_TBa._pos_sites(Hb)[lay.Ly+1:end])
+            @test all(_TBa._is_layout_site, [lay.ysites; lay.xsites])
+            @test !any(_TBa._is_layout_site, lay.binary_sites)
             @test length(lay.sites) == lay.Lx + lay.Ly +
                   (lay.fused === nothing ? length(lay.aux) : 1)
             A = _dm(Hb.mpo)

@@ -184,8 +184,9 @@ end
     for Hx in (H, Hl)
         blks = TB.aux_blocks(Hx.mpo, Hx, factors(H)...; order)
         @test length(blks) == length(refs)
+        bx = pos_bits(Hx)                       # the layout's sites carry the layout tag
         for ((T, s), blk) in zip(refs, blks)
-            @test isclose(labmat(blk.block, regs, bits), labmat(T, regs, bits))
+            @test isclose(labmat(blk.block, regs, bx), labmat(T, regs, bits))
             TB.has_aux(H, :sublattice) && @test blk.sector.sublattice == s
         end
     end
