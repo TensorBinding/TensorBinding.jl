@@ -164,7 +164,7 @@ function kagome_hamiltonian(Lx::Integer, Ly::Integer, t::Number = 1.0;
 
     scale = 4.5 * max(abs(t_AB), abs(t_AC), abs(t_BC))
     return TBHamiltonian(; L=S.L, N=S.N, sites=S.all_sites, mpo=H_total, scale,
-                         sublattice_s=S.sub_s, aux_side=:post)
+                         sublattice_s=S.sub_s, aux_side=:post, Lx)
 end
 
 
@@ -226,7 +226,7 @@ function lieb_hamiltonian(Lx::Integer, Ly::Integer, t::Number = 1.0;
 
     scale = 2.5 * max(abs(t_AB), abs(t_AC))
     return TBHamiltonian(; L=S.L, N=S.N, sites=S.all_sites, mpo=H_total, scale,
-                         sublattice_s=S.sub_s, aux_side=:post)
+                         sublattice_s=S.sub_s, aux_side=:post, Lx)
 end
 
 
@@ -283,7 +283,7 @@ function honeycomb_sublattice_hamiltonian(Lx::Integer, Ly::Integer, t::Number = 
     # Honeycomb spectrum: Dirac bands at ±3t bandwidth
     scale = 3.5 * abs(t)
     return TBHamiltonian(; L=S.L, N=S.N, sites=S.all_sites, mpo=H_total, scale,
-                         sublattice_s=S.sub_s, aux_side=:post)
+                         sublattice_s=S.sub_s, aux_side=:post, Lx)
 end
 
 
@@ -345,7 +345,7 @@ function honeycomb_nnn_hamiltonian(Lx::Integer, Ly::Integer,
 
     scale = 3.5 * abs(t) + 3.5 * abs(t2)
     return TBHamiltonian(; L=S.L, N=S.N, sites=S.all_sites, mpo=H_total, scale,
-                         sublattice_s=S.sub_s, aux_side=:post)
+                         sublattice_s=S.sub_s, aux_side=:post, Lx)
 end
 
 
@@ -416,7 +416,7 @@ function dice_hamiltonian(Lx::Integer, Ly::Integer, t::Number = 1.0;
 
     scale = 4.5 * max(abs(t_AB), abs(t_AC))
     return TBHamiltonian(; L=S.L, N=S.N, sites=S.all_sites, mpo=H_total, scale,
-                         sublattice_s=S.sub_s, aux_side=:post)
+                         sublattice_s=S.sub_s, aux_side=:post, Lx)
 end
 
 

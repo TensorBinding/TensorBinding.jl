@@ -248,6 +248,10 @@ The site layout of `H`: `BinaryLayout()` for the order of v0.2.
 """
 site_layout(H::TBHamiltonian) = getfield(H, :layout)
 
+# A layout other than the binary and chain ones: the model mutators then take the layout
+# versions of core/LayoutMutators.jl (the v0.2 code reads labels off the binary order).
+_in_layout(H::TBHamiltonian) = !_binary_order_layout(getfield(H, :layout))
+
 # The own site (Index) of factor f, or nothing when H does not carry it: the internal
 # replacement of the v0.2 field reads, with their semantics. A fused factor has no Index of
 # its own, so asking for one is an error, never a silent `nothing`.
@@ -626,6 +630,14 @@ Common keyword arguments
                 bind: `"qc2dsquare"` needs bond dimension 16 at `L = 8` and 17 at
                 `L = 10`, where the default truncates its MPO (relative error 1.4e-3
                 and 1.1e-2); pass a larger `maxdim` for such models
+- `layout`    : the site layout to build in: `:binary` (the default, the order of v0.2),
+                `:auto` (the chain layout in 1D, the auxiliary sites after the position bits;
+                in 2D the anti-mirror layout, y bits coarse to fine, the auxiliary factors fused
+                at the centre, x bits fine to coarse), `:chain` or `:antimirror`. The
+                multi-atom lattices are built in the anti-mirror layout directly (per-axis
+                shifts, no row-break masks, so no loss of the row breaks at large L); the other
+                geometries are converted from their binary build ([`to_layout`](@ref)). The
+                projected spaces take `:binary` only
 - `ref_sites` : the `L` position qubits to build on (default `nothing`): they replace the
                 MPO's position site indices, so that Hamiltonians built with the
                 same `ref_sites` share `Index` objects; the multi-atom lattices keep
@@ -702,8 +714,11 @@ function get_Hamiltonian(geometry::String, params;
                          tol=nothing,
                          maxdim=15,
                          ref_sites::Union{Nothing,Vector{<:Index}}=nothing,
+                         layout=:binary,
                          kwargs...)
     entry  = _model_entry(geometry)   # the registry entry (core/ModelRegistry.jl)
+    target = _build_layout_target(entry, layout)          # lattice/LayoutLattices.jl
+    native = _builds_natively(entry, target, ref_sites)
     method = scale isa Symbol ? _check_scale_method(entry, scale, L, kwargs) : nothing
     # Every builder but the projected spaces' receives Qubit sites; the presets and the
     # multi-atom lattices make their own and ignore them (drawn all the same, so the
@@ -711,14 +726,20 @@ function get_Hamiltonian(geometry::String, params;
     projected = entry.kind === :projected
     sites = projected ? nothing : siteinds("Qubit", L)
     # With a scale method the builder gets a provisional scale, replaced below.
-    H = entry.build(params, L, projected ? nothing : 2^L, sites;
+    H = native ?
+        _build_sublattice_native(entry, params, L; scale = method === nothing ? scale : 1.0,
+                                 tol, maxdim, kwargs...) :
+        entry.build(params, L, projected ? nothing : 2^L, sites;
                     scale = method === nothing ? scale : 1.0, tol, maxdim, ref_sites, kwargs...)
     if method !== nothing
         _apply_scale_method!(H, entry, method, params, L; tol, maxdim, kwargs...)
     elseif scale === nothing
         H.scale = _default_scale(entry, H, params, L; tol, maxdim, kwargs...)
     end
-    return H
+    # Another layout: the multi-atom lattices are built in it (above), the others converted
+    # from their binary build (exact up to the swap cutoff).
+    (target === :binary || native) && return H
+    return to_layout(H, target)
 end
 
 # ============================================================
@@ -1027,6 +1048,17 @@ function add_hopping!(H::TBHamiltonian, f;
                       sublat_from      = nothing,
                       sublat_to        = nothing,
                       check::Bool      = true)
+    if _in_layout(H)
+        # a 2D lattice in a layout: the hop by axis shifts (no row-end bonds); the sublattice
+        # keywords belong to add_hopping_2D!'s f(dx, dy, from, to)
+        (isnothing(sublat) && isnothing(sublat_from) && isnothing(sublat_to)) ||
+            error("add_hopping! sublat keywords are not supported for 2D Hamiltonians; use add_hopping_2D! directly.")
+        bnd = something(bc === nothing ? nothing : Symbol(bc), boundary)
+        bnd = bnd in (:periodic, :pbc, :torus) ? :torus : bnd in (:open, :obc) ? :open :
+              throw(ArgumentError("boundary must be :open or :periodic, got :$bnd"))
+        return add_hopping_2D!(H, f; Lx = H.Lx, Ly = H.L - H.Lx, nn = Int(nn), maxdim, tol,
+                               boundary = bnd)
+    end
     _require_binary_position_space(H, "add_hopping!")
     if !isnothing(H.Lx)
         (!isnothing(sublat) || !isnothing(sublat_from) || !isnothing(sublat_to)) &&
@@ -1180,6 +1212,7 @@ Invalidates all caches.
 """
 function add_onsite!(H::TBHamiltonian, f; layer=nothing, sublat=nothing,
                      Lx=nothing, tol=nothing, maxdim=nothing, check::Bool=false)
+    _in_layout(H) && return _layout_add_onsite!(H, f; layer, sublat, Lx, tol, maxdim, check)
     _require_binary_position_space(H, "add_onsite!")
     cut = _mpo_cutoff(tol, _cutoff_dim(H), "add_onsite!")
     if has_aux(H, :layer)

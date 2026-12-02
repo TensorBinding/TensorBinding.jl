@@ -306,6 +306,7 @@ Invalidates all caches.
 """
 function add_spin!(H::TBHamiltonian; cutoff::Union{Nothing,Real}=nothing, maxdim::Int=200,
                    position::Union{Nothing,Symbol}=nothing)
+    _in_layout(H) && return _layout_add_spin!(H; cutoff, maxdim, position)
     _require_binary_position_space(H, "add_spin!")
     pos = _aux_position(H, position, :pre, "add_spin!")
     !has_aux(H, :spin) || return H
@@ -391,6 +392,7 @@ function add_zeeman!(H::TBHamiltonian, h;
                      tol::Union{Nothing,Real} = nothing,
                      maxdim::Int = 200,
                      position::Union{Nothing,Symbol} = nothing)
+    _in_layout(H) && return _layout_add_zeeman!(H, h; direction, tol, maxdim, position)
     _require_binary_position_space(H, "add_zeeman!")
     direction in (:x, :y, :z) ||
         error("direction must be :x, :y, or :z; got :$direction")
@@ -464,6 +466,14 @@ dimension of the BdG site space (`1e-8` up to D = 2^23; see "Large systems" in
 [`get_Hamiltonian`](@ref)); a given `tol` is also the QTCI tolerance of `type=:custom`
 (default `1e-8`).
 
+**In the anti-mirror layout** (`get_Hamiltonian(…; layout = :auto)`, [`to_layout`](@ref)) the
+Nambu factor is fused at the centre with the others and `position` is not taken. A spinless
+2D Hamiltonian there needs a chosen p-wave pairing, `pairing = :px`, `:py` or `:px_ipy`
+(`Δ·(S − S†)` along x, along y, or `Δ·[(S_x − S_x†) + i(S_y − S_y†)]`, with `S_x`, `S_y` the
+per-axis shifts, open by default, `boundary = :torus` to wrap); the p-wave of the binary
+order runs along the linear index and has row-end bonds on a 2D Hamiltonian (it warns), and
+there `pairing` and `boundary` are an error.
+
 Errors if BdG has already been applied.  Invalidates all caches.  The KPM scale
 becomes `|H.center| + H.scale + 1.1‖Δ̂‖` (center 0), with ‖Δ̂‖ = `abs(Δ)` for
 s-wave and `2abs(Δ)` for p-wave, when `H.scale` is set and `Δ` is a `Number`;
@@ -484,7 +494,15 @@ function add_superconductivity!(H::TBHamiltonian, Δ;
                                 tol::Union{Nothing,Real} = nothing,
                                 maxdim::Int  = 200,
                                 position::Union{Nothing,Symbol} = nothing,
-                                check::Bool  = true)
+                                check::Bool  = true,
+                                pairing      = nothing,
+                                boundary::Symbol = :open)
+    _in_layout(H) && return _layout_add_superconductivity!(H, Δ; type, pairing, boundary, tol,
+                                                             maxdim, position, check)
+    (pairing === nothing && boundary === :open) ||
+        throw(ArgumentError("add_superconductivity!: `pairing` and `boundary` apply in the " *
+                            "anti-mirror layout (to_layout(H, :auto)); in the binary order " *
+                            "the p-wave pairing runs along the linear index"))
     _require_binary_position_space(H, "add_superconductivity!")
     !has_aux(H, :nambu) ||
         error("BdG already applied (H.nambu_s is set). Cannot apply twice.")
@@ -577,7 +595,7 @@ end
 # ============================================================
 
 """
-    add_soc!(H, λ; type=:rashba, direction=:z, boundary=:periodic, tol=nothing,
+    add_soc!(H, λ; type=:rashba, direction=:z, boundary=nothing, tol=nothing,
              maxdim=200, position=nothing, check=true) -> H
 
 Add spin-orbit coupling to `H`.  Calls `add_spin!` automatically if needed,
@@ -607,8 +625,15 @@ placing the spin index at `position` (default `H.aux_side`).
               itself be Hermitian: `λ(i,j) = conj(λ(j,i))`.  Diagonal and
               real-symmetric inputs satisfy this automatically.
 
-`boundary` (`:periodic` or `:open`; `:pbc`/`:obc` are accepted too) is read by `:rashba`
-only and checked for every `type`.
+`boundary` (`:periodic` or `:open`; `:pbc`/`:obc` are accepted too; by default `:periodic` in
+the binary order) is read by `:rashba` only and checked for every `type`.
+
+**In the anti-mirror layout** (`get_Hamiltonian(…; layout = :auto)`, [`to_layout`](@ref)) the
+Rashba term is a 2D term: x and y bonds, each with its spin matrix,
+`λ·iσ_y ⊗ (S_x − S_x†) + λ·(−iσ_x) ⊗ (S_y − S_y†)` = `2λ(σ_y sin k_x − σ_x sin k_y)` in the
+convention of the 1D term above, with `S_x`, `S_y` the per-axis shifts. `boundary` is `:open`
+by default there and `:periodic` wraps each axis on itself (a torus); `position` is not taken
+(the spin is fused at the centre).
 
 `tol` is the relative cutoff of the sums, by default `min(1e-8, 0.1/D)`, D the dimension of
 the site space (`1e-8` up to D = 2^23; see "Large systems" in [`get_Hamiltonian`](@ref));
@@ -626,13 +651,17 @@ add_soc!(H, (i,j)->...; type=:custom, direction=:y)
 function add_soc!(H::TBHamiltonian, λ;
                   type::Symbol      = :rashba,
                   direction::Symbol = :z,
-                  boundary::Symbol  = :periodic,
+                  boundary::Union{Nothing,Symbol} = nothing,
                   tol::Union{Nothing,Real} = nothing,
                   maxdim::Int       = 200,
                   position::Union{Nothing,Symbol} = nothing,
                   check::Bool       = true)
+    _in_layout(H) && return _layout_add_soc!(H, λ; type, direction,
+                                             boundary = something(boundary, :open),
+                                             tol, maxdim, position, check)
     _require_binary_position_space(H, "add_soc!")
-    periodic = _tb_periodic_boundary(boundary)   # errors on an unsupported boundary
+    # the default boundary of the binary order: periodic, as up to v0.2
+    periodic = _tb_periodic_boundary(something(boundary, :periodic))   # errors on an unsupported boundary
     pos = _aux_position(H, position, H.aux_side, "add_soc!")
     # one resolution, and at most one warning, for the spin step and the SOC term
     cut = _mpo_cutoff(tol, (!has_aux(H, :spin) ? 2 : 1) * _cutoff_dim(H), "add_soc!")

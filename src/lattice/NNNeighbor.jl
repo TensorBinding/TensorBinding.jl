@@ -254,7 +254,14 @@ function add_hopping_2D!(H::TBHamiltonian, f;
                           lattice     = nothing,
                           geometry    = nothing,
                           maxdim::Int = 50,
-                          tol::Union{Nothing,Real} = nothing)
+                          tol::Union{Nothing,Real} = nothing,
+                          boundary::Symbol = :open)
+    _in_layout(H) && return _layout_add_hopping_2D!(H, f; Lx, Ly, nn, layer, lattice, geometry,
+                                                      maxdim, tol, boundary)
+    boundary === :open ||
+        throw(ArgumentError("add_hopping_2D!: boundary = :$boundary needs per-axis shifts, " *
+                            "in the anti-mirror layout (to_layout(H, :auto)); the binary " *
+                            "order is open"))
     cut = _mpo_cutoff(tol, _site_space_dim(H.sites) / 2.0^min(Lx, Ly), "add_hopping_2D!")
     if has_aux(H, :layer)
         (!has_aux(H, :spin) && !has_aux(H, :nambu)) ||

@@ -45,6 +45,21 @@ bugs without breaking the API.
   a position-space term built in label order. In the binary layout every result is unchanged:
   the golden tests pass, and the tensors of 50 Hamiltonians, projections and probes are
   identical bit for bit to those of the previous commit. Test `test/layout_register.jl`.
+- **Building in a site layout** (`lattice/LayoutLattices.jl`, `core/LayoutMutators.jl`,
+  `core/AuxExtend.jl`). `get_Hamiltonian(…; layout = :auto)` builds in the layout chosen from
+  the dimension: the chain layout in 1D, the anti-mirror layout in 2D (`:chain` and
+  `:antimirror` pick one; `:binary`, the default, is the order of v0.2). The multi-atom
+  lattices (honeycomb, honeycomb with NNN, kagome, Lieb, dice) are built natively there: every
+  hop is a product of per-axis shifts (`axis_shift_mpo`, bond dimension 2), so there is no
+  row-break mask and the row breaks survive at any size (the binary builders lose them at
+  2^14 × 2^14 cells with the default `tol`); the other geometries are converted from their
+  binary build. The model mutators work in the anti-mirror layout: `add_onsite!`,
+  `add_spin!` and `add_superconductivity!` (the new factor fused at the centre in canonical
+  order, exactly), `add_zeeman!`, `add_soc!`, `add_hopping!`/`add_hopping_2D!` (per-axis
+  shifts, `boundary = :open` or `:torus`). Two terms are 2D there: the Rashba coupling has x
+  and y bonds, `2λ(σ_y sin k_x − σ_x sin k_y)` in the convention of the 1D term, and the
+  spinless p-wave pairing needs a choice, `pairing = :px`, `:py` or `:px_ipy`. Tests
+  `test/layout_lattices.jl`, `test/layout_mutators.jl`, `test/layout_builders.jl`.
 
 ### Changed
 
@@ -72,6 +87,19 @@ bugs without breaking the API.
   except for a shift by whole rows (`nn` or `distance` a multiple of 2^Lx), which is a
   pure y hop. The terms are unchanged. Hamiltonians from the direct sublattice builders
   leave `Lx` unset and are not caught. Test `test/bugfix_linear_index_2d_warn.jl`.
+
+### Changed results
+
+- **The direct sublattice builders set `Lx`** (`honeycomb_sublattice_hamiltonian`,
+  `honeycomb_nnn_hamiltonian`, `kagome_hamiltonian`, `lieb_hamiltonian`, `dice_hamiltonian`;
+  `get_Hamiltonian` set it already). On a Hamiltonian from them, later calls now take their
+  2D paths: `add_hopping!` with sublattice keywords is an error (it made a bond from each row
+  end to the next row start, and no y bonds), `add_soc!(:rashba)` and the other 1D
+  constructions warn, and the size-aware default cutoff of later terms is taken over the
+  longer side instead of all 2^L cells (looser at large L). The operators themselves are
+  unchanged; the golden tests build through `get_Hamiltonian` and do not move.
+  `add_soc!`'s `boundary` keyword defaults to `nothing` (`:periodic` in the binary order, as
+  before; `:open` in the anti-mirror layout).
 
 ## [0.2.2] — 2026-11-18
 

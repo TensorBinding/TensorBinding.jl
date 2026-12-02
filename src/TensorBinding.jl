@@ -117,6 +117,9 @@ export chern_marker_gpu, get_bands_gpu, get_dos_stochastic_gpu,
 #                            (aux_operator, aux_embed, aux_block(s), aux_trace, aux_state,
 #                            aux_expectation, unfuse), in any layout, fused or not
 #                            → Utils, Register, TBSystem, BitOrder*
+# core/AuxExtend.jl         adding an auxiliary factor to a register in a non-binary layout (the
+#                            centre block re-fused in canonical order, exactly)
+#                            → Register, AuxPrimitives
 # lattice/geometry.jl        i → position closures, *_positions tables, _resolve_2d_geometry
 #                            → TBSystem
 # position_spaces/Fibonacci.jl  Zeckendorf space, Fib* ops, constructors, conumbering
@@ -144,6 +147,15 @@ export chern_marker_gpu, get_bands_gpu, get_dos_stochastic_gpu,
 #                            → Utils, MPOTools, TBSystem, masks2d
 # lattice/NNNeighbor.jl      nth-neighbour hopping add_hopping_2D!, get_shell_disps
 #                            → Utils, MPOTools, TBSystem, geometry, masks2d, hopping2d
+# lattice/LayoutLattices.jl 2D lattices in a site layout: per-axis shifts (axis_shift_mpo), the
+#                            native anti-mirror sublattice lattices, get_Hamiltonian(…; layout)
+#                            → Utils, MPOTools, Register, TBSystem, AuxPrimitives, BitOrder,
+#                              ModelRegistry, sublattice
+# core/LayoutMutators.jl    the model mutators in a non-binary layout (add_onsite!, add_spin!,
+#                            add_zeeman!, add_soc! with the 2D Rashba term, add_superconductivity!
+#                            with the 2D p-wave pairings, add_hopping_2D!)
+#                            → Utils, Register, TBSystem, AuxDOF, AuxPrimitives, AuxExtend, BitOrder,
+#                              LayoutLattices, NNNeighbor, Supercond*, Hamiltonian
 # lattice/Flake.jl           signed-distance functions, QTCI flake masks
 #                            → Utils, TBSystem
 # lattice/Twisted.jl         twisted multilayer builders
@@ -253,6 +265,7 @@ include("core/Register.jl")
 include("core/TBSystem.jl")
 include("core/AuxDOF.jl")
 include("core/AuxPrimitives.jl")
+include("core/AuxExtend.jl")
 include("lattice/geometry.jl")
 include("position_spaces/Fibonacci.jl")
 include("position_spaces/MetallicMean.jl")
@@ -264,6 +277,8 @@ include("lattice/presets.jl")
 include("core/ModelRegistry.jl")
 include("lattice/sublattice.jl")
 include("lattice/NNNeighbor.jl")
+include("lattice/LayoutLattices.jl")
+include("core/LayoutMutators.jl")
 include("lattice/Flake.jl")
 include("lattice/Twisted.jl")
 include("lattice/Bilayer.jl")
