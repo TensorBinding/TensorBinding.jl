@@ -385,3 +385,40 @@ function _layout_add_hopping_2D!(H::TBHamiltonian, f; Lx::Int, Ly::Int, nn::Int 
     _invalidate_cache!(H)
     return H
 end
+
+# ------------------------------------------------------------
+# The non-Hermitian directional hops (physics/nh/model.jl)
+# ------------------------------------------------------------
+
+# t_forward·K_+ + t_backward·K_− along one axis of a position-only Hamiltonian in the
+# anti-mirror layout, K_± the per-axis shifts by ±nn (open by default). As the binary
+# version: a number, or f(n) (0-based cell label) applied at the destination of the forward
+# hop and at the source of the backward one.
+function _layout_nh_hopping_mpo(H::TBHamiltonian, t_forward, t_backward; nn::Integer,
+                                axis, cut::Real, maxdim::Int, type, boundary::Symbol = :open)
+    _require_layout_mutable(H, "the non-Hermitian directional hops")
+    _reg_isempty(getfield(H, :aux)) ||
+        error("NH_tk model-building helpers currently expect a position-only TBHamiltonian. " *
+              "Add non-Hermitian terms before adding spin/Nambu/layer/sublattice auxiliaries, " *
+              "or use a custom MPO term directly.")
+    axis in (:x, :y) ||
+        throw(ArgumentError("the non-Hermitian directional hops of a 2D Hamiltonian need " *
+                            "`axis = :x` or `:y` (in the binary order they run along the " *
+                            "linear index, row ends included)"))
+    nn >= 1 || error("nn must be >= 1 for directional hopping.")
+    dx, dy = axis === :x ? (nn, 0) : (0, nn)
+    function hop(t, sgn)
+        K = axis_shift_mpo(H, sgn * dx, sgn * dy; boundary)
+        t isa Number && return ComplexF64(t) * K
+        applicable(t, 0) || error("Directional hopping amplitude must be a Number or f(n).")
+        A = to_layout(get_diagonal_mpo(H.L, position_sites(H), i -> t(round(Int, i) - 1); type), H)
+        return sgn > 0 ? apply(A, K; cutoff = cut, maxdim) : apply(K, A; cutoff = cut, maxdim)
+    end
+    return +(hop(t_forward, 1), hop(t_backward, -1); cutoff = cut, maxdim)
+end
+
+# `axis` belongs to the per-axis hops of a layout; the binary order runs along the linear index.
+_no_axis_in_binary(axis, api::AbstractString) =
+    axis === nothing ||
+    throw(ArgumentError("$api: `axis` applies in the anti-mirror layout (to_layout(H, :auto)); " *
+                        "in the binary order the hops run along the linear index"))

@@ -58,7 +58,9 @@ bugs without breaking the API.
   order, exactly), `add_zeeman!`, `add_soc!`, `add_hopping!`/`add_hopping_2D!` (per-axis
   shifts, `boundary = :open` or `:torus`). Two terms are 2D there: the Rashba coupling has x
   and y bonds, `2λ(σ_y sin k_x − σ_x sin k_y)` in the convention of the 1D term, and the
-  spinless p-wave pairing needs a choice, `pairing = :px`, `:py` or `:px_ipy`. Tests
+  spinless p-wave pairing needs a choice, `pairing = :px`, `:py` or `:px_ipy`. The non-Hermitian
+  directional hops (`nh_nonreciprocal_hopping_mpo`, `add_nh_nonreciprocal_hopping!`,
+  `add_nh_skin_hopping!`) take `axis = :x` or `:y` there. Tests
   `test/layout_lattices.jl`, `test/layout_mutators.jl`, `test/layout_builders.jl`.
 
 ### Changed

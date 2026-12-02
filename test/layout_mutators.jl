@@ -116,6 +116,26 @@ end
     @test isclose(labmat(Hl), ref)
 end
 
+@testset "non-Hermitian directional hops along an axis" begin
+    _, Hl = pair(:square)
+    H0 = labmat(Hl)
+    tf, tb = 1.2, 0.7
+    @test_throws ArgumentError TB.add_nh_nonreciprocal_hopping!(deepcopy(Hl), tf, tb)  # needs an axis
+    TB.add_nh_nonreciprocal_hopping!(Hl, tf, tb; axis = :y)
+    Sy = dshift(3, 2, 0, 1)
+    @test isclose(labmat(Hl), H0 + tf * Sy + tb * Sy')
+    # a profile at the destination of the forward hop, along x
+    _, Hx = pair(:square)
+    f = n -> 0.1 + 0.01n
+    W = TB.nh_nonreciprocal_hopping_mpo(Hx, f, 0.5; axis = :x)
+    Sx = dshift(3, 2, 1, 0)
+    Df = Diagonal([f(n) for n in 0:31])
+    @test isclose(TB._label_matrix(W, TB.AuxRegister(), TB._position_bits(Hx)), Df * Sx + 0.5 * Sx')
+    # the binary order rejects `axis`
+    Hb, _ = pair(:square)
+    @test_throws ArgumentError TB.add_nh_skin_hopping!(Hb, 1.0, 0.1; axis = :x)
+end
+
 end # testset
 
 end # module LayoutMutatorsTests

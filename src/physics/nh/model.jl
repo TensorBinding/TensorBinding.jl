@@ -382,12 +382,21 @@ site-dependent one-argument functions `t(n)` with 0-indexed `n`.
 `K_±` shift the linear position index n = ix + iy·2^Lx, so on a 2D Hamiltonian (`H.Lx`
 set) the hops run along x and across the row ends, with no y bonds (none of it when
 `nn` is a multiple of 2^Lx: whole rows, pure y hops); the function warns there.
+In the anti-mirror layout (`get_Hamiltonian(…; layout = :auto)`) the hops are 2D: pass
+`axis = :x` or `:y`, and `K_±` are the per-axis shifts by ±`nn`, open (no row-end bonds);
+`add_nh_nonreciprocal_hopping!` and `add_nh_skin_hopping!` take `axis` too.
 """
 function nh_nonreciprocal_hopping_mpo(H::TBHamiltonian, t_forward, t_backward;
                                       nn::Integer = 1,
                                       tol::Union{Nothing,Real} = nothing,
                                       maxdim::Int = 200,
-                                      type = ComplexF64)
+                                      type = ComplexF64,
+                                      axis = nothing)
+    if _in_layout(H)
+        cut = _mpo_cutoff(tol, _cutoff_dim(H), "nh_nonreciprocal_hopping_mpo")
+        return _layout_nh_hopping_mpo(H, t_forward, t_backward; nn, axis, cut, maxdim, type)
+    end
+    _no_axis_in_binary(axis, "nh_nonreciprocal_hopping_mpo")
     _require_binary_position_space(H, "nh_nonreciprocal_hopping_mpo")
     _warn_linear_index_2d(H, "nh_nonreciprocal_hopping_mpo", nn)
     cut = _mpo_cutoff(tol, _cutoff_dim(H), "nh_nonreciprocal_hopping_mpo")
@@ -418,7 +427,17 @@ function add_nh_nonreciprocal_hopping!(H::TBHamiltonian, t_forward, t_backward;
                                        nn::Integer = 1,
                                        tol::Union{Nothing,Real} = nothing,
                                        maxdim::Int = 200,
-                                       type = ComplexF64)
+                                       type = ComplexF64,
+                                       axis = nothing)
+    if _in_layout(H)
+        cut  = _mpo_cutoff(tol, _cutoff_dim(H), "add_nh_nonreciprocal_hopping!")
+        term = _layout_nh_hopping_mpo(H, t_forward, t_backward; nn, axis, cut, maxdim, type)
+        H.mpo = +(H.mpo, term; cutoff=cut, maxdim=maxdim)
+        ITensorMPS.truncate!(H.mpo; cutoff=cut, maxdim=maxdim)
+        _invalidate_cache!(H)
+        return H
+    end
+    _no_axis_in_binary(axis, "add_nh_nonreciprocal_hopping!")
     _require_binary_position_space(H, "add_nh_nonreciprocal_hopping!")
     _warn_linear_index_2d(H, "add_nh_nonreciprocal_hopping! (also used by add_nh_skin_hopping!)", nn)
     cut  = _mpo_cutoff(tol, _cutoff_dim(H), "add_nh_nonreciprocal_hopping!")
@@ -442,7 +461,8 @@ function add_nh_skin_hopping!(H::TBHamiltonian, t, g;
                               nn::Integer = 1,
                               convention::Symbol = :exp,
                               tol::Union{Nothing,Real} = nothing,
-                              maxdim::Int = 200)
+                              maxdim::Int = 200,
+                              axis = nothing)
     t_forward, t_backward = if convention === :exp
         (t * exp(g), t * exp(-g))
     elseif convention === :linear
@@ -451,5 +471,5 @@ function add_nh_skin_hopping!(H::TBHamiltonian, t, g;
         error("Unknown skin convention :$convention. Use :exp or :linear.")
     end
     return add_nh_nonreciprocal_hopping!(H, t_forward, t_backward;
-                                         nn=nn, tol=tol, maxdim=maxdim)
+                                         nn=nn, tol=tol, maxdim=maxdim, axis=axis)
 end
