@@ -71,6 +71,35 @@ end
     end
 end
 
+@testset "get_bands: true 2D momenta (anisotropic torus with spin)" begin
+    Lx, Ly = 3, 2
+    Hs = get_Hamiltonian("square_2d", 1.0; L = Lx + Ly, Lx, layout = :auto)
+    tx, ty = 1.0, 0.35
+    Sx = TB.axis_shift_mpo(Hs, 1, 0; boundary = :torus)
+    Sy = TB.axis_shift_mpo(Hs, 0, 1; boundary = :torus)
+    adj = TB.shift_adjoint_mpo
+    W = foldl((a, b) -> +(a, b; cutoff = 1e-14), [tx * Sx, tx * adj(Sx), ty * Sy, ty * adj(Sy)])
+    H = TB.TBHamiltonian(Hs; mpo = TB.aux_embed(W, Hs))
+    add_zeeman!(H, 0.4; direction = :z)                  # two copies, E ± 0.2
+    H.scale, H.center = 3.0, 0.0
+    ω = collect(range(-2.5, 2.5; length = 21)); Ncheb = 40
+    kg = [[k] for k in (0, 1, 3, 9, 26)]                 # labels (ky << Lx) | kx
+    A = TB.get_bands(H, Ncheb, 2, ω; k_groups_override = kg, maxdim = 200, cutoff = 1e-12, tol = 1e-12)
+    # the exact moments T_n(E/scale) of the two levels, with the package's weights
+    Wk, dk = TB._kpm_weight_matrix(Ncheb, ω ./ 3.0), TB._kpm_denominator(Ncheb, ω ./ 3.0)
+    for (ik, grp) in enumerate(kg)
+        kx, ky = grp[1] & (2^Lx - 1), grp[1] >> Lx
+        ε = 2tx * cos(2π * kx / 2^Lx) + 2ty * cos(2π * ky / 2^Ly)
+        want = [sum(sum(Wk[n, iω] * cos((n - 1) * acos((ε + h) / 3.0)) for n in 1:Ncheb)
+                    for h in (0.2, -0.2)) / dk[iω] for iω in eachindex(ω)]
+        @test A[:, ik] ≈ want atol = 1e-10
+    end
+    # a k-path on the layout's own Lx returns its ticks
+    res = TB.get_bands(H, 20, 2, ω[1:3]; kpath = [:G, :X, :M, :G], kpath_lattice = :square,
+                       num_x = 4, maxdim = 100)
+    @test res.Ak isa Matrix && length(res.ticks) == 4
+end
+
 end # testset
 
 end # module LayoutSpectralTests

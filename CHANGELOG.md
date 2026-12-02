@@ -63,16 +63,18 @@ bugs without breaking the API.
   are not orthogonal and of equal length); the p-wave has the sign of the binary one
   (`⟨r|P|r + x̂⟩ = +Δ`). `boundary` takes `:open` or `:torus` (also `:periodic`, `:pbc`). The non-Hermitian
   directional hops (`nh_nonreciprocal_hopping_mpo`, `add_nh_nonreciprocal_hopping!`,
-  `add_nh_skin_hopping!`) take `axis = :x` or `:y` there.
+  `add_nh_skin_hopping!`) take `axis = :x` or `:y` there. Tests `test/layout_lattices.jl`,
+  `test/layout_mutators.jl`, `test/layout_builders.jl`.
 - **Spectral methods in the anti-mirror layout.** `get_ldos_spatial` (both modes, sublattice
   resolved or averaged, single sectors), `get_ldos_online`, `get_dos_stochastic` and
   `get_dos_trace` work on a Hamiltonian whose auxiliary factors are fused at the centre: the
   projections go through the register primitives, the probes through `layout_state`, with the
   same results as on the binary Hamiltonian. The 2D Fourier transform of the layout is
   `QFT_y ⊗ QFT_x` (`layout_kspace_diagonal`), a true 2D transform with the momentum label
-  k = k_x + k_y·2^Lx (the binary `conjugate_by_qft` transforms the linear index). Test
-  `test/layout_spectral.jl`. Tests
-  `test/layout_lattices.jl`, `test/layout_mutators.jl`, `test/layout_builders.jl`.
+  k = k_x + k_y·2^Lx (the binary `conjugate_by_qft` transforms the linear index), and
+  `get_bands` uses it there: A(k, ω) at the true (k_x, k_y) of each k-group label
+  `(k_y << Lx) | k_x`, with `H.Lx` (the binary sampling plan takes `L ÷ 2`), k-paths
+  included. Test `test/layout_spectral.jl`.
 
 ### Changed
 

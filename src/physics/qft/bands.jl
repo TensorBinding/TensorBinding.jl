@@ -550,6 +550,31 @@ function get_bands(H::TBHamiltonian, Ncheb::Int, D::Int, ω_phys_vals;
                           cutoff::Real    = 1e-10,
                           printinfo::Bool = false)
 
+    if _in_layout(H)
+        # the anti-mirror layout: the 2D transform QFT_y ⊗ QFT_x (physics/qft/layout_qft.jl),
+        # so the k-group labels (k_y << Lx) | k_x are the true momenta; Lx is H's
+        sublattice && throw(ArgumentError("get_bands: the mask projection `sublattice = true` " *
+                                          "is for models without a sublattice factor in the " *
+                                          "binary order; project the sublattice factor instead"))
+        _ensure_scale!(H)
+        ω_l = _rescaled_energies(H, ω_phys_vals)
+        ticks_l = labels_l = nothing
+        if !isnothing(kpath)
+            isnothing(kpath_lattice) && error(
+                "kpath requires kpath_lattice (:honeycomb, :square, or :triangular).")
+            Lx_kp = something(kpath_Lx, H.Lx)
+            k_groups_override, ticks_l, labels_l =
+                kpath_setup(kpath_lattice, Lx_kp, H.L - Lx_kp, kpath;
+                            npts_per_segment = something(num_x, _BANDS_NUM_X))
+        end
+        aux_l = _aux_projection(H; nambu_proj, proj_nambu, spin_proj, proj_s,
+                                   layer_proj, proj_layer, sublat_proj, proj_sl)
+        kplan = _layout_k_groups(H; num_x = _bands_num_x(num_x, D, H.L, xmin, xmax, kpath),
+                                 num_y, num_avg, xmin, xmax, ymin, ymax, k_groups_override)
+        Ak_l = _layout_get_bands(H, Ncheb, ω_l; aux = aux_l, k_groups = kplan.k_groups,
+                                 kernel, lambda, tol, maxdim, cutoff, printinfo)
+        return isnothing(ticks_l) ? Ak_l : (Ak = Ak_l, ticks = ticks_l, labels = labels_l)
+    end
     _require_binary_position_space(H, "get_bands")
     _ensure_scale!(H)
 
