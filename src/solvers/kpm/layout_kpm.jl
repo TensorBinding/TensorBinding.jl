@@ -46,7 +46,7 @@ end
 # `(T_proj, s)` pairs, s the sublattice sector (1 when it is not projected), the spin
 # outermost, then Nambu, layer and sublattice, a factor whose flag is off left alone.
 function _layout_project_aux_sectors(T::MPO, H::TBHamiltonian, aux::AuxProjection;
-                                     sublattice::Bool = aux.sublat.on)
+                                     sublattice::Bool = aux.sublat.on, dev = identity)
     dofs = (nambu = aux.nambu, spin = aux.spin, layer = aux.layer, sublattice = aux.sublat)
     on(f) = has_aux(H, f) && (f === :sublattice ? sublattice : getfield(dofs, f).on)
     for f in (:nambu, :spin, :layer, :sublattice)
@@ -57,7 +57,7 @@ function _layout_project_aux_sectors(T::MPO, H::TBHamiltonian, aux::AuxProjectio
     isempty(order) && return [(T, 1)]
     sectors = (; (f => getfield(dofs, f).sector for f in order
                   if getfield(dofs, f).sector !== nothing)...)
-    blocks = aux_blocks(T, H, order...; order, sectors)
+    blocks = aux_blocks(T, H, order...; order, sectors, dev)
     return [(b.block, :sublattice in order ? b.sector.sublattice : 1) for b in blocks]
 end
 

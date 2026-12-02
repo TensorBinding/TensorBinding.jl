@@ -590,9 +590,11 @@ end
 # `traced` summed over their diagonal. Returns (W′, reg′). A factor left alone on the fused
 # site takes its own Index from the register (`slot_sites`); two or more kept factors get a
 # fused Index derived from the kept factors only, so that a block and a trace of the same
-# factor land on the same sites. `lay` is unused (kept for the callers).
+# factor land on the same sites. `lay` is unused (kept for the callers). `dev` is applied to
+# each tensor the reduction creates before it meets W's (the GPU twins pass their upload).
 function _aux_reduce(W::MPO, reg::AuxRegister, lay::AbstractSiteLayout,
-                     fixed::AbstractDict{Symbol}, traced::AbstractSet{Symbol})
+                     fixed::AbstractDict{Symbol}, traced::AbstractSet{Symbol};
+                     dev = identity)
     tensors = ITensor[W[i] for i in eachindex(W)]
     sites = _chain_sites(W)
     newreg = reg
@@ -609,7 +611,7 @@ function _aux_reduce(W::MPO, reg::AuxRegister, lay::AbstractSiteLayout,
         else
             delta(s', s)
         end
-        _close_site!(tensors, p, t)
+        _close_site!(tensors, p, dev(t))
         deleteat!(sites, p)
         newreg = _reg_set_own(newreg, f, nothing)
     end
@@ -620,7 +622,7 @@ function _aux_reduce(W::MPO, reg::AuxRegister, lay::AbstractSiteLayout,
         p === nothing && throw(ArgumentError("the fused site is not on the operator"))
         keep = [(f, q) for (f, q) in reg.slots if !(haskey(fixed, f) || f in traced)]
         if isempty(keep)
-            _close_site!(tensors, p, _fused_reduction(reg, fixed, traced, nothing))
+            _close_site!(tensors, p, dev(_fused_reduction(reg, fixed, traced, nothing)))
             deleteat!(sites, p)
             newreg = AuxRegister(newreg.own, nothing, ())
         else
@@ -629,7 +631,7 @@ function _aux_reduce(W::MPO, reg::AuxRegister, lay::AbstractSiteLayout,
             key = (:kept, Tuple(first.(keep)))
             out = length(keep) == 1 ? only(kept_sites) :
                 _derived_index(reg.fused, key, prod(last.(keep)), "Qudit,Site,AuxFused")
-            tensors[p] = tensors[p] * _fused_reduction(reg, fixed, traced, out)
+            tensors[p] = tensors[p] * dev(_fused_reduction(reg, fixed, traced, out))
             own = newreg.own
             if length(keep) == 1
                 own = merge(own, NamedTuple{(keep[1][1],)}((out,)))
@@ -670,10 +672,10 @@ off-diagonal block (`aux_block(ρ, H, :nambu => (1, 2), :spin => (1, 2))`, a pai
 amplitude). Exact. The `TBHamiltonian` form blocks `H.mpo` and returns a Hamiltonian on the
 reduced register, with empty caches and the KPM window reset (`scale = 0`).
 """
-function aux_block(W::MPO, H::TBHamiltonian, pairs::Pair{Symbol}...)
+function aux_block(W::MPO, H::TBHamiltonian, pairs::Pair{Symbol}...; dev = identity)
     _check_chain(W, H, "aux_block")
     reg = getfield(H, :aux)
-    W2, _ = _aux_reduce(W, reg, site_layout(H), _block_spec(reg, pairs), Set{Symbol}())
+    W2, _ = _aux_reduce(W, reg, site_layout(H), _block_spec(reg, pairs), Set{Symbol}(); dev)
     return W2
 end
 
@@ -728,7 +730,7 @@ fastest (the two orders of v0.2: `_project_aux_sectors` runs spin outside Nambu,
 `_probe_sectors` Nambu outermost). Each block as [`aux_block`](@ref).
 """
 function aux_blocks(W::MPO, H::TBHamiltonian, factors::Symbol...;
-                    sectors = (;), order = factors)
+                    sectors = (;), order = factors, dev = identity)
     _check_chain(W, H, "aux_blocks")
     reg = getfield(H, :aux)
     Set(order) == Set(factors) && length(order) == length(factors) ||
@@ -747,7 +749,7 @@ function aux_blocks(W::MPO, H::TBHamiltonian, factors::Symbol...;
     for combo in Iterators.product(reverse(ranges)...)       # the last of `order` fastest
         vals = reverse(combo)
         sec = NamedTuple{Tuple(order)}(vals)
-        blk = aux_block(W, H, (f => (v, v) for (f, v) in zip(order, vals))...)
+        blk = aux_block(W, H, (f => (v, v) for (f, v) in zip(order, vals))...; dev)
         push!(out, (block = blk, sector = sec))
     end
     return out

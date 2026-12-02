@@ -187,7 +187,11 @@ function get_ldos_spatial_gpu(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
                                type::Type{<:Number} = ComplexF32,
                                dtype::Union{Nothing,Type{<:Number}} = nothing)
 
-    _require_binary_position_space(H, "get_ldos_spatial_gpu")
+    # the anti-mirror layout (phase A3): register blocks and layout probes, as on the CPU;
+    # block sampling reads the binary bit order and is refused there, as on the CPU
+    _in_layout(H) || _require_binary_position_space(H, "get_ldos_spatial_gpu")
+    _in_layout(H) && reduce === :block &&
+        _require_binary_site_order(H, "get_ldos_spatial_gpu(reduce = :block)")
 
     _check_gpu("get_ldos_spatial_gpu")
     gpu_type = _gpu_type("get_ldos_spatial_gpu", type, dtype)   # warned below, before the recursion
@@ -258,8 +262,15 @@ function get_ldos_spatial_gpu(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
     #   reduce=:block  → integrate over each coarse block by tracing the within-
     #                    block bits (_eval_block_mps_gpu). Both return (u, value)
     #                    where u is the 1-indexed output pixel (column unit).
+    # in the layout: the position states of the sampled cells, uploaded once
+    lay_psi = _in_layout(H) ?
+        Dict(x => _to_gpu(_layout_position_state(H, x - 1), gpu_type) for x in unique(vcat(groups...))) :
+        nothing
     function spatial_vals_gpu(diag_mps)
-        if is_block
+        if lay_psi !== nothing
+            return [(ig, sum(real(inner(lay_psi[x], diag_mps)) for x in grp) / length(grp))
+                    for (ig, grp) in enumerate(groups)]
+        elseif is_block
             return [(ixp + iyp * nbx + 1,
                      _eval_block_mps_gpu(diag_mps, ixp, iyp, block_a, block_b, Lx_uc, Ly_uc))
                     for iyp in 0:(2^block_b - 1) for ixp in 0:(nbx - 1)]
@@ -274,8 +285,12 @@ function get_ldos_spatial_gpu(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
     # column; averaged → fold all atoms into the single per-pixel column u (mean
     # over the n_sub atoms); no sublattice (n_sub = s = 1, scale 1.0) → pixel u.
     function accumulate_Tn_ldos_gpu!(ak_accum, Tn_gpu, n)
-        for (Tp, s) in _project_aux_sectors(Tn_gpu, aux; project=_project_aux_gpu,
-                                            spin_index=spin_idx, sublattice=has_sublat)
+        Tsectors = _in_layout(H) ?
+            _layout_project_aux_sectors(Tn_gpu, H, aux; sublattice=has_sublat,
+                                        dev = t -> _to_gpu(t, gpu_type)) :
+            _project_aux_sectors(Tn_gpu, aux; project=_project_aux_gpu,
+                                 spin_index=spin_idx, sublattice=has_sublat)
+        for (Tp, s) in Tsectors
             diag_mps = ITensorMPS.truncate!(extract_diagonal_to_mps_gpu(Tp); cutoff=cutoff)
             scale    = average_sl ? 1.0 / n_sub : 1.0
             for (u, val) in spatial_vals_gpu(diag_mps)
@@ -618,7 +633,8 @@ function get_dos_stochastic_gpu(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
                                   type::Type{<:Number}     = ComplexF32,
                                   dtype::Union{Nothing,Type{<:Number}} = nothing)
 
-    _require_binary_position_space(H, "get_dos_stochastic_gpu")
+    # the CPU _dos_stochastic, layout-aware (probes and sector projections), on GPU MPOs
+    _in_layout(H) || _require_binary_position_space(H, "get_dos_stochastic_gpu")
     _check_gpu("get_dos_stochastic_gpu")
     gpu_type = _resolve_gpu_type("get_dos_stochastic_gpu", type, dtype, cutoff)
     _ensure_scale!(H)

@@ -116,7 +116,17 @@ bugs without breaking the API.
   frame), and the Wynn drivers read `χ(q)` by the per-axis transform at the true
   `q = q_x + q_y·2^Lx`. `conjugate_by_qft(W)` and `get_spect_k` (one QFT over the sites
   read as label bits) refuse the layout's sites, and with them `rpa_wynn_from_bubbles` on
-  bubbles in the layout. Test `test/layout_rpa.jl`.
+  bubbles in the layout. The cheb2d bubbles too: the MPO ones as they are, the k-space
+  diagonals (`get_bubble_diag_cheb2d`, `_svd`, `_tucker`) by the per-axis transform, at the
+  true `(k_x, k_y)`; `layout_kspace_vector(H, ψ)` reads such a diagonal densely. Test
+  `test/layout_rpa.jl`.
+- **GPU twins in the anti-mirror layout.** `get_ldos_spatial_gpu` (point sampling; the
+  register's sector blocks uploaded through a `dev` hook of `aux_blocks`),
+  `get_dos_stochastic_gpu`, `get_bands_gpu` (the CPU layout kernel with GPU operators and
+  probes: true 2D momenta), `chern_marker_gpu`, `scf_magnetic_hubbard_gpu` with
+  `get_scf_magnetization_gpu` (point sampling) and the stochastic NH DOS (probes drawn in
+  the binary order) take a Hamiltonian in the layout. Block sampling stays binary-only, as
+  on the CPU. Test `test/layout_gpu.jl` (skipped without CUDA).
 - **Non-Hermitian terms and KPM in the anti-mirror layout.** `add_nh_onsite!`,
   `loss_profile_mpo` (both spaces; `:full` reads the binary label of every site, as before),
   `add_loss!` and `hermitized_hamiltonian`/`hermitize` take a Hamiltonian in the layout (the

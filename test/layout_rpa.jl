@@ -62,6 +62,22 @@ end
     @test_throws ArgumentError TB.rpa_wynn_from_bubbles([Πl], V; K_max = 2)
 end
 
+@testset "cheb2d bubbles: MPO and k-space diagonal" begin
+    ckw = (; Ncheb = 12, maxdim = 400, cutoff = 1e-14, ϵF = 0.3, purify_maxdim = 400,
+           purify_maxiters = 80, purify_tol = 1e-10, η = 0.1)
+    Cb = only(TB.get_bubble_mpo_cheb2d(Hb, Hb, [ω]; ckw...))
+    Cl = only(TB.get_bubble_mpo_cheb2d(Hl, Hl, [ω]; ckw...))
+    Mb = labmat(Hb, Cb)                        # (the cheb2d MPO bubbles return on H1.sites)
+    @test relerr(labmat(Hl, Cl), Mb) < 1e-5
+    # the k-space diagonal at the true (k_x, k_y): the dense 2D DFT of the binary bubble
+    dl = only(TB.get_bubble_diag_cheb2d(Hl, Hl, [ω]; ckw..., qft_tol = 1e-14, qft_maxdim = 400))
+    Nx, Ny = 2^Hb.Lx, 2^(Hb.L - Hb.Lx)
+    N = Nx * Ny
+    F = [cis(2π * ((k % Nx) * (r % Nx) / Nx + (k ÷ Nx) * (r ÷ Nx) / Ny)) / sqrt(N)
+         for k in 0:N-1, r in 0:N-1]
+    @test relerr(TB.layout_kspace_vector(Hl, dl), diag(F * Mb * F')) < 1e-5
+end
+
 @testset "magnon bubble (spin blocks of the register)" begin
     Sb = get_Hamiltonian("square_2d", 1.0; L = 4, Lx = 2)
     add_zeeman!(Sb, 0.4; direction = :z)

@@ -61,7 +61,10 @@ function chern_marker_gpu(H::TBHamiltonian, xfunc=nothing, yfunc=nothing;
     Λ_val = Float64(_renamed_kw(:chern_marker_gpu, :Lambda, Lambda, :Λ, Λ, 10))
     Ncheb = _renamed_kw(:chern_marker_gpu, :Ncheb, Ncheb, :Nchebychev, Nchebychev, 300)
     method = _kpm_method(:chern_marker_gpu, :method, method)
-    _require_binary_position_space(H, "chern_marker_gpu")
+    # in the anti-mirror layout the position operators and probes of chern_marker (layout_H)
+    _in_layout(H) || _require_binary_position_space(H, "chern_marker_gpu")
+    _in_layout(H) && (has_aux(H, :spin) || has_aux(H, :nambu) || has_aux(H, :layer)) &&
+        throw(ArgumentError("chern_marker_gpu takes a sublattice factor at most"))
     _check_gpu("chern_marker_gpu")
     gpu_type = _resolve_gpu_type("chern_marker_gpu", dtype, nothing, cutoff)
 
@@ -127,5 +130,6 @@ function chern_marker_gpu(H::TBHamiltonian, xfunc=nothing, yfunc=nothing;
                          to_device=_to_gpu, device_type=gpu_type,
                          q_add=(:cutoff, :maxdim), q_trunc=(:cutoff,),
                          c_trunc=(:cutoff,), flat_trunc=(:cutoff,),
-                         progress, after_step=_gpu_gc!)
+                         progress, after_step=_gpu_gc!,
+                         layout_H = _in_layout(H) ? H : nothing)
 end

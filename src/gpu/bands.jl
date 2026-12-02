@@ -90,13 +90,44 @@ function get_bands_gpu(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
                        type::Type{<:Number} = ComplexF32,
                        dtype::Union{Nothing,Type{<:Number}} = nothing)
 
-    _require_binary_position_space(H, "get_bands_gpu")
+    _in_layout(H) || _require_binary_position_space(H, "get_bands_gpu")
     _check_gpu("get_bands_gpu")
     gpu_type = _gpu_type("get_bands_gpu", type, dtype)
     gpu_type <: Complex || throw(ArgumentError(
         "get_bands_gpu: the quantics Fourier transform is complex; " *
         "use type=ComplexF32 or type=ComplexF64 (got $gpu_type)."))
     _warn_gpu_cutoff("get_bands_gpu", gpu_type, cutoff)
+
+    # the anti-mirror layout: the CPU kernel _layout_get_bands (physics/qft/layout_qft.jl),
+    # the per-axis transform at the true (k_x, k_y), with GPU operators and probes
+    if _in_layout(H)
+        sublattice && throw(ArgumentError("get_bands_gpu: the mask projection `sublattice = true` " *
+                                          "is for models without a sublattice factor in the " *
+                                          "binary order; project the sublattice factor instead"))
+        _ensure_scale!(H)
+        ω_l = _rescaled_energies(H, ω_phys_vals)
+        ticks_l = labels_l = nothing
+        if !isnothing(kpath)
+            isnothing(kpath_lattice) && error("get_bands_gpu: kpath requires kpath_lattice.")
+            Lx_kp = something(kpath_Lx, H.Lx)
+            k_groups_override, ticks_l, labels_l =
+                kpath_setup(kpath_lattice, Lx_kp, H.L - Lx_kp, kpath;
+                            npts_per_segment = something(num_x, _BANDS_NUM_X))
+        end
+        aux_l = _aux_projection(H; nambu_proj, proj_nambu, spin_proj, proj_s,
+                                   layer_proj, proj_layer, sublat_proj, proj_sl)
+        kplan = _layout_k_groups(H; num_x = _bands_num_x(num_x, 2, H.L, xmin, xmax, kpath),
+                                 num_y, num_avg, xmin, xmax, ymin, ymax, k_groups_override)
+        up(x) = _to_gpu(x, gpu_type)
+        Ak_l = _layout_get_bands(H, Ncheb, ω_l; aux = aux_l, k_groups = kplan.k_groups,
+                                 kernel, lambda, tol, maxdim, cutoff = Float64(cutoff),
+                                 printinfo, to_device = up, dev = up,
+                                 extract = extract_diagonal_to_mps_gpu,
+                                 cheb_kw = (; post_trunc = (:cutoff,), two = gpu_type(2),
+                                            negone = gpu_type(-1)))
+        _gpu_gc!()
+        return isnothing(ticks_l) ? Ak_l : (Ak = Ak_l, ticks = ticks_l, labels = labels_l)
+    end
 
     _ensure_scale!(H)
 

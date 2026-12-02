@@ -114,7 +114,8 @@ function scf_magnetic_hubbard_gpu(H0::TBHamiltonian, U::Union{Number, MPO};
                                   type::Type{<:Number} = ComplexF32,
                                   dtype::Union{Nothing,Type{<:Number}} = nothing,
                                   verbose::Bool = true)
-    _require_binary_site_order(H0, "scf_magnetic_hubbard_gpu")
+    # site-local; the spin split and the staggered start are layout-aware (phase A3)
+    _in_layout(H0) || _require_binary_site_order(H0, "scf_magnetic_hubbard_gpu")
     _check_gpu("scf_magnetic_hubbard_gpu")
     gpu_type = _resolve_gpu_type("scf_magnetic_hubbard_gpu", type, dtype, cutoff; below = 1e-5)
 
@@ -305,6 +306,15 @@ function get_scf_magnetization_gpu(res;
         error("get_scf_magnetization_gpu: res.density_dn_mpo is missing.")
 
     sites = res.H_up.sites
+    lay = res.H_up isa TBHamiltonian && _in_layout(res.H_up)
+    if lay
+        # the anti-mirror layout: point sampling of a position-only spin block, the cells
+        # read with layout states (block sampling reads the binary bit order)
+        reduce === :block &&
+            _require_binary_site_order(res.H_up, "get_scf_magnetization_gpu(reduce = :block)")
+        _layout_position_only(res.H_up, "get_scf_magnetization_gpu")
+        Lx = something(Lx, res.H_up.Lx)
+    end
     plan = _tb_spatial_plan_gpu(sites;
         num_x=num_x, num_y=num_y, num_avg=num_avg, x_start=x_start, x_end=x_end,
         x_groups=x_groups, box_half=box_half, reduce=reduce, Lx=Lx)
@@ -313,7 +323,12 @@ function get_scf_magnetization_gpu(res;
     up_diag_gpu = density_profile_from_dm_gpu(up_mpo, sites)
     dn_diag_gpu = density_profile_from_dm_gpu(dn_mpo, sites)
 
-    n_up, n_dn = if reduce === :block
+    n_up, n_dn = if lay
+        up_c, dn_c = _to_cpu_mps(up_diag_gpu), _to_cpu_mps(dn_diag_gpu)
+        cell(ψ, x) = real(inner(_layout_position_state(res.H_up, x - 1), ψ))
+        Float64[sum(cell(up_c, x) for x in grp) / length(grp) for grp in groups],
+        Float64[sum(cell(dn_c, x) for x in grp) / length(grp) for grp in groups]
+    elseif reduce === :block
         Lx_eff = something(Lx, div(length(sites), 2))
         Ly_eff = length(sites) - Lx_eff
         nbx = 2^plan.a

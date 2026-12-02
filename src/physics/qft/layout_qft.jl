@@ -44,9 +44,10 @@ identity on the auxiliary sites: the 2D Fourier transform of the operator `W`, i
 conventions of `conjugate_by_qft` applied to each axis. Read its diagonal with
 `_kspace_bits(H)`.
 """
-function _layout_conjugate_by_qft(H::TBHamiltonian, W::MPO; tol = 1e-9, maxdim::Int = 100)
-    FTirev = _layout_qft_mpo(H; sign = -1.0)
-    FTrev  = _layout_qft_mpo(H; sign = +1.0)
+function _layout_conjugate_by_qft(H::TBHamiltonian, W::MPO; tol = 1e-9, maxdim::Int = 100,
+                                  to_device = identity)
+    FTirev = to_device(_layout_qft_mpo(H; sign = -1.0))
+    FTrev  = to_device(_layout_qft_mpo(H; sign = +1.0))
     Op1 = apply(W, FTirev; cutoff = tol, maxdim)
     Op2 = apply(swapprime(FTrev, 0 => 1), Op1; cutoff = tol, maxdim)
     return TCI.truncate(Op2; cutoff = tol, maxdim)
@@ -130,25 +131,32 @@ over the linear index), the labels are the true (k_x, k_y). Shape `(Nω, length(
 """
 function _layout_get_bands(H::TBHamiltonian, Ncheb::Int, ω_resc; aux::AuxProjection, k_groups,
                            kernel::Symbol = :jackson, lambda::Real = 4.0, tol::Real = 1e-9,
-                           maxdim::Int = 100, cutoff::Real = 1e-10, printinfo::Bool = false)
+                           maxdim::Int = 100, cutoff::Real = 1e-10, printinfo::Bool = false,
+                           to_device = identity, dev = identity,
+                           extract = extract_diagonal_to_mps,
+                           cheb_kw = (; apply_trunc = (:cutoff,), add_trunc = (:maxdim,),
+                                      post_trunc = (:cutoff,)))
     _require_layout_mutable(H, "get_bands")
     I_mpo = MPO(H.sites, "Id")
     Ham_n = _scaled_hamiltonian(H.mpo, H.scale, H.center, I_mpo; cutoff = cutoff)
+    # the GPU twin (get_bands_gpu) uploads the operators, the probes, the QFTs and the
+    # tensors of the sector projections; the CPU passes the identity
+    I_mpo, Ham_n = to_device(I_mpo), to_device(Ham_n)
     Nω = length(ω_resc)
     _, W, denom, valid = _kpm_energy_grid(Ncheb, ω_resc; kernel = kernel, lambda = lambda)
     # the position-only register the projected T_n live on (same position sites and layout)
     possites = _chain_position_sites(H)
     Hpos = TBHamiltonian(H; sites = possites, mpo = MPO(possites, "Id"), aux = AuxRegister())
-    probes = [[_layout_kspace_state(Hpos, k) for k in grp] for grp in k_groups]
+    probes = [[to_device(_layout_kspace_state(Hpos, k)) for k in grp] for grp in k_groups]
     Ak_w = zeros(Float64, Nω, length(k_groups))
     has_sl = has_aux(H, :sublattice) && aux.sublat.on
     function accumulate!(Tn, n)
-        for (T, _) in _layout_project_aux_sectors(Tn, H, aux; sublattice = has_sl)
+        for (T, _) in _layout_project_aux_sectors(Tn, H, aux; sublattice = has_sl, dev)
             _chain_sites(T) == possites ||
                 throw(ArgumentError("get_bands: every auxiliary factor must be projected " *
                                     "before the 2D transform"))
-            Tk = _layout_conjugate_by_qft(Hpos, T; tol, maxdim)
-            A = ITensorMPS.truncate!(extract_diagonal_to_mps(Tk); cutoff = cutoff)
+            Tk = _layout_conjugate_by_qft(Hpos, T; tol, maxdim, to_device)
+            A = ITensorMPS.truncate!(extract(Tk); cutoff = cutoff)
             for (ik, grp) in enumerate(probes)
                 s = sum(real(inner(ψ, A)) for ψ in grp) / length(grp)
                 for ie in 1:Nω
@@ -158,8 +166,7 @@ function _layout_get_bands(H::TBHamiltonian, Ncheb::Int, ω_resc; aux::AuxProjec
         end
     end
     chebyshev_foreach(Ham_n, I_mpo, Ncheb; T1 = Ham_n, maxdim = maxdim, cutoff = cutoff,
-                      apply_trunc = (:cutoff,), add_trunc = (:maxdim,),
-                      post_trunc = (:cutoff,)) do n, Tn
+                      cheb_kw...) do n, Tn
         accumulate!(Tn, n + 1)
         printinfo && (n + 1) % 10 == 0 &&
             println("Online KPM step $(n + 1)/$Ncheb  maxlinkdim=$(maxlinkdim(Tn))")
@@ -176,3 +183,17 @@ end
 # k = k_x + k_y·2^Lx (then the auxiliary factors, as layout_kspace_diagonal).
 _layout_spect_k(H::TBHamiltonian, W::MPO; tol::Real = 1e-9, maxdim::Int = 100) =
     ComplexF64.(vec(layout_kspace_diagonal(H, W; tol, maxdim)))
+
+"""
+    layout_kspace_vector(H, ψ) -> Vector
+
+A momentum-space diagonal stored as an MPS on the sites of `H` (anti-mirror layout), such
+as the k-space bubbles of `get_bubble_diag_cheb2d(_svd, _tucker)`, dense in the momentum
+label `k = k_x + k_y·2^Lx` (row `k + 1`; position-only `H`). Dense: for small registers,
+plots and checks.
+"""
+function layout_kspace_vector(H::TBHamiltonian, ψ::MPS)
+    _chain_sites(ψ) == H.sites ||
+        throw(ArgumentError("layout_kspace_vector: ψ must be on the sites of H, in their order"))
+    return vec(_label_vector(ψ, getfield(H, :aux), _kspace_bits(H)))
+end
