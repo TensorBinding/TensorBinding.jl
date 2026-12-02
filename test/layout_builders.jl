@@ -88,6 +88,36 @@ end
     @test_throws ArgumentError add_hopping_2D!(Hb2, 0.1; Lx = 2, Ly = 2, boundary = :torus)
 end
 
+@testset "get_Hamiltonian edge cases (review of A2)" begin
+    # a 2D builder without Lx ("haldane") cannot be laid out by dimension
+    rs = TB.honeycomb_positions(4)
+    @test_throws ArgumentError get_Hamiltonian("haldane", (t2 = 0.1, phi = 0.3, M = 0.0);
+                                               L = 4, rs, layout = :auto)
+    # Lx = L: one axis only; the native builder is skipped, the chain layout taken
+    Hc = get_Hamiltonian("honeycomb", 1.0; L = 4, Lx = 4, layout = :auto)
+    @test TB.site_layout(Hc) === TB.ChainLayout()
+    # ref_sites: the native build on the given position sites
+    ref = siteinds("Qubit", 5)
+    Hn = get_Hamiltonian("honeycomb", 1.0; L = 5, Lx = 3, ref_sites = ref, layout = :auto)
+    Hb = get_Hamiltonian("honeycomb", 1.0; L = 5, Lx = 3, ref_sites = ref)
+    @test Set(TB.position_sites(Hn)) == Set(ref) && maxlinkdim(Hn.mpo) <= 4
+    @test isclose(labmat(Hn), labmat(Hb))
+    # the bilayer, converted
+    Bb = TB.bilayer_hamiltonian(:honeycomb, 2, 3; sublattice = true)
+    Bl = TB.to_layout(Bb, :auto)
+    @test first.(Bl.aux.slots) == (:layer, :sublattice) && isclose(labmat(Bl), labmat(Bb))
+    # converted presets do not grow their bonds (the swap cutoff keeps the TCI build as is)
+    for (name, p) in (("square_2d", 1.0), ("hex_2d", 1.0), ("triangular_bravais", 1.0),
+                      ("chern8", (V = 0.3, t = 1.0)))
+        Hb2 = get_Hamiltonian(name, p; L = 10, Lx = 5)
+        Hl2 = get_Hamiltonian(name, p; L = 10, Lx = 5, layout = :auto)
+        @test maxlinkdim(Hl2.mpo) <= maxlinkdim(Hb2.mpo) + 2
+    end
+    # scale methods in a layout
+    Hs = get_Hamiltonian("kagome", 1.0; L = 4, Lx = 2, scale = :geometry, layout = :auto)
+    @test Hs.scale ≈ get_Hamiltonian("kagome", 1.0; L = 4, Lx = 2, scale = :geometry).scale
+end
+
 @testset "the direct sublattice builders set Lx" begin
     for b in (TB.honeycomb_sublattice_hamiltonian, TB.kagome_hamiltonian, TB.lieb_hamiltonian,
               TB.dice_hamiltonian)

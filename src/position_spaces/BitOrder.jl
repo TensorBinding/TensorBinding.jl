@@ -55,8 +55,9 @@ names the factor of each index of `aux` (by default from its tags: `"Nambu"`, `"
 
 Fields: `Lx`, `Ly`, `binary_sites`, `aux` (the auxiliary indices in their binary order),
 `ysites` (y bits, most significant first), `xsites` (x bits, least significant first),
-`fused` (the fused index or `nothing`), `sites` (the layout's order), `fuse_order` and
-`aux_names`.
+`fused` (the fused index or `nothing`), `sites` (the layout's order), `fuse_order`,
+`aux_names` and `fuse` (whether a factor added later is fused with the others or gets a site
+of its own).
 """
 struct AntiMirrorLayout <: AbstractSiteLayout
     Lx::Int
@@ -69,6 +70,7 @@ struct AntiMirrorLayout <: AbstractSiteLayout
     sites::Vector{Index}
     fuse_order::Vector{Int}
     aux_names::Vector{Symbol}
+    fuse::Bool               # whether factors are fused at the centre (kept when one is added)
 end
 
 # The factor of an auxiliary index without a register, from its tags.
@@ -98,7 +100,7 @@ function AntiMirrorLayout(binary_sites::AbstractVector{<:Index}, Lx::Integer,
     fused = (fuse && length(aux) >= 2) ? Index(prod(dim.(aux)), "Qudit,Site,AuxFused") : nothing
     mid = fused === nothing ? collect(Index, aux[ord]) : Index[fused]
     return AntiMirrorLayout(Lx, Ly, collect(Index, binary_sites), collect(Index, aux),
-                            ysites, xsites, fused, Index[ysites; mid; xsites], ord, names)
+                            ysites, xsites, fused, Index[ysites; mid; xsites], ord, names, fuse)
 end
 
 function AntiMirrorLayout(H::TBHamiltonian; fuse::Bool = true, order::Symbol = :sites)

@@ -101,7 +101,7 @@ end
     @test_throws ArgumentError TB._require_binary_position_space(Hl, "x")
     @test TB._require_all_cells(Hl, "x") === nothing
     @test_throws ArgumentError TB._pos_sites(Hl)
-    @test_throws ArgumentError add_zeeman!(deepcopy(Hl), 0.1)
+    @test_throws ArgumentError TB.add_interaction!(deepcopy(Hl), 0.1)   # guarded until A3 ports it
     @test_throws ArgumentError TB.probe_state(Hl, 1)
     # the chain layout reads labels like the binary one
     Hc = get_Hamiltonian("chain_1d", 1.0; L = 4)

@@ -68,14 +68,15 @@ function _extended_register(reg::AuxRegister, f::Symbol, q::Integer, fuse::Bool;
 end
 
 """
-    _extend_factor(W, sites, reg, f, M; fuse=true, position=:centre) -> (MPO, sites′, reg′)
+    _extend_factor(W, sites, reg, f, M; fuse=true, nmid=nothing) -> (MPO, sites′, reg′)
 
 The operator `W` on the register `(sites, reg)` times the matrix `M` on a new auxiliary
 factor `f` (`M ⊗ W`), on the register extended by `f`. The auxiliary block of `W` is
 contracted, unfused, given the factor and fused again in canonical order (`fuse = true`
-and two or more factors), exactly. A register without auxiliary sites gets the new site at
-`position`: `:centre` (between the y and the x block of the anti-mirror layout: `nmid`,
-the number of chain sites before it) or `:end`.
+and two or more factors), exactly. A register without auxiliary sites gets the new site
+after the first `nmid` chain sites (the y block of the anti-mirror layout); with
+`fuse = false` the new factor gets a site of its own, inserted in the centre block at its
+canonical place.
 """
 function _extend_factor(W::MPO, sites::AbstractVector{<:Index}, reg::AuxRegister, f::Symbol,
                         M::AbstractMatrix; fuse::Bool = true, nmid::Union{Nothing, Int} = nothing)
@@ -145,6 +146,36 @@ function _extend_factor(W::MPO, sites::AbstractVector{<:Index}, reg::AuxRegister
         S = Index[sites[1:first(ps)-1]; G; sites[last(ps)+1:end]]
         return MPO(T), S, newreg
     end
-    throw(ArgumentError("adding a factor as a separate site next to existing ones is not " *
-                        "supported; use a fusing layout"))
+    # separate sites (an unfused layout): the new factor's own site inserted in the centre
+    # block at its canonical place, carrying the bond across (as aux_embed does)
+    newreg.fused === nothing && reg.fused === nothing ||
+        throw(ArgumentError("cannot add a separate site to a fused register"))
+    snew = _reg_own(newreg, f)
+    rank(g) = findfirst(==(g), _AUX_FACTORS)
+    p_ins = last(ps) + 1
+    for p in ps
+        g = _own_factor_of(reg, sites[p])
+        if g !== nothing && rank(g) > rank(f)
+            p_ins = p
+            break
+        end
+    end
+    Op = _site_operator(snew, M)
+    if p_ins > length(tensors)                    # the block ends the chain
+        l = Index(1, "Link,aux")
+        tensors[end] = tensors[end] * onehot(l => 1)
+        push!(tensors, Op * onehot(l => 1))
+    else
+        l = p_ins > 1 ? commonind(tensors[p_ins-1], tensors[p_ins]) : nothing
+        if l === nothing
+            l = Index(1, "Link,aux")
+            p_ins > 1 && (tensors[p_ins-1] = tensors[p_ins-1] * onehot(l => 1))
+            tensors[p_ins] = tensors[p_ins] * onehot(l => 1)
+        end
+        lnew = sim(l)
+        tensors[p_ins] = replaceind(tensors[p_ins], l, lnew)
+        insert!(tensors, p_ins, p_ins > 1 ? Op * delta(l, lnew) : Op * onehot(lnew => 1))
+    end
+    S = Index[sites[1:p_ins-1]; snew; sites[p_ins:end]]
+    return MPO(tensors), S, newreg
 end

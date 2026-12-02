@@ -110,7 +110,7 @@ end
     Δ = 0.2
     TB._layout_add_superconductivity!(Hl, Δ; pairing = :px_ipy)
     Sx, Sy = dshift(3, 2, 1, 0), dshift(3, 2, 0, 1)
-    P = Δ * (Sx - Sx') + im * Δ * (Sy - Sy')
+    P = Δ * (Sx' - Sx) + im * Δ * (Sy' - Sy)       # the sign of the binary p-wave
     # label order: n fastest, then Nambu (particle, hole)
     ref = [H0 P; P' -conj(H0)]
     @test isclose(labmat(Hl), ref)
@@ -134,6 +134,111 @@ end
     # the binary order rejects `axis`
     Hb, _ = pair(:square)
     @test_throws ArgumentError TB.add_nh_skin_hopping!(Hb, 1.0, 0.1; axis = :x)
+    # a profile on the backward hop (source side), and nn within the axis
+    _, Hy = pair(:square)
+    g = n -> 0.2 + 0.03n
+    W2 = TB.nh_nonreciprocal_hopping_mpo(Hy, 0.4, g; axis = :y)
+    Dg = Diagonal([g(n) for n in 0:31])
+    @test isclose(TB._label_matrix(W2, TB.AuxRegister(), TB._position_bits(Hy)), 0.4 * Sy + Sy' * Dg)
+    @test_throws ArgumentError TB.nh_nonreciprocal_hopping_mpo(Hy, 1.0, 0.5; nn = 8, axis = :x)
+end
+
+# ---- after the review of A2 ----
+
+@testset "out-of-range shifts, boundaries" begin
+    _, Hl = pair(:square)                                 # 8 × 4
+    reg0, bits = TB.AuxRegister(), TB._position_bits(Hl)
+    lm(W) = TB._label_matrix(W, reg0, bits)
+    @test norm(lm(TB.axis_shift_mpo(Hl, 8, 0))) == 0     # every cell leaves the lattice
+    @test norm(lm(TB.axis_shift_mpo(Hl, 0, -5))) == 0
+    @test isclose(lm(TB.axis_shift_mpo(Hl, 9, 0; boundary = :torus)),
+                  lm(TB.axis_shift_mpo(Hl, 1, 0; boundary = :torus)))
+    @test isclose(lm(TB.axis_shift_mpo(Hl, 1, 0; boundary = :periodic)),
+                  lm(TB.axis_shift_mpo(Hl, 1, 0; boundary = :torus)))
+    @test_throws ArgumentError TB.axis_shift_mpo(Hl, 1, 0; boundary = :helical)
+    # add_hopping!'s :periodic is the torus here
+    _, H1 = pair(:square); _, H2 = pair(:square)
+    TB.add_hopping!(H1, 0.1; boundary = :periodic)
+    TB.add_hopping_2D!(H2, 0.1; Lx = 3, Ly = 2, boundary = :torus)
+    @test isclose(labmat(H1), labmat(H2))
+end
+
+@testset "p-wave: the binary sign, :px and :py on a torus, the KPM scale" begin
+    # in-row bonds as the binary p-wave (pairingNNN): ⟨r + x̂, p|H|r, h⟩ the same
+    Hb, Hl = pair(:square)
+    Hb.scale = Hl.scale = 4.4
+    TB._layout_add_superconductivity!(Hl, 0.2; pairing = :px)
+    @test_logs (:info,) (:warn,) match_mode = :any add_superconductivity!(Hb, 0.2)
+    Ab, Al = labmat(Hb), labmat(Hl)
+    N = 32
+    for (ix, iy) in ((0, 0), (3, 1), (6, 3))
+        r, rx = ix + 8iy, ix + 1 + 8iy
+        @test Al[1 + rx, N + 1 + r] ≈ Ab[1 + rx, N + 1 + r] atol = 1e-12   # particle ← hole
+        @test Al[1 + r, N + 1 + rx] ≈ Ab[1 + r, N + 1 + rx] atol = 1e-12
+        @test abs(Al[1 + rx, N + 1 + r]) ≈ 0.2 atol = 1e-12
+    end
+    @test Hl.scale ≈ 4.4 + 1.1 * 2 * 0.2                 # ‖Δ̂‖ = 2|Δ| along one axis
+    _, Hp = pair(:square); Hp.scale = 4.4
+    TB._layout_add_superconductivity!(Hp, 0.2; pairing = :px_ipy)
+    @test Hp.scale ≈ 4.4 + 1.1 * 2 * sqrt(2) * 0.2
+    for (p, dx, dy) in ((:px, 1, 0), (:py, 0, 1))
+        _, Ht = pair(:square)
+        H0 = labmat(Ht)
+        TB._layout_add_superconductivity!(Ht, 0.3; pairing = p, boundary = :torus)
+        S = TB._label_matrix(TB.axis_shift_mpo(Ht, dx, dy; boundary = :torus), TB.AuxRegister(),
+                             TB._position_bits(Ht))
+        P = 0.3 * (S' - S)
+        @test isclose(labmat(Ht), [H0 P; P' -conj(H0)])
+        @test norm(P + transpose(P)) < 1e-12               # antisymmetric
+    end
+    # the s-wave scale branch, against the binary one
+    Hb2, Hl2 = pair(:square)
+    add_spin!(Hb2); TB._layout_add_spin!(Hl2)
+    Hb2.scale = Hl2.scale = 4.4
+    add_superconductivity!(Hb2, 0.25); TB._layout_add_superconductivity!(Hl2, 0.25)
+    @test Hl2.scale ≈ Hb2.scale && Hl2.scale > 4.4
+end
+
+@testset "2D Rashba: torus, BdG, square lattices only" begin
+    _, Hl = pair(:square)
+    H0 = labmat(Hl)
+    TB._layout_add_soc!(Hl, 0.1 + 0.0im; type = :rashba, boundary = :periodic)  # a real complex λ
+    Sx = TB._label_matrix(TB.axis_shift_mpo(Hl, 1, 0; boundary = :torus), TB.AuxRegister(),
+                          TB._position_bits(Hl))
+    Sy = TB._label_matrix(TB.axis_shift_mpo(Hl, 0, 1; boundary = :torus), TB.AuxRegister(),
+                          TB._position_bits(Hl))
+    HR = kron(ComplexF64[0 1; -1 0], 0.1 * (Sx - Sx')) + kron(ComplexF64[0 -im; -im 0], 0.1 * (Sy - Sy'))
+    @test isclose(labmat(Hl), kron(Matrix(1.0I, 2, 2), H0) + HR)
+    # BdG: particle-hole symmetry τ_x H* τ_x = −H
+    add_superconductivity!(Hl, 0.2)
+    A = labmat(Hl)
+    # label order: n fastest, then Nambu, then spin; τ_x swaps the Nambu index only
+    τx = kron(Matrix(1.0I, 2, 2), kron([0 1; 1 0], Matrix(1.0I, Hl.N, Hl.N)))
+    @test norm(τx * conj(A) * τx + A) < 1e-11
+    # honeycomb: refused (a sublattice factor)
+    _, Hh = pair(:honeycomb)
+    @test_throws ArgumentError TB._layout_add_soc!(Hh, 0.1; type = :rashba)
+end
+
+@testset "the unfused layout keeps separate sites; layers; complex profiles on BdG" begin
+    Hb = get_Hamiltonian("honeycomb", 1.0; L = 5, Lx = 3)
+    Hs = TB.to_layout(Hb, TB.AntiMirrorLayout(Hb; fuse = false, order = :canonical))
+    add_zeeman!(Hb, 0.2; direction = :x); add_zeeman!(Hs, 0.2; direction = :x)
+    @test Hs.aux.fused === nothing && length(Hs.sites) == Hs.L + 2
+    add_superconductivity!(Hb, 0.2); add_superconductivity!(Hs, 0.2)
+    @test Hs.aux.fused === nothing && length(Hs.sites) == Hs.L + 3
+    @test isclose(labmat(Hs), labmat(Hb))
+    @test isclose(labmat(TB.to_layout(Hs, :binary)), labmat(Hb))
+    # a repeated layer counts twice, as in the binary order
+    Bb = TB.bilayer_hamiltonian(:honeycomb, 2, 2; sublattice = true)
+    Bl = TB.to_layout(Bb, :auto)
+    add_onsite!(Bb, 0.3; layer = [1, 1]); add_onsite!(Bl, 0.3; layer = [1, 1])
+    @test isclose(labmat(Bl), labmat(Bb))
+    # complex profile on a BdG register: the v0.2 message
+    _, Hc = pair(:square)
+    add_spin!(Hc); add_superconductivity!(Hc, 0.2)
+    err = try add_onsite!(Hc, n -> 0.1im * n); nothing catch e; e end
+    @test err isa ErrorException && occursin("not Hermitian", sprint(showerror, err))
 end
 
 end # testset

@@ -58,7 +58,10 @@ bugs without breaking the API.
   order, exactly), `add_zeeman!`, `add_soc!`, `add_hopping!`/`add_hopping_2D!` (per-axis
   shifts, `boundary = :open` or `:torus`). Two terms are 2D there: the Rashba coupling has x
   and y bonds, `2λ(σ_y sin k_x − σ_x sin k_y)` in the convention of the 1D term, and the
-  spinless p-wave pairing needs a choice, `pairing = :px`, `:py` or `:px_ipy`. The non-Hermitian
+  spinless p-wave pairing needs a choice, `pairing = :px`, `:py` or `:px_ipy`. Both are built
+  on the square lattice and refused on another (a sublattice factor, or Bravais vectors that
+  are not orthogonal and of equal length); the p-wave has the sign of the binary one
+  (`⟨r|P|r + x̂⟩ = +Δ`). `boundary` takes `:open` or `:torus` (also `:periodic`, `:pbc`). The non-Hermitian
   directional hops (`nh_nonreciprocal_hopping_mpo`, `add_nh_nonreciprocal_hopping!`,
   `add_nh_skin_hopping!`) take `axis = :x` or `:y` there.
 - **Spectral methods in the anti-mirror layout.** `get_ldos_spatial` (both modes, sublattice
@@ -106,7 +109,9 @@ bugs without breaking the API.
   2D paths: `add_hopping!` with sublattice keywords is an error (it made a bond from each row
   end to the next row start, and no y bonds), `add_soc!(:rashba)` and the other 1D
   constructions warn, and the size-aware default cutoff of later terms is taken over the
-  longer side instead of all 2^L cells (looser at large L). The operators themselves are
+  longer side instead of all 2^L cells (looser at large L). `get_ldos_spatial` and its GPU
+  twin take the cell grid of their sampling plan from `Lx` (`H.L ÷ 2` before), and
+  `get_valley_operator` now accepts these Hamiltonians. The operators themselves are
   unchanged; the golden tests build through `get_Hamiltonian` and do not move.
   `add_soc!`'s `boundary` keyword defaults to `nothing` (`:periodic` in the binary order, as
   before; `:open` in the anti-mirror layout).

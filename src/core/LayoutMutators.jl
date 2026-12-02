@@ -80,6 +80,27 @@ function _no_position_keyword(position, api::AbstractString)
                         "centre of the chain; leave `position` out"))
 end
 
+# The 2D Rashba term and the p-wave pairings are built from the cell shifts (1, 0) and (0, 1)
+# with the identity on any sublattice: the nearest-neighbour bonds of a square lattice. On
+# another lattice (a sublattice factor, or Bravais vectors that are not orthogonal and of
+# equal length in H.geometry) they would put the term on bonds that are not the lattice's.
+function _require_square_lattice(H::TBHamiltonian, api::AbstractString)
+    has_aux(H, :sublattice) &&
+        throw(ArgumentError("$api is built on the square lattice (shifts along x and y); " *
+                            "this Hamiltonian has a sublattice factor"))
+    H.geometry === nothing &&
+        throw(ArgumentError("$api is built on the square lattice; set H.geometry so that " *
+                            "the lattice can be checked"))
+    Nx = 2^H.Lx
+    r0, r1, r2 = H.geometry(1), H.geometry(2), H.geometry(1 + Nx)
+    a1, a2 = r1 .- r0, r2 .- r0
+    n1, n2 = sqrt(sum(abs2, a1)), sqrt(sum(abs2, a2))
+    (abs(sum(a1 .* a2)) <= 1e-8 * n1 * n2 && abs(n1 - n2) <= 1e-8 * n1) ||
+        throw(ArgumentError("$api is built on the square lattice, and H.geometry is not " *
+                            "square (Bravais vectors $a1, $a2)"))
+    return nothing
+end
+
 # The diagonal of f in the binary order of the position sites (the cell-label forms of
 # add_onsite!: a number, f(n), f(ix, iy) with Lx, a vector).
 function _label_diagonal_mpo(H::TBHamiltonian, f; Lx = nothing, check::Bool = false,
@@ -112,7 +133,11 @@ function _layout_add_onsite!(H::TBHamiltonian, f; layer = nothing, sublat = noth
         error("add_onsite!: `layer` was provided but H.layer_s is not set.")
     f isa Number && iszero(f) && return (_invalidate_cache!(H); H)
     has_aux(H, :nambu) && f isa Number && !isreal(f) && error(_BDG_COMPLEX_ONSITE_MSG)
-    D = _label_diagonal_mpo(H, f; Lx, check)
+    # on a BdG register a complex value of a profile is the error of v0.2, not a conversion error
+    real_only(v) = isreal(v) ? real(v) : error(_BDG_COMPLEX_ONSITE_MSG)
+    fb = !(has_aux(H, :nambu) && f isa Function) ? f :
+         applicable(f, 0, 0) ? ((ix, iy) -> real_only(f(ix, iy))) : (n -> real_only(f(n)))
+    D = _label_diagonal_mpo(H, fb; Lx, check)
     has_aux(H, :nambu) && !_mpo_is_real(D) && error(_BDG_COMPLEX_ONSITE_MSG)
     pairs = Pair{Symbol, Any}[]
     if !isnothing(sublat)
@@ -124,7 +149,7 @@ function _layout_add_onsite!(H::TBHamiltonian, f; layer = nothing, sublat = noth
         n = aux_dim(H, :layer)
         P = zeros(Float64, n, n)
         for ell in (layer isa Integer ? (layer,) : layer)
-            P[ell, ell] = 1.0
+            P[ell, ell] += 1.0           # a repeated layer counts twice, as in v0.2
         end
         push!(pairs, :layer => P)
     end
@@ -139,16 +164,14 @@ end
 # The number of chain sites before the centre of the anti-mirror layout.
 _centre_offset(H::TBHamiltonian) = (site_layout(H)::AntiMirrorLayout).Ly
 
-function _fuses(H::TBHamiltonian)
-    lay = site_layout(H)
-    return !(lay isa AntiMirrorLayout) || lay.fused !== nothing || length(lay.aux) < 2
-end
+# Whether a factor added to H is fused with the others (the layout's choice, §9.1).
+_layout_fuses(H::TBHamiltonian) = (site_layout(H)::AntiMirrorLayout).fuse
 
 # H.mpo times M on the new factor f, on the extended register (sites, register and mpo of H
 # replaced; caches dropped).
 function _layout_extend!(H::TBHamiltonian, f::Symbol, M::AbstractMatrix)
     W, sites, reg = _extend_factor(H.mpo, H.sites, getfield(H, :aux), f, M;
-                                   fuse = true, nmid = _centre_offset(H))
+                                   fuse = _layout_fuses(H), nmid = _centre_offset(H))
     setfield!(H, :aux, reg)
     H.sites = sites
     H.mpo = W
@@ -203,10 +226,10 @@ function _layout_add_soc!(H::TBHamiltonian, λ; type::Symbol = :rashba, directio
         _layout_normal_term(H, _to_chain_positions(D, H), Pair{Symbol, Any}[:spin => real(_spin_matrix(:z))];
                             cutoff = cut)
     elseif type === :rashba
-        λ isa Real || error("Rashba SOC requires a real scalar λ; got $(typeof(λ)).")
-        bnd = boundary in (:periodic, :pbc, :torus) ? :torus :
-              boundary in (:open, :obc) ? :open :
-              throw(ArgumentError("boundary must be :open or :torus (:periodic), got :$boundary"))
+        (λ isa Number && isreal(λ)) || error("Rashba SOC requires a real scalar λ; got $(typeof(λ)).")
+        λ = real(λ)
+        _require_square_lattice(H, "the 2D Rashba term")
+        bnd = _layout_boundary(boundary)
         parts = MPO[]
         iσy = ComplexF64[0 1; -1 0]
         miσx = ComplexF64[0 -im; -im 0]
@@ -241,15 +264,18 @@ end
 # add_superconductivity!
 # ------------------------------------------------------------
 
-# The p-wave pairings of a spinless 2D Hamiltonian: Δ·(S − S†) along x, along y, or
-# p_x + i p_y = Δ·[(S_x − S_x†) + i (S_y − S_y†)], with S the per-axis shifts.
+# The p-wave pairings of a spinless 2D Hamiltonian: Δ·(S† − S) along x, along y, or
+# p_x + i p_y = Δ·[(S_x† − S_x) + i (S_y† − S_y)], with S the per-axis shifts
+# (⟨r + ê|S|r⟩ = 1). The sign is that of the binary p-wave (pairingNNN, the SCF kernels):
+# ⟨r|P|r + x̂⟩ = +Δ and ⟨r + x̂|P|r⟩ = −Δ, so one call gives the same in-row pairing in both
+# layouts. In momentum space S† − S → 2i sin k: p_x + i p_y is 2iΔ(sin k_x + i sin k_y).
 function _pwave_2d_pairing(H::TBHamiltonian, Δ::Number, pairing::Symbol; boundary::Symbol,
                            cutoff::Real)
     pairing in (:px, :py, :px_ipy) ||
         throw(ArgumentError("p-wave pairing on a 2D Hamiltonian needs `pairing = :px`, " *
                             "`:py` or `:px_ipy`, got :$pairing"))
     axis(dx, dy) = (S = axis_shift_mpo(H, dx, dy; boundary);
-                    +(S, (-1) * shift_adjoint_mpo(S); cutoff))
+                    +(shift_adjoint_mpo(S), (-1) * S; cutoff))
     pairing === :px && return Δ * axis(1, 0)
     pairing === :py && return Δ * axis(0, 1)
     return +(Δ * axis(1, 0), (im * Δ) * axis(0, 1); cutoff)
@@ -264,9 +290,13 @@ function _layout_add_superconductivity!(H::TBHamiltonian, Δ; type::Symbol = :sw
     has_aux(H, :nambu) && error("BdG already applied (H.nambu_s is set). Cannot apply twice.")
     cut = _mpo_cutoff(tol, 2 * _cutoff_dim(H), "add_superconductivity!")
     spinful = has_aux(H, :spin)
+    bnd = _layout_boundary(boundary)
     if !spinful && type === :swave
         Δ isa Number || error("On-site (s-wave) pairing is forbidden for spinless fermions.  " *
                               "For spatially varying spinless pairing use type=:custom with a 2-arg Function Δ(i,j).")
+        ("On-site (s-wave) pairing is forbidden for spinless fermions " *
+              "(Δ(i,i) = 0 by Fermi antisymmetry).  " *
+              "Constructing nearest-neighbour p-wave instead.")
         type = :pwave
     end
     # the pairing on the current register, chain order
@@ -277,7 +307,8 @@ function _layout_add_superconductivity!(H::TBHamiltonian, Δ; type::Symbol = :sw
             throw(ArgumentError("p-wave pairing on a 2D Hamiltonian needs a chosen pairing: " *
                                 "pairing = :px, :py or :px_ipy (the 1D pairing along the " *
                                 "linear index is in the binary layout only)"))
-        aux_embed(_pwave_2d_pairing(H, Δ, pairing; boundary, cutoff = cut), H)
+        _require_square_lattice(H, "p-wave pairing")
+        aux_embed(_pwave_2d_pairing(H, Δ, pairing; boundary = bnd, cutoff = cut), H)
     elseif type === :swave
         D = Δ isa Number ? Δ * MPO(position_sites(H), "Id") :
             Δ isa Function ? _label_diagonal_mpo(H, n -> Δ(n + 1)) :
@@ -297,19 +328,21 @@ function _layout_add_superconductivity!(H::TBHamiltonian, Δ; type::Symbol = :sw
     old_scale, old_center = H.scale, H.center
     W0, sites0, reg0 = H.mpo, H.sites, getfield(H, :aux)
     nmid = _centre_offset(H)
-    ext(W, M) = first(_extend_factor(W, sites0, reg0, :nambu, M; fuse = true, nmid))
+    fz = _layout_fuses(H)
+    ext(W, M) = first(_extend_factor(W, sites0, reg0, :nambu, M; fuse = fz, nmid))
     normal = _mpo_is_real(W0) ? ext(W0, Float64[1 0; 0 -1]) :
              +(ext(W0, Float64[1 0; 0 0]), ext((-1) * dag(W0), Float64[0 0; 0 1]); cutoff = cut)
     Hbdg = +(+(normal, ext(Hpair, Float64[0 1; 0 0]); cutoff = cut),
              ext(Hpair_adj, Float64[0 0; 1 0]); cutoff = cut)
     ITensorMPS.truncate!(Hbdg; maxdim, cutoff = cut)
-    _, sites1, reg1 = _extend_factor(W0, sites0, reg0, :nambu, Float64[1 0; 0 1]; fuse = true, nmid)
+    _, sites1, reg1 = _extend_factor(W0, sites0, reg0, :nambu, Float64[1 0; 0 1]; fuse = fz, nmid)
     setfield!(H, :aux, reg1)
     H.sites = sites1
     H.mpo = Hbdg
     _invalidate_cache!(H)
     if old_scale > 0 && Δ isa Number
-        Δ_norm = type === :pwave ? 2 * abs(Δ) * (pairing === :px_ipy ? 2 : 1) : abs(Δ)
+        # ‖Δ̂‖: |Δ| on site; max_k |2Δ sin k| = 2|Δ| along one axis, 2√2|Δ| for p_x + i p_y
+        Δ_norm = type === :pwave ? 2 * abs(Δ) * (pairing === :px_ipy ? sqrt(2) : 1) : abs(Δ)
         H.scale = abs(old_center) + old_scale + 1.1 * Δ_norm
     end
     return H
@@ -326,12 +359,18 @@ function _layout_add_hopping_2D!(H::TBHamiltonian, f; Lx::Int, Ly::Int, nn::Int 
     (Lx == H.Lx && Lx + Ly == H.L) ||
         throw(ArgumentError("add_hopping_2D!: Lx = $Lx, Ly = $Ly do not match H (Lx = $(H.Lx), L = $(H.L))"))
     cut = _mpo_cutoff(tol, _site_space_dim(H.sites) / 2.0^min(Lx, Ly), "add_hopping_2D!")
-    if H.geometry === nothing && (lattice !== nothing || geometry !== nothing)
+    # the geometry of the shells, as v0.2: a layered H gets a local one (H unchanged), another
+    # H gets it set when it has none and `lattice`/`geometry` is given
+    Hg = H
+    if has_aux(H, :layer)
+        Hg = TBHamiltonian(H; geometry = _resolve_2d_geometry(H, lattice, geometry, Lx, Ly))
+    elseif H.geometry === nothing && (lattice !== nothing || geometry !== nothing)
         H.geometry = _resolve_2d_geometry(H, lattice, geometry, Lx, Ly)
     end
+    bnd = _layout_boundary(boundary)
     n_sub = has_aux(H, :sublattice) ? aux_dim(H, :sublattice) : 1
     Nx, Ny = 2^Lx, 2^Ly
-    disps = _nth_shell_disps(H, nn, Lx)
+    disps = _nth_shell_disps(Hg, nn, Lx)
     max_dx = maximum(abs(dx) for (dx, _, _, _) in disps)
     max_dy = maximum(abs(dy) for (_, dy, _, _) in disps)
     max_dx < Nx || error("nn=$nn shell requires dx up to $max_dx but Nx=$Nx. Use Lx >=$(ceil(Int, log2(max_dx+1))).")
@@ -354,7 +393,7 @@ function _layout_add_hopping_2D!(H::TBHamiltonian, f; Lx::Int, Ly::Int, nn::Int 
         has_aux(H, :layer) || error("add_hopping_2D!: `layer` was provided but H.layer_s is not set.")
         P = zeros(Float64, aux_dim(H, :layer), aux_dim(H, :layer))
         for ell in (layer isa Integer ? (layer,) : layer)
-            P[ell, ell] = 1.0
+            P[ell, ell] += 1.0           # a repeated layer counts twice, as in v0.2
         end
         push!(layer_pairs, :layer => P)
     end
@@ -365,7 +404,7 @@ function _layout_add_hopping_2D!(H::TBHamiltonian, f; Lx::Int, Ly::Int, nn::Int 
                  fkind in (:pos1d, :pos2d) ? (one(ComplexF64), V_shared) :
                  fkind === :pos1d_dir ? (one(ComplexF64), chainV(i -> f(round(Int, i) - 1, dx, dy, from_s, to_s))) :
                  (one(ComplexF64), chainV(i -> (n = round(Int, i) - 1; f(n % Nx, div(n, Nx), dx, dy, from_s, to_s))))
-        K_fwd = axis_shift_mpo(H, dx, dy; boundary)
+        K_fwd = axis_shift_mpo(H, dx, dy; boundary = bnd)
         K_bwd = shift_adjoint_mpo(K_fwd)
         K_fwd_m = V === nothing ? K_fwd : apply(V, K_fwd; apkw...)
         K_bwd_m = V === nothing ? K_bwd : apply(K_bwd, dag(V); apkw...)
@@ -406,6 +445,10 @@ function _layout_nh_hopping_mpo(H::TBHamiltonian, t_forward, t_backward; nn::Int
                             "`axis = :x` or `:y` (in the binary order they run along the " *
                             "linear index, row ends included)"))
     nn >= 1 || error("nn must be >= 1 for directional hopping.")
+    n_axis = 2^(axis === :x ? H.Lx : H.L - H.Lx)
+    nn < n_axis ||
+        throw(ArgumentError("nn = $nn reaches past the $n_axis cells along :$axis (in the binary " *
+                            "order a multiple of 2^Lx was a y hop; here pass axis = :y)"))
     dx, dy = axis === :x ? (nn, 0) : (0, nn)
     function hop(t, sgn)
         K = axis_shift_mpo(H, sgn * dx, sgn * dy; boundary)

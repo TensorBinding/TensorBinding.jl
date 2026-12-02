@@ -38,9 +38,20 @@ function _join_blocks(a::Vector{ITensor}, b::Vector{ITensor})
 end
 
 # The shift by q along one axis on `sites` (most significant first), as a tensor list:
-# the identity for q = 0.
+# the identity for q = 0. The binary shift keeps only the low bits of q (Utils.build_shift_mpo),
+# so a displacement of the axis length or more is reduced here: mod N on a torus, and on an
+# open axis every cell leaves the lattice (the zero operator).
 function _axis_block(sites::AbstractVector{<:Index}, q::Integer, cyclic::Bool)
     isempty(sites) && return ITensor[]
+    N = 1 << length(sites)
+    if abs(q) >= N
+        if cyclic
+            q = mod(q, N)
+        else
+            M = 0.0 * MPO(collect(sites), "Id")
+            return ITensor[M[i] for i in eachindex(M)]
+        end
+    end
     if q == 0
         M = MPO(collect(sites), "Id")
         return ITensor[M[i] for i in eachindex(M)]
@@ -61,9 +72,15 @@ on the y block and one on the x block, with no bond between them; in the binary 
 `dx + dy·2^Lx`, which is open along y but crosses the row ends along x.
 """
 function axis_shift_mpo(H::TBHamiltonian, dx::Integer, dy::Integer; boundary::Symbol = :open)
-    boundary in (:open, :torus) ||
-        throw(ArgumentError("boundary must be :open or :torus, got :$boundary"))
-    return _axis_shift_mpo(site_layout(H), H, dx, dy, boundary === :torus)
+    return _axis_shift_mpo(site_layout(H), H, dx, dy, _layout_boundary(boundary) === :torus)
+end
+
+# The boundary of the per-axis constructions: :open (also :obc) or :torus (also :periodic,
+# :pbc, the spellings of the 1D keywords).
+function _layout_boundary(b::Symbol)
+    b in (:open, :obc) && return :open
+    b in (:torus, :periodic, :pbc) && return :torus
+    throw(ArgumentError("boundary must be :open or :torus (:periodic), got :$b"))
 end
 
 function _axis_shift_mpo(lay::AntiMirrorLayout, H::TBHamiltonian, dx, dy, cyclic::Bool)
@@ -150,10 +167,12 @@ function _native_sublattice_hamiltonian(lattice::Symbol, Lx::Integer, Ly::Intege
                                         boundary::Symbol = :open,
                                         cutoff::Union{Nothing, Real} = nothing,
                                         maxdim::Int = 200,
-                                        tag::AbstractString = _native_sublattice_tag(lattice))
+                                        tag::AbstractString = _native_sublattice_tag(lattice),
+                                        pos_sites = nothing)
     B = _lattice_bonds(lattice, t; t2)
     L = Lx + Ly
-    pos = siteinds("Qubit", L)
+    # the position qubits (y bits, then x bits, most significant first), given or new
+    pos = pos_sites === nothing ? siteinds("Qubit", L) : collect(Index, pos_sites)
     sub_s = Index(B.n_sub, tag)
     lay = AntiMirrorLayout(Index[pos; sub_s], Lx, Index[sub_s]; aux_names = [:sublattice])
     Hs = TBHamiltonian(; L, N = 2^L, sites = lay.sites, mpo = MPO(lay.sites, "Id"),
@@ -206,21 +225,27 @@ function _build_layout_target(entry, layout)
 end
 
 # Whether get_Hamiltonian builds `entry` natively in the anti-mirror layout.
-_builds_natively(entry, target, ref_sites) =
-    target in (:auto, :antimirror) && entry.kind === :sublattice && entry.dim == 2 &&
-    haskey(_NATIVE_LATTICE, entry.builder) && ref_sites === nothing
+function _builds_natively(entry, target, L, kwargs)
+    (target in (:auto, :antimirror) && entry.kind === :sublattice && entry.dim == 2 &&
+     haskey(_NATIVE_LATTICE, entry.builder)) || return false
+    Lx = get(kwargs, :Lx, L ÷ 2)
+    Ly = get(kwargs, :Ly, L - Lx)
+    return Lx >= 1 && Ly >= 1         # a 2D register (else the converted path, a chain)
+end
 
 # The multi-atom lattices built natively in the anti-mirror layout: the parameters, cutoff,
 # geometry and Lx of _build_sublattice (core/ModelRegistry.jl), the operator of
 # _native_sublattice_hamiltonian.
 function _build_sublattice_native(entry, params, L; scale = nothing, tol = nothing,
-                                  maxdim = 200, kwargs...)
+                                  maxdim = 200, ref_sites = nothing, kwargs...)
     Lx = get(kwargs, :Lx, L ÷ 2)
     Ly = get(kwargs, :Ly, L - Lx)
     args = Tuple(_param(params, k, v; scalar = k === :t) for (k, v) in pairs(entry.defaults))
     cut = _mpo_cutoff(tol, entry.n_sub * 2.0^max(Lx, Ly), "get_Hamiltonian")
+    ref_sites === nothing || _check_ref_sites(ref_sites, siteinds("Qubit", L), entry.name)
     H = _native_sublattice_hamiltonian(_NATIVE_LATTICE[entry.builder], Lx, Ly, args[1];
-                                       t2 = length(args) > 1 ? args[2] : 0.0, cutoff = cut, maxdim)
+                                       t2 = length(args) > 1 ? args[2] : 0.0, cutoff = cut, maxdim,
+                                       pos_sites = ref_sites)
     rs = getfield(@__MODULE__, entry.positions)(Lx, Ly)
     H.geometry = let m = rs; i -> m[i, :]; end
     n_sub = entry.n_sub

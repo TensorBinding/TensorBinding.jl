@@ -718,7 +718,7 @@ function get_Hamiltonian(geometry::String, params;
                          kwargs...)
     entry  = _model_entry(geometry)   # the registry entry (core/ModelRegistry.jl)
     target = _build_layout_target(entry, layout)          # lattice/LayoutLattices.jl
-    native = _builds_natively(entry, target, ref_sites)
+    native = _builds_natively(entry, target, L, kwargs)
     method = scale isa Symbol ? _check_scale_method(entry, scale, L, kwargs) : nothing
     # Every builder but the projected spaces' receives Qubit sites; the presets and the
     # multi-atom lattices make their own and ignore them (drawn all the same, so the
@@ -728,7 +728,7 @@ function get_Hamiltonian(geometry::String, params;
     # With a scale method the builder gets a provisional scale, replaced below.
     H = native ?
         _build_sublattice_native(entry, params, L; scale = method === nothing ? scale : 1.0,
-                                 tol, maxdim, kwargs...) :
+                                 tol, maxdim, ref_sites, kwargs...) :
         entry.build(params, L, projected ? nothing : 2^L, sites;
                     scale = method === nothing ? scale : 1.0, tol, maxdim, ref_sites, kwargs...)
     if method !== nothing
@@ -739,6 +739,10 @@ function get_Hamiltonian(geometry::String, params;
     # Another layout: the multi-atom lattices are built in it (above), the others converted
     # from their binary build (exact up to the swap cutoff).
     (target === :binary || native) && return H
+    # a 2D model whose builder records no Lx ("haldane") cannot be laid out by dimension
+    (entry.dim == 2 && H.Lx === nothing) &&
+        throw(ArgumentError("get_Hamiltonian(\"$(entry.name)\"; layout = :$target): the builder " *
+                            "records no Lx, so the axes are unknown; build with layout = :binary"))
     return to_layout(H, target)
 end
 

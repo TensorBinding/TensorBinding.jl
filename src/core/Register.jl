@@ -151,10 +151,20 @@ _factor_tags(f::Symbol) = f === :nambu ? "Nambu" : f === :spin ? "Spin" :
 
 # An Index derived from `parent` deterministically (the same `key` gives the same Index), so
 # that the several terms of one operation, and an operator and its Hamiltonian, land on
-# matching sites. The id is a 64-bit hash of the parent's id and the key.
+# matching sites. The id is a 64-bit FNV-1a hash of the parent's id and the text of the key
+# (Symbols and integers), the same on every Julia version (Base.hash is not guaranteed to
+# be), so operators written on one machine match sites derived on another.
 function _derived_index(parent::Index, key, d::Integer, tagstr::AbstractString)
-    idv = hash((ITensors.id(parent), key))
+    idv = _stable_hash(string(ITensors.id(parent), "/", repr(key)))
     return Index(idv, d, ITensors.Neither, TagSet(tagstr), 0)
+end
+
+function _stable_hash(s::AbstractString)
+    h = 0xcbf29ce484222325                       # FNV-1a, 64 bit
+    for b in codeunits(s)
+        h = (h ⊻ UInt64(b)) * 0x00000100000001b3
+    end
+    return h
 end
 
 _derived_own_index(fused::Index, f::Symbol, q::Integer) =
