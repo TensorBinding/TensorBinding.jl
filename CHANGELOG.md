@@ -75,6 +75,11 @@ bugs without breaking the API.
   `get_bands` uses it there: A(k, ω) at the true (k_x, k_y) of each k-group label
   `(k_y << Lx) | k_x`, with `H.Lx` (the binary sampling plan takes `L ÷ 2`), k-paths
   included. Test `test/layout_spectral.jl`.
+- **`chern_marker` in the anti-mirror layout**, with or without a sublattice factor: the
+  position operators are embedded through the register and the cell probes are
+  `layout_state`s, so the marker matches the binary one (to the purification tolerance).
+  Spin, Nambu and layer factors are refused there (the binary order does not check them
+  yet). Test `test/layout_topology.jl`.
 
 ### Changed
 

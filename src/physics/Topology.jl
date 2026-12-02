@@ -496,7 +496,8 @@ function _chern_marker(P, L, sites, xfunc, yfunc;
                        c_trunc::Tuple  = (),
                        flat_trunc::Tuple = (:maxdim, :cutoff),
                        progress        = nothing,
-                       after_step      = nothing)
+                       after_step      = nothing,
+                       layout_H        = nothing)
     step!() = after_step === nothing || after_step()
     l_bits  = l === nothing ? div(L, 2) : l
     L_chain = 2^l_bits
@@ -504,11 +505,20 @@ function _chern_marker(P, L, sites, xfunc, yfunc;
     # Detect sublattice: when sites has L+1 entries the last one is the aux index.
     # n_sub > 1 means pos MPOs are built on pos_sites only, then extended via
     # postpend_op(⋅, sub_s, I) so their site indices match H.sites throughout.
-    n_sub     = length(sites) > L ? dim(sites[L+1]) : 1
+    # A Hamiltonian in another site layout (`layout_H`, the anti-mirror one) gives the
+    # sublattice through its register, the position sites in label order, and the lift and
+    # probes of the layout (to_layout, aux_embed, layout_state).
+    n_sub     = layout_H !== nothing ?
+                (has_aux(layout_H, :sublattice) ? aux_dim(layout_H, :sublattice) : 1) :
+                length(sites) > L ? dim(sites[L+1]) : 1
     has_sub   = n_sub > 1
-    pos_sites = has_sub ? collect(sites[1:L]) : collect(sites)
-    sub_s     = has_sub ? sites[L+1] : nothing
+    pos_sites = layout_H !== nothing ? position_sites(layout_H) :
+                has_sub ? collect(sites[1:L]) : collect(sites)
+    sub_s     = layout_H !== nothing ? nothing : has_sub ? sites[L+1] : nothing
     I_mat     = has_sub ? Matrix{Float64}(LinearAlgebra.I, n_sub, n_sub) : nothing
+    # a position operator (built on pos_sites) on all the sites
+    lift_pos(op) = layout_H !== nothing ? aux_embed(to_layout(op, layout_H), layout_H) :
+                   has_sub ? postpend_op(op, sub_s, I_mat) : op
 
     # For building position MPOs over 2^L unit cells, adapt xfunc/yfunc:
     # xfunc_pos(i_uc, Lc) maps 0-indexed UC number to x-coordinate.
@@ -532,7 +542,14 @@ function _chern_marker(P, L, sites, xfunc, yfunc;
 
     # Closure that builds the basis MPS for physical site alpha (1-indexed).
     # For sublattice: big-endian position bits + sublattice index via _product_state_mps.
-    make_alpha_mps = if has_sub
+    make_alpha_mps = if layout_H !== nothing
+        alpha -> begin
+            n_cell = (alpha - 1) ÷ n_sub
+            sub    = (alpha - 1) % n_sub + 1
+            to_device(layout_state(layout_H, n_cell;
+                                   aux = has_sub ? (sublattice = sub,) : (;)), device_type)
+        end
+    elseif has_sub
         all_sites = collect(sites)
         alpha -> begin
             n_cell   = (alpha - 1) ÷ n_sub
@@ -552,10 +569,10 @@ function _chern_marker(P, L, sites, xfunc, yfunc;
         sinY_op_p = get_siny_op(L, pos_sites, L_chain, Λ, yfunc_pos)
         cosY_op_p = get_cosy_op(L, pos_sites, L_chain, Λ, yfunc_pos)
 
-        sinX_op = to_device(has_sub ? postpend_op(sinX_op_p, sub_s, I_mat) : sinX_op_p, device_type)
-        cosX_op = to_device(has_sub ? postpend_op(cosX_op_p, sub_s, I_mat) : cosX_op_p, device_type)
-        sinY_op = to_device(has_sub ? postpend_op(sinY_op_p, sub_s, I_mat) : sinY_op_p, device_type)
-        cosY_op = to_device(has_sub ? postpend_op(cosY_op_p, sub_s, I_mat) : cosY_op_p, device_type)
+        sinX_op = to_device(lift_pos(sinX_op_p), device_type)
+        cosX_op = to_device(lift_pos(cosX_op_p), device_type)
+        sinY_op = to_device(lift_pos(sinY_op_p), device_type)
+        cosY_op = to_device(lift_pos(cosY_op_p), device_type)
         progress === nothing || progress(:positions, nothing)
 
         if sequential
@@ -698,8 +715,8 @@ function _chern_marker(P, L, sites, xfunc, yfunc;
         # Flat mode: build global position MPOs directly from xfunc/yfunc
         x_op_p = get_diagonal_mpo(L, pos_sites, i -> xfunc_pos(i - 1, L_chain))
         y_op_p = get_diagonal_mpo(L, pos_sites, i -> yfunc_pos(i - 1, L_chain))
-        x_op   = to_device(has_sub ? postpend_op(x_op_p, sub_s, I_mat) : x_op_p, device_type)
-        y_op   = to_device(has_sub ? postpend_op(y_op_p, sub_s, I_mat) : y_op_p, device_type)
+        x_op   = to_device(lift_pos(x_op_p), device_type)
+        y_op   = to_device(lift_pos(y_op_p), device_type)
 
         T1   = apply(Q, apply(x_op, apply(P, apply(y_op, Q;
                      maxdim=maxdim, cutoff=cutoff); maxdim=maxdim, cutoff=cutoff);
@@ -791,7 +808,16 @@ function chern_marker(H::TBHamiltonian, xfunc=nothing, yfunc=nothing;
     Λ_val = Float64(_renamed_kw(:chern_marker, :Lambda, Lambda, :Λ, Λ, 10))
     Ncheb  = _renamed_kw(:chern_marker, :Ncheb, Ncheb, :Nchebychev, Nchebychev, 300)
     method = _kpm_method(:chern_marker, :method, method)
-    _require_binary_position_space(H, "chern_marker")
+    if _in_layout(H)
+        # another layout: the same assembly, with the position operators and probes of the
+        # layout (_chern_marker's `layout_H`); a sublattice factor at most, as below
+        (has_aux(H, :spin) || has_aux(H, :nambu) || has_aux(H, :layer)) &&
+            throw(ArgumentError("chern_marker takes a sublattice factor at most"))
+        _is_binary_position_space(H) ||
+            throw(ArgumentError("chern_marker needs every cell of the register"))
+    else
+        _require_binary_position_space(H, "chern_marker")
+    end
     if xfunc === nothing || yfunc === nothing
         geom = H.geometry_uc !== nothing ? H.geometry_uc :
                H.geometry   !== nothing ? H.geometry   :
@@ -801,6 +827,9 @@ function chern_marker(H::TBHamiltonian, xfunc=nothing, yfunc=nothing;
     end
     P = _get_projector(H; method=method, fermi=fermi, Ncheb=Ncheb,
                        maxdim=maxdim, cutoff=cutoff, Nel=Nel)
+    _in_layout(H) &&
+        return _chern_marker(P, H.L, H.sites, xfunc, yfunc; l, Λ = Λ_val, maxdim, cutoff,
+                             quenched, sequential, layout_H = H)
     return get_C_op_MPO_from_P(P, H.L, H.sites, xfunc, yfunc;
                                 l=l, Lambda=Λ_val, maxdim=maxdim, cutoff=cutoff,
                                 quenched=quenched, sequential=sequential)
