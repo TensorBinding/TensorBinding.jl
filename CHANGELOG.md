@@ -101,7 +101,8 @@ bugs without breaking the API.
   as `add_soc!(:rashba)` does, which has warned since 0.2.1. They now warn there too,
   except for a shift by whole rows (`nn` or `distance` a multiple of 2^Lx), which is a
   pure y hop. The terms are unchanged. Hamiltonians from the direct sublattice builders
-  leave `Lx` unset and are not caught. Test `test/bugfix_linear_index_2d_warn.jl`.
+  are caught too, now that those builders set `Lx` (Changed results). Test
+  `test/bugfix_linear_index_2d_warn.jl`.
 
 ### Changed results
 
@@ -114,7 +115,11 @@ bugs without breaking the API.
   longer side instead of all 2^L cells (looser at large L). `get_ldos_spatial` and its GPU
   twin take the cell grid of their sampling plan from `Lx` (`H.L ÷ 2` before), and
   `get_valley_operator` now accepts these Hamiltonians. The operators themselves are
-  unchanged; the golden tests build through `get_Hamiltonian` and do not move.
+  unchanged. The lattice golden file pins `Lx`: the 13 direct-builder cases
+  (`kagome_hamiltonian_*` ×4, `lieb_hamiltonian_*` ×2, `honeycomb_sublattice_hamiltonian_*` ×2,
+  `honeycomb_nnn_hamiltonian_*` ×3, `dice_hamiltonian_*` ×2) change from `Lx = nothing` to
+  their `Lx`, and nothing else in them (only that field was updated in
+  `test/data/lattice_golden.jl`; a full regeneration moves other cases by rounding).
   `add_soc!`'s `boundary` keyword defaults to `nothing` (`:periodic` in the binary order, as
   before; `:open` in the anti-mirror layout).
 
