@@ -107,7 +107,8 @@ bugs without breaking the API.
   position operators are embedded through the register and the cell probes are
   `layout_state`s, so the marker matches the binary one (to the purification tolerance).
   Spin, Nambu and layer factors are refused there (the binary order does not check them
-  yet). Test `test/layout_topology.jl`.
+  yet). `get_valley_operator` and `valley_chern_marker` likewise (the valley operator is
+  built by the layout's `add_hopping_2D!`). Test `test/layout_topology.jl`.
 
 ### Changed
 

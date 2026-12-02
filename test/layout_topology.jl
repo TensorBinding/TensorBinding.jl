@@ -50,6 +50,28 @@ end
     end
 end
 
+@testset "valley operator and valley Chern marker (h-BN)" begin
+    Hs = Dict{Symbol, TB.TBHamiltonian}()
+    for layout in (:binary, :auto)
+        H = get_Hamiltonian("honeycomb", 1.0; L = 4, Lx = 2, layout)
+        add_onsite!(H, 0.4; sublat = 1); add_onsite!(H, -0.4; sublat = 2)   # gapped
+        H.scale, H.center = 4.0, 0.0
+        Hs[layout] = H
+    end
+    Hb, Hl = Hs[:binary], Hs[:auto]
+    Vb = TB.get_valley_operator(Hb; cutoff = 1e-14)
+    Vl = TB.get_valley_operator(Hl; cutoff = 1e-14)
+    @test TB._label_matrix(Hl, Vl) ≈ TB._label_matrix(Hb, Vb) atol = 1e-10
+    for valley in (:K, :K_prime)
+        Cb = TB.valley_chern_marker(Hb; valley, KW...)
+        Cl = TB.valley_chern_marker(Hl; valley, KW...)
+        @test abs(Cb(6)) > 0.1                  # ±0.15 here: not a comparison of zeros
+        for uc in (1, 6, 16)
+            @test Cl(uc) ≈ Cb(uc) atol = 1e-5
+        end
+    end
+end
+
 @testset "spin, Nambu and layer factors are refused" begin
     H = get_Hamiltonian("square_2d", 1.0; L = 4, Lx = 2, layout = :auto)
     TB.add_zeeman!(H, 0.2; direction = :z)

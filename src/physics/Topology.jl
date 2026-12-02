@@ -859,7 +859,8 @@ index.  The returned MPO shares the same site indices as `H.mpo`.
 function get_valley_operator(H::TBHamiltonian;
                              maxdim::Int     = 500,
                              cutoff::Float64 = 1e-8)
-    _require_binary_position_space(H, "get_valley_operator")
+    # in the anti-mirror layout add_hopping_2D! builds on the layout (phase A3)
+    _in_layout(H) || _require_binary_position_space(H, "get_valley_operator")
     H.Lx !== nothing ||
         error("get_valley_operator requires a 2D Hamiltonian (H.Lx must be set).")
     has_aux(H, :sublattice) ||
@@ -963,7 +964,9 @@ function valley_chern_marker(H::TBHamiltonian,
     Λ     = _renamed_kw(:valley_chern_marker, :Lambda, Lambda, :Λ, Λ, 10)
     Ncheb  = _renamed_kw(:valley_chern_marker, :Ncheb, Ncheb, :Nchebychev, Nchebychev, 300)
     method = _kpm_method(:valley_chern_marker, :method, method)
-    _require_binary_position_space(H, "valley_chern_marker")
+    _in_layout(H) || _require_binary_position_space(H, "valley_chern_marker")
+    _in_layout(H) && (has_aux(H, :spin) || has_aux(H, :nambu) || has_aux(H, :layer)) &&
+        throw(ArgumentError("valley_chern_marker takes a sublattice factor only"))
     valley in (:K, :K_prime) ||
         error("valley must be :K or :K_prime, got :$valley")
 
@@ -985,6 +988,10 @@ function valley_chern_marker(H::TBHamiltonian,
     PK    = apply(P, apply(PK_v, P; maxdim=maxdim, cutoff=cutoff); maxdim=maxdim, cutoff=cutoff)
     PK    = 0.5 * +(PK, dag(swapprime(PK, 0, 1)); maxdim=maxdim, cutoff=cutoff)
 
+    # the position operators and probes of the layout, as in chern_marker
+    _in_layout(H) &&
+        return _chern_marker(P, H.L, H.sites, xfunc, yfunc; l, Λ = Λ, maxdim, cutoff, quenched,
+                             sequential, pk_mpo = PK, layout_H = H)
     return get_C_op_MPO_from_P(P, H.L, H.sites, xfunc, yfunc;
                                 l=l, Lambda=Λ, maxdim=maxdim, cutoff=cutoff,
                                 quenched=quenched, sequential=sequential,
