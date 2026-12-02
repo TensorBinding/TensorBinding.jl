@@ -1163,6 +1163,22 @@ function _cutoff_dim(H)
     return D / 2.0^min(H.Lx, H.L - H.Lx)
 end
 
+# A term built by shifts of the linear position index n = ix + iy·2^Lx (a 1D construction)
+# on a 2D Hamiltonian (H.Lx set, below H.L): a shift by `d` bonds each row end to the
+# next row start unless d is a multiple of 2^Lx (whole rows, i.e. pure y bonds), and it
+# makes no y bonds. Warn there; the term itself is unchanged. add_soc!(:rashba) has its
+# own warning (69b6977). Hamiltonians from the direct sublattice builders leave Lx unset
+# and are not caught (issues note).
+function _warn_linear_index_2d(H::TBHamiltonian, what::AbstractString, d::Integer = 1)
+    (H.Lx === nothing || H.Lx >= H.L) && return nothing
+    mod(d, 2^H.Lx) == 0 && return nothing
+    @warn "$what couples sites along the linear position index n = ix + iy·2^Lx only: " *
+          "on this 2D Hamiltonian it bonds along x and across the row ends (the last " *
+          "site of a row to the first of the next), with no y bonds. A 2D version is " *
+          "not implemented yet."
+    return nothing
+end
+
 # An exciton Hamiltonian (exciton_hamiltonian): the interleaved 2L-site electron-hole
 # register, with no auxiliary index. Counting sites alone is not enough: auxiliary
 # indices can also bring a one-particle model to 2L sites (a spinful L = 1 chain).

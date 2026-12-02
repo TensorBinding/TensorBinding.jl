@@ -377,6 +377,10 @@ t_forward  * K_+^nn + t_backward * K_-^nn
 
 without imposing Hermiticity. `t_forward` and `t_backward` may be numbers or
 site-dependent one-argument functions `t(n)` with 0-indexed `n`.
+
+`K_±` shift the linear position index n = ix + iy·2^Lx, so on a 2D Hamiltonian (`H.Lx`
+set) the hops run along x and across the row ends, with no y bonds (none of it when
+`nn` is a multiple of 2^Lx: whole rows, pure y hops); the function warns there.
 """
 function nh_nonreciprocal_hopping_mpo(H::TBHamiltonian, t_forward, t_backward;
                                       nn::Integer = 1,
@@ -384,6 +388,7 @@ function nh_nonreciprocal_hopping_mpo(H::TBHamiltonian, t_forward, t_backward;
                                       maxdim::Int = 200,
                                       type = ComplexF64)
     _require_binary_position_space(H, "nh_nonreciprocal_hopping_mpo")
+    _warn_linear_index_2d(H, "nh_nonreciprocal_hopping_mpo", nn)
     cut = _mpo_cutoff(tol, _cutoff_dim(H), "nh_nonreciprocal_hopping_mpo")
     return _nh_nonreciprocal_hopping_mpo(H, t_forward, t_backward; nn, cut, maxdim, type)
 end
@@ -405,6 +410,8 @@ end
 
 Add asymmetric hopping directly to `H`. This is the skin-effect helper:
 choose, for example, `t_forward=t*exp(g)` and `t_backward=t*exp(-g)`.
+1D only: on a 2D Hamiltonian the hops run along the linear position index (x and the
+row ends, no y bonds), and it warns; see `nh_nonreciprocal_hopping_mpo`.
 """
 function add_nh_nonreciprocal_hopping!(H::TBHamiltonian, t_forward, t_backward;
                                        nn::Integer = 1,
@@ -412,6 +419,7 @@ function add_nh_nonreciprocal_hopping!(H::TBHamiltonian, t_forward, t_backward;
                                        maxdim::Int = 200,
                                        type = ComplexF64)
     _require_binary_position_space(H, "add_nh_nonreciprocal_hopping!")
+    _warn_linear_index_2d(H, "add_nh_nonreciprocal_hopping! (also used by add_nh_skin_hopping!)", nn)
     cut  = _mpo_cutoff(tol, _cutoff_dim(H), "add_nh_nonreciprocal_hopping!")
     term = _nh_nonreciprocal_hopping_mpo(H, t_forward, t_backward;
                                          nn=nn, cut=cut, maxdim=maxdim, type=type)
