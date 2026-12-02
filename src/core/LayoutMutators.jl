@@ -184,6 +184,10 @@ function _layout_add_spin!(H::TBHamiltonian; cutoff = nothing, maxdim::Int = 200
     _no_position_keyword(position, "add_spin!")
     has_aux(H, :spin) && return H
     _layout_extend!(H, :spin, Matrix{Float64}(I, 2, 2))
+    # the binary add_spin! puts the spin first and sets aux_side = :pre (add_zeeman! adds it
+    # on aux_side instead, as _layout_add_zeeman! leaves it): the binary frame and
+    # to_layout(H, :binary) then place it where a binary build does
+    H.aux_side = :pre
     _invalidate_cache!(H)
     return H
 end

@@ -224,6 +224,7 @@ applies an extra truncation step with `maxdim=20`.
 """
 function qtci_matrix_to_MPO(A_fun, L, sites;
                              tol=1e-8, type=Float64, initial_positions=[])
+    _require_label_sites(sites, "qtci_matrix_to_MPO")
     Nc    = Int(2^L)
     qgrid = QuanticsGrids.DiscretizedGrid{2}(
         L, (1, 1), (Nc, Nc);

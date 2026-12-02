@@ -552,6 +552,8 @@ function get_bands(H::TBHamiltonian, Ncheb::Int, D::Int, ω_phys_vals;
                           printinfo::Bool = false)
 
     if _in_layout(H)
+        D == 2 || throw(ArgumentError("get_bands: a Hamiltonian in the anti-mirror layout is 2D; " *
+                                      "D must be 2, got $D"))
         # the anti-mirror layout: the 2D transform QFT_y ⊗ QFT_x (physics/qft/layout_qft.jl),
         # so the k-group labels (k_y << Lx) | k_x are the true momenta; Lx is H's
         sublattice && throw(ArgumentError("get_bands: the mask projection `sublattice = true` " *

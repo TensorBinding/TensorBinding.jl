@@ -74,7 +74,7 @@ bugs without breaking the API.
   k = k_x + k_y·2^Lx (the binary `conjugate_by_qft` transforms the linear index), and
   `get_bands` uses it there: A(k, ω) at the true (k_x, k_y) of each k-group label
   `(k_y << Lx) | k_x`, with `H.Lx` (the binary sampling plan takes `L ÷ 2`), k-paths
-  included. `get_qpi` likewise: in the layout its map is `|QFT_y ⊗ QFT_x δA|²` at the true
+  included (`D` must be 2 there). `get_qpi` likewise: in the layout its map is `|QFT_y ⊗ QFT_x δA|²` at the true
   `k = k_x + k_y·2^Lx` (the impurity and window built in label order and converted).
   Test `test/layout_spectral.jl`. Also the purification readouts `get_ldos_drho`
   and `get_dos_drho` (the result on the sites of `H`; `layout_diagonal` reads it in label
@@ -88,9 +88,15 @@ bugs without breaking the API.
   The helpers that read a bare site list as the bits of the cell label (`get_mps`,
   `get_mpo`, `get_diagonal_mpo`, `shift_mpo`, `shift_pair_mpos`, `binary_to_MPS`,
   `eval_mps`, `basis_amplitude`, `compute_basis_overlaps`, `get_matrix`, `hopping2MPO`,
-  `pairing2MPO`, `bond_current_x`, the low-level `get_bands`) refuse tagged sites with an
-  `ArgumentError` naming that route, instead of reading the layout's x bits backwards.
-  Untagged sites behave as before. Test `test/layout_bare_helpers.jl`.
+  `pairing2MPO`, `pairingNNN`, `bond_current_x`, `matrix_checker`, `mpsexciton`,
+  `qtci_matrix_to_MPO`, `monolayer_hamiltonian`, `initial_guess_Neel_up`/`_dn`, the low-level
+  `get_bands`, the GPU trajectories `get_nh_density_trajectory_gpu` and
+  `get_state_amplitude_trajectory_gpu`) refuse tagged sites with an `ArgumentError` naming
+  that route, instead of reading the layout's x bits backwards. So do `ref_sites` of a
+  binary build and the `TBHamiltonian` constructors under the binary or chain layout, and
+  `to_layout` refuses position sites that already carry four tags (an ITensors `TagSet`
+  holds four, and a fifth would be dropped silently). Untagged sites behave as before. Test
+  `test/layout_bare_helpers.jl`.
 - **Mean-field loops in the anti-mirror layout.** `scf_meanfield`, `scf_magnetic_hubbard`,
   `staggered_magnetic_initial`, `add_interaction!` and `get_scf(…, :cdw | :magnetic)` take a
   Hamiltonian in the layout. The loops are site-local; what is built from cell labels (the
@@ -99,7 +105,9 @@ bugs without breaking the API.
   spin blocks. `interaction = :distance` takes a displacement `distance = (dx, dy)`, or
   terms `[(dx, dy) => w, …]`, with open per-axis shifts (no pair across the row ends; the
   binary order's integer distance is refused there); `:dense` and `:distance` need a
-  position-only Hamiltonian. `get_scf`'s `distance` keyword is no longer typed `Integer`.
+  position-only Hamiltonian; an MPO kernel is taken in the chain order of the layout or on
+  `position_sites(H)`, as `add_interaction!` takes it. `get_scf`'s `distance` keyword is no
+  longer typed `Integer` (the binary order checks it is one).
   The BdG loops too: `scf_swave_superconducting`, `scf_swave_hubbard` and
   `scf_pwave_equalspin` (and their readouts `swave_anomalous_profile`,
   `swave_normal_profiles`, `pwave_equalspin_anomalous_profiles`) build the BdG Hamiltonian
@@ -128,7 +136,9 @@ bugs without breaking the API.
   the binary order) take a Hamiltonian in the layout. Block sampling stays binary-only, as
   on the CPU. Test `test/layout_gpu.jl` (skipped without CUDA).
 - **Non-Hermitian terms and KPM in the anti-mirror layout.** `add_nh_onsite!`,
-  `loss_profile_mpo` (both spaces; `:full` reads the binary label of every site, as before),
+  `loss_profile_mpo` (both spaces; `:full` reads the binary label of every site, as before:
+  a factor added in the layout sits in that label where the binary mutator puts it, so
+  `add_spin!` sets `aux_side = :pre` there as in the binary order),
   `add_loss!` and `hermitized_hamiltonian`/`hermitize` take a Hamiltonian in the layout (the
   block site at the end, outside the register). `nh_spectrum_grid` runs there in its four
   modes: the basis probe is a layout state, the `:diag` readout comes in label order, and

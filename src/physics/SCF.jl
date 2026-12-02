@@ -1054,6 +1054,10 @@ function scf_pwave_equalspin(H0::TBHamiltonian, V::Number;
         _layout_bond_displacement(distance)          # a displacement (dx, dy), checked early
     else
         _require_binary_site_order(H0, "scf_pwave_equalspin")
+        distance isa Integer ||
+            throw(ArgumentError("scf_pwave_equalspin: in the binary order `distance` is an " *
+                                "integer (the linear-index distance), got $(repr(distance)); " *
+                                "(dx, dy) is for the anti-mirror layout"))
         _warn_linear_index_2d(H0, "scf_pwave_equalspin", distance)
     end
     H_base_up, _ = _split_spin_channels(!has_aux(H0, :spin) ? (Htmp = deepcopy(H0); add_spin!(Htmp; cutoff=cutoff, maxdim=maxdim); Htmp) : H0)
@@ -1400,7 +1404,8 @@ function _make_cdw_builder(H0::TBHamiltonian, U;
                                                                   maxdim, cutoff)
         if mode in ("dense", "longrange", "long_range")
             # a kernel V(i, j) on the cell labels: the binary build, brought over
-            op = U isa MPO ? U : to_layout(get_mpo(H0.L, position_sites(H0), U; tol, kwargs...), H0)
+            op = U isa MPO ? _layout_interaction_mpo(H0, U; type = Float64, tol) :
+                 to_layout(get_mpo(H0.L, position_sites(H0), U; tol, kwargs...), H0)
             return hartree(op)
         elseif mode in ("distance", "pair", "pairs")
             terms = U isa AbstractVector ? U : [distance => U]
@@ -1419,6 +1424,10 @@ function _make_cdw_builder(H0::TBHamiltonian, U;
                                          tol=tol,
                                          kwargs...)
     elseif mode in ("distance", "pair", "pairs")
+        (U isa AbstractVector || distance isa Integer) ||
+            throw(ArgumentError("get_scf(…, :cdw; interaction=:distance): in the binary order " *
+                                "`distance` is an integer (the linear-index distance), got " *
+                                "$(repr(distance)); (dx, dy) is for the anti-mirror layout"))
         if U isa AbstractVector
             return pair_distance_hartree_builder(H0.L, H0.sites, U;
                                                      background=background,
@@ -1674,6 +1683,7 @@ end
 Checkerboard spin-up density seed for 2D Hubbard: occupation 1 where `(ix+iy)` is even.
 """
 function initial_guess_Neel_up(Lx, Ly, sites)
+    _require_label_sites(sites, "initial_guess_Neel_up")
     Nx    = 2^Lx
     L     = Lx + Ly
     N     = Nx * 2^Ly
@@ -1693,6 +1703,7 @@ end
 Checkerboard spin-down density seed for 2D Hubbard: occupation 1 where `(ix+iy)` is odd.
 """
 function initial_guess_Neel_dn(Lx, Ly, sites)
+    _require_label_sites(sites, "initial_guess_Neel_dn")
     Nx    = 2^Lx
     L     = Lx + Ly
     N     = Nx * 2^Ly

@@ -63,6 +63,51 @@ end
     @test TB.get_mps(L, TB.position_sites(Hl), n -> 1.0) isa MPS
 end
 
+@testset "tagged sites are never read as binary sites (A3 review)" begin
+    # a binary build on the layout's sites (ref_sites, or the keyword constructor)
+    @test_throws ArgumentError get_Hamiltonian("square_2d", 1.0; L = 4, Lx = 2,
+                                               ref_sites = [s for s in Hl.sites if TB._is_layout_site(s)])
+    @test_throws ArgumentError TB.TBHamiltonian(; L = Hl.L, N = Hl.N, sites = Hl.sites, mpo = Hl.mpo)
+    # four tags already: the layout tag cannot be added, so the conversion refuses
+    s4 = [addtags(s, "xx") for s in siteinds("Qubit", 4)]
+    H4 = get_Hamiltonian("square_2d", 1.0; L = 4, Lx = 2, ref_sites = s4)
+    @test_throws ArgumentError TB.to_layout(H4, :auto)
+    # more helpers that read labels
+    pl = [s for s in Hl.sites if TB._is_layout_site(s)]
+    @test_throws ArgumentError TB.matrix_checker(MPO(pl, "Id"), pl, 0, 1)
+    @test_throws ArgumentError TB.pairingNNN(length(pl), pl, MPO(pl, "Id"), 1)
+    @test_throws ArgumentError TB.initial_guess_Neel_up(2, 2, pl)
+end
+
+@testset "second conversions and the binary frame as ref_sites" begin
+    Sq = get_Hamiltonian("square_2d", 1.0; L = 4, Lx = 2)
+    Sl = TB.to_layout(Sq, :auto)
+    lab(H) = TB._label_matrix(H)
+    @test lab(TB.to_layout(TB.to_layout(Sl, :binary), :auto)) ≈ lab(Sl) atol = 1e-12
+    Hr = get_Hamiltonian("square_2d", 1.0; L = 4, Lx = 2, layout = :auto,
+                         ref_sites = TB.position_sites(Sl))
+    @test lab(Hr) ≈ lab(Sl) atol = 1e-12
+    Sp = deepcopy(Sq); TB.add_spin!(Sp)
+    @test TB.site_layout(TB.to_layout(TB.aux_block(Sp, :spin => (1, 1)), :auto)) isa TB.AntiMirrorLayout
+end
+
+@testset "a factor added in the layout sits where the binary mutator puts it" begin
+    # binary: add_spin! prepends; the layout's binary frame (and loss profiles over the
+    # binary label of every site) must agree with a binary build
+    Bb = get_Hamiltonian("honeycomb", 1.0; L = 4, Lx = 2); TB.add_spin!(Bb)
+    Bl = get_Hamiltonian("honeycomb", 1.0; L = 4, Lx = 2, layout = :auto); TB.add_spin!(Bl)
+    fs = TB._binary_frame(Bl)[1]
+    @test hastags(first(fs), "Spin") && dim(last(fs)) == 2 && !hastags(last(fs), "Qubit")
+    f = n -> 0.01 * n
+    @test TB._label_matrix(Bl, TB.loss_profile_mpo(Bl, f)) ≈
+          TB._label_matrix(Bb, TB.loss_profile_mpo(Bb, f)) atol = 1e-12
+    # add_zeeman! adds the spin on aux_side in both orders
+    Zb = get_Hamiltonian("honeycomb", 1.0; L = 4, Lx = 2); add_zeeman!(Zb, 0.1)
+    Zl = get_Hamiltonian("honeycomb", 1.0; L = 4, Lx = 2, layout = :auto); add_zeeman!(Zl, 0.1)
+    @test TB._label_matrix(Zl, TB.loss_profile_mpo(Zl, f)) ≈
+          TB._label_matrix(Zb, TB.loss_profile_mpo(Zb, f)) atol = 1e-12
+end
+
 end # testset
 
 end # module LayoutBareHelperTests

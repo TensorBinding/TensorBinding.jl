@@ -48,7 +48,13 @@ ITensors.op(::OpName"sigma_u",::SiteType"Qubit") = [1 0; 0 0]   # |0><0|
 # bits. Build on `position_sites(H)` (the binary frame, label order) and bring the result
 # over with `to_layout(W, H)`.
 const _LAYOUT_TAG = "antimirror"
-_layout_site(s::Index) = addtags(s, _LAYOUT_TAG)
+function _layout_site(s::Index)
+    t = addtags(s, _LAYOUT_TAG)
+    hastags(t, _LAYOUT_TAG) ||
+        throw(ArgumentError("the layout tag \"$_LAYOUT_TAG\" cannot be added to $s (an ITensors " *
+                            "TagSet holds four tags): give position sites with at most three tags"))
+    return t
+end
 _frame_site(s::Index) = removetags(s, _LAYOUT_TAG)
 _is_layout_site(s::Index) = hastags(s, _LAYOUT_TAG)
 
@@ -188,6 +194,7 @@ end
 # xe, xh are 1-indexed (in {1, ..., 2^LPhys}), consistent with get_diagonal_mpo
 # and add_onsite! conventions in TensorBinding.
 function mpsexciton(xe, xh, sites)
+    _require_label_sites(sites, "mpsexciton")
     L     = length(sites)
     LPhys = div(L, 2)
     bits_e = to_binary_vector(Int(xe) - 1, LPhys)   # shift to 0-indexed for binary encoding
@@ -1775,6 +1782,7 @@ Return the matrix element <i|mpo|j>.  Works for any site types
 (Qubit, Layer, Spin, Nambu, ...).  Intended for small-system validation.
 """
 function matrix_checker(mpo, sites, i, j)
+    _require_label_sites(sites, "matrix_checker")
     psii = _basis_state_mps(Int(i), sites)
     psij = _basis_state_mps(Int(j), sites)
     return inner(psii, apply(mpo, psij))

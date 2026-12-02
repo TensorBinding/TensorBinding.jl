@@ -35,6 +35,7 @@ site `i` carries bit `(L−i)` of the 0-indexed address `x0−1`, so site 1 hold
 Uses `"projUp"` (|0⟩⟨0|) and `"projDn"` (|1⟩⟨1|) operators defined for `SiteType"Qubit"`.
 """
 function _impurity_mpo(x0::Int, L::Int, sites::Vector{<:Index}, V::Real)
+    _require_label_sites(sites, "_impurity_mpo")
     n      = x0 - 1   # 0-indexed quantics address
     os     = OpSum()
     op_seq = Any[V]

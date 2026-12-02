@@ -135,19 +135,22 @@ end
     Sx = TB.axis_shift_mpo(Hs, 1, 0; boundary = :torus)
     Sy = TB.axis_shift_mpo(Hs, 0, 1; boundary = :torus)
     adj = TB.shift_adjoint_mpo
-    W = foldl((a, b) -> +(a, b; cutoff = 1e-14), [tx * Sx, tx * adj(Sx), ty * Sy, ty * adj(Sy)])
+    sx = 0.3                                             # odd in k: ε(k) ≠ ε(−k)
+    W = foldl((a, b) -> +(a, b; cutoff = 1e-14), [tx * Sx, tx * adj(Sx), ty * Sy, ty * adj(Sy),
+                                                   (im * sx) * Sx, (-im * sx) * adj(Sx)])
     H = TB.TBHamiltonian(Hs; mpo = TB.aux_embed(W, Hs))
     add_zeeman!(H, 0.4; direction = :z)                  # two copies, E ± 0.2
-    H.scale, H.center = 3.0, 0.0
+    sc = 3.2                                             # |ε| ≤ √(4 + 0.36) + 0.7 + 0.2
+    H.scale, H.center = sc, 0.0
     ω = collect(range(-2.5, 2.5; length = 21)); Ncheb = 40
     kg = [[k] for k in (0, 1, 3, 9, 26)]                 # labels (ky << Lx) | kx
     A = TB.get_bands(H, Ncheb, 2, ω; k_groups_override = kg, maxdim = 200, cutoff = 1e-12, tol = 1e-12)
     # the exact moments T_n(E/scale) of the two levels, with the package's weights
-    Wk, dk = TB._kpm_weight_matrix(Ncheb, ω ./ 3.0), TB._kpm_denominator(Ncheb, ω ./ 3.0)
+    Wk, dk = TB._kpm_weight_matrix(Ncheb, ω ./ sc), TB._kpm_denominator(Ncheb, ω ./ sc)
     for (ik, grp) in enumerate(kg)
         kx, ky = grp[1] & (2^Lx - 1), grp[1] >> Lx
-        ε = 2tx * cos(2π * kx / 2^Lx) + 2ty * cos(2π * ky / 2^Ly)
-        want = [sum(sum(Wk[n, iω] * cos((n - 1) * acos((ε + h) / 3.0)) for n in 1:Ncheb)
+        ε = 2tx * cos(2π * kx / 2^Lx) + 2ty * cos(2π * ky / 2^Ly) - 2sx * sin(2π * kx / 2^Lx)
+        want = [sum(sum(Wk[n, iω] * cos((n - 1) * acos((ε + h) / sc)) for n in 1:Ncheb)
                     for h in (0.2, -0.2)) / dk[iω] for iω in eachindex(ω)]
         @test A[:, ik] ≈ want atol = 1e-10
     end

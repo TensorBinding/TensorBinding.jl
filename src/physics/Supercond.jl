@@ -45,6 +45,7 @@ For uniform pairing `hopping = Δ·I`:
 the `τ_- ⊗ H_pair†` (hole-particle) term is built automatically there.
 """
 function pairingNNN(L, sites, hopping::MPO, nn::Integer; apply_kwargs = NamedTuple())
+    _require_label_sites(sites, "pairingNNN")
     @assert L == length(sites) "L must equal length(sites)"
     @assert nn ≥ 1             "nn must be ≥ 1"
     kinetic_1 = OpSum()

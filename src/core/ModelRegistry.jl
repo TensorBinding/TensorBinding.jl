@@ -255,6 +255,9 @@ end
 # `ref_sites` of get_Hamiltonian must be the L position qubits of the model, `sites` (the
 # Qubit indices it would otherwise use or has built): same number, dimension 2.
 function _check_ref_sites(ref_sites, sites, name)
+    # the sites of a Hamiltonian in the anti-mirror layout carry the layout tag: a binary
+    # build on them would read them as label bits (give position_sites(H), the binary frame)
+    _require_label_sites(ref_sites, "ref_sites for \"$name\"")
     (length(ref_sites) == length(sites) && all(s -> dim(s) == 2, ref_sites)) ||
         throw(ArgumentError("ref_sites for \"$name\" must be its $(length(sites)) position " *
                             "qubits (dimension 2); got $(length(ref_sites)) indices of " *

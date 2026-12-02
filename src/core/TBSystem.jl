@@ -169,6 +169,7 @@ function TBHamiltonian(; L, N, sites, mpo, geometry=nothing, geometry_uc=nothing
                    (:sublattice, sublattice_s))
         s === nothing || (reg = _reg_set_own(reg, f, s))
     end
+    _check_site_tags(sites, layout, position_space)
     return TBHamiltonian(L, N, sites, mpo, geometry, geometry_uc, scale, center,
                          reg, aux_side,
                          nothing, nothing, 0, nothing,    # empty lazy caches
@@ -216,7 +217,23 @@ function TBHamiltonian(H::TBHamiltonian; kwargs...)
         haskey(kwargs, k) && (reg = _reg_set_own(reg, f, kwargs[k]))
     end
     vals = map((f, v) -> f === :aux ? reg : v, names, vals)
+    field(f) = vals[findfirst(==(f), names)]
+    _check_site_tags(field(:sites), field(:layout), field(:position_space))
     return TBHamiltonian(vals...)
+end
+
+# The sites of a Hamiltonian in the anti-mirror layout carry the layout tag (core/Utils.jl):
+# under the binary or chain layout they would be read as label bits, so a Hamiltonian is
+# not built on them there (a position space that reorders its sites, private/dft's
+# AntiMirrorSpace, keeps its own sites).
+function _check_site_tags(sites, layout, position_space)
+    (_binary_order_layout(layout) && !_reorders_sites(position_space)) || return nothing
+    any(s -> s isa Index && _is_layout_site(s), sites) &&
+        throw(ArgumentError("a Hamiltonian in the binary (or chain) order cannot be built on " *
+                            "sites that carry the layout tag (the sites of a Hamiltonian in " *
+                            "the anti-mirror layout): use position_sites(H), the binary " *
+                            "frame, or to_layout(H, :binary)"))
+    return nothing
 end
 
 # ------------------------------------------------------------

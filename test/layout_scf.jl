@@ -187,6 +187,42 @@ end
     @test TB._label_matrix(TB.TBHamiltonian(Sl; mpo = P)) ≈ want atol = 1e-12
 end
 
+@testset "BdG blocks with complex H0 and Δ (exact objects)" begin
+    # complex H0 (the Haldane NNN term, Zeeman): the hole block −H*, and P† against Pᵀ
+    nnn = (dx, dy, fs, ts) -> 0.25im * get(Dict((1, 0, 1, 1) => 1, (0, 1, 1, 1) => -1,
+            (1, -1, 1, 1) => -1, (1, 0, 2, 2) => -1, (0, 1, 2, 2) => 1, (1, -1, 2, 2) => 1),
+            (dx, dy, fs, ts), 0)
+    Hs = Dict{Symbol, TB.TBHamiltonian}()
+    for layout in (:binary, :auto)
+        H = get_Hamiltonian("honeycomb", 1.0; L = 4, Lx = 2, layout)
+        TB.add_hopping_2D!(H, nnn; Lx = 2, Ly = 2, nn = 2, tol = 1e-14)
+        add_zeeman!(H, 0.3; direction = :z)
+        Hs[layout] = H
+    end
+    Sb, Sl = spinblock(Hs[:binary]), spinblock(Hs[:auto])
+    Δ = 0.2 + 0.15im
+    Bb = TB._bdg_from_pairing(Hs[:binary], TB.constant_mps(Sb.sites, Δ); mu = 0.1,
+                              cutoff = 1e-14, maxdim = 400)
+    Bl = TB._bdg_from_pairing(Hs[:auto], TB.constant_mps(Sl.sites, Δ); mu = 0.1,
+                              cutoff = 1e-14, maxdim = 400)
+    Mb, Ml = TB._label_matrix(Bb), TB._label_matrix(Bl)
+    @test Ml ≈ Mb atol = 1e-10
+    @test Ml ≈ Ml' atol = 1e-10                              # Hermitian
+    @test norm(imag.(Mb)) > 0.1                              # complex: −H* and Δ* enter
+    # a position-dependent complex Δ(n) and the equal-spin triplet bonds
+    Qb = square(); add_spin!(Qb); Ql = TB.to_layout(Qb, :auto)
+    Pb, Pl = spinblock(Qb), spinblock(Ql)
+    f = n -> 0.1 + 0.02n + 0.05im * cos(n)
+    δb = TB._pairing_profile_mps(f, Pb.L, Pb.sites; tol = 1e-14)
+    δl = TB._layout_pairing_profile_mps(f, Pl; tol = 1e-14)
+    @test TB._label_matrix(TB._bdg_from_pairing(Ql, δl; cutoff = 1e-14, maxdim = 400)) ≈
+          TB._label_matrix(TB._bdg_from_pairing(Qb, δb; cutoff = 1e-14, maxdim = 400)) atol = 1e-10
+    Nx = 2^Qb.Lx
+    Tb = TB._triplet_equalspin_bdg(Qb, δb, -1.0 * δb; distance = Nx, cutoff = 1e-14, maxdim = 400)
+    Tl = TB._triplet_equalspin_bdg(Ql, δl, -1.0 * δl; distance = (0, 1), cutoff = 1e-14, maxdim = 400)
+    @test TB._label_matrix(Tl) ≈ TB._label_matrix(Tb) atol = 1e-10
+end
+
 @testset "refusals" begin
     Hl = TB.to_layout(get_Hamiltonian("honeycomb", 1.0; L = 4, Lx = 2), :auto)
     # a kernel on the position sites needs a position-only H

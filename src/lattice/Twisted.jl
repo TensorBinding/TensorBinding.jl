@@ -28,6 +28,7 @@ Delegates to `build_hamiltonian` and replaces internal site indices with `sites`
 """
 function monolayer_hamiltonian(lattice::Symbol, Lx::Int, Ly::Int, sites;
                                t::Number = 1.0, cutoff::Real = 1e-8)
+    _require_label_sites(sites, "monolayer_hamiltonian")
     model = lattice === :square     ? "square_2d"     :
             lattice === :triangular ? "triangular_2d" :
             lattice === :honeycomb  ? "hex_2d"        :

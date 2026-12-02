@@ -266,6 +266,7 @@ end
 # Diagonal MPO diag(m(1), …, m(N)) on the L qubit `sites` (N = 2^L, site 1 the most
 # significant bit), learned by QTCI at tolerance `tol` over x = 0, …, N-1 (x ↦ m(x + 1)).
 function _diagonal_mask_mpo(m, N, sites; tol)
+    _require_label_sites(sites, "_diagonal_mask_mpo")
     mask_raw(x) = m(round(Int, x) + 1)
     xvals       = range(0, N - 1; length=N)
     qtt, _, _   = quanticscrossinterpolate(Float64, mask_raw, xvals; tolerance=tol)

@@ -124,7 +124,7 @@ function AntiMirrorLayout(H::TBHamiltonian; fuse::Bool = true, order::Symbol = :
         throw(ArgumentError("AntiMirrorLayout: H has $(length(pos)) non-auxiliary sites for " *
                             "H.L = $(H.L) position bits (a hermitized or two-particle " *
                             "register?); only one-particle 2D registers are supported"))
-    aux = [s for s in H.sites if !(s in pos)]
+    aux = Index[s for s in H.sites if !(s in pos)]     # (Any[] when empty, otherwise)
     reg = getfield(H, :aux)
     names = Symbol[something(_own_factor_of(reg, s), _factor_from_tags(s)) for s in aux]
     order in (:sites, :canonical) ||

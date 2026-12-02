@@ -239,6 +239,7 @@ end
 # Site ordering: pos_sites[1] = MSB, pos_sites[L] = LSB.
 # Returns a bond-dim-1 MPO (product of single-qubit projectors); no QTCI needed.
 function _site_projector_mpo(L::Int, pos_sites, n::Int)
+    _require_label_sites(pos_sites, "_site_projector_mpo")
     0 <= n < 2^L ||
         error("Site index n=$n is out of range [0, $(2^L - 1)].")
     b0 = (n >> (L - 1)) & 1
