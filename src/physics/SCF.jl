@@ -1217,7 +1217,7 @@ end
 function _layout_position_only(H::TBHamiltonian, what::AbstractString)
     isempty(auxiliary_sites(H)) ||
         throw(ArgumentError("$what in the anti-mirror layout needs a position-only " *
-                            "Hamiltonian (its interaction kernel acts on the position sites)"))
+                            "Hamiltonian (no spin, Nambu, layer or sublattice factor)"))
     return nothing
 end
 

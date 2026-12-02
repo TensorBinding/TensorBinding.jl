@@ -117,7 +117,8 @@ function hermitized_hamiltonian(H::TBHamiltonian;
                                 scale::Real = 0.0,
                                 convention::Symbol = :z_minus_H,
                                 block_placement::Symbol = :post)
-    _require_binary_position_space(H, "hermitized_hamiltonian")
+    # site-local: in the anti-mirror layout the block site goes at the end (or start) too
+    _in_layout(H) || _require_binary_position_space(H, "hermitized_hamiltonian")
     convention in (:H_minus_z, :z_minus_H) ||
         error("convention must be :H_minus_z or :z_minus_H; got :$convention")
     I_H     = MPO(H.sites, "Id")
@@ -144,8 +145,12 @@ function hermitized_hamiltonian(H::TBHamiltonian;
     ITensorMPS.truncate!(H_block; cutoff=cutoff, maxdim=maxdim)
 
     # The block operator is not a physical Hamiltonian: interactions stay on the parent.
+    # in the anti-mirror layout the register is kept as it is: the block site is outside it,
+    # as it is outside the auxiliary fields in the binary order
+    layout_kw = _in_layout(H) ? (; aux = getfield(H, :aux)) : (;)
     return TBHamiltonian(H; sites=sites, mpo=H_block, scale=Float64(scale), center=0.0,
-                         aux_side=block_placement, interaction_mpo=nothing, fock_mpo=nothing)
+                         aux_side=block_placement, interaction_mpo=nothing, fock_mpo=nothing,
+                         layout_kw...)
 end
 
 """
@@ -257,6 +262,22 @@ function _nh_profile_diagonal_mpo(L::Int, sites, f; Lx=nothing, type=Float64)
     end
 end
 
+# loss_profile_mpo in the anti-mirror layout: the binary profile (over the binary label of
+# every site, or of the position sites) built on the binary frame and converted.
+function _layout_loss_profile_mpo(H::TBHamiltonian, f; Lx, type, space::Symbol)
+    if space === :full
+        fs = _binary_frame(H)[1]
+        all(dim(s) == 2 for s in fs) ||
+            error("Full-space diagonal loss currently requires all H.sites to be dim-2. " *
+                  "For mixed-dimensional auxiliary spaces, build the desired MPO explicitly.")
+        return _from_binary_frame(_nh_profile_diagonal_mpo(length(fs), fs, f; Lx, type), H)
+    elseif space === :position
+        _layout_position_only(H, "loss_profile_mpo(space = :position)")
+        return to_layout(_nh_profile_diagonal_mpo(H.L, position_sites(H), f; Lx, type), H)
+    end
+    error("space must be :full or :position; got :$space")
+end
+
 function _nh_fullspace_diagonal_mpo(H::TBHamiltonian, f; Lx=nothing, type=Float64)
     all(dim(s) == 2 for s in H.sites) ||
         error("Full-space diagonal loss currently requires all H.sites to be dim-2. " *
@@ -284,9 +305,14 @@ function add_nh_onsite!(H::TBHamiltonian, v;
                         tol::Union{Nothing,Real} = nothing,
                         maxdim::Int = 200,
                         type = ComplexF64)
-    _require_binary_position_space(H, "add_nh_onsite!")
-    pos_s = _nh_position_sites_only(H)
-    term = _nh_diagonal_mpo(H.L, pos_s, v; Lx=Lx, type=type)
+    _in_layout(H) || _require_binary_position_space(H, "add_nh_onsite!")
+    term = if _in_layout(H)
+        # the binary build in label order, brought onto the layout
+        _layout_position_only(H, "add_nh_onsite!")
+        to_layout(_nh_diagonal_mpo(H.L, position_sites(H), v; Lx=Lx, type=type), H)
+    else
+        _nh_diagonal_mpo(H.L, _nh_position_sites_only(H), v; Lx=Lx, type=type)
+    end
     cut  = _mpo_cutoff(tol, _cutoff_dim(H), "add_nh_onsite!")
     H.mpo = +(H.mpo, term; cutoff=cut, maxdim=maxdim)
     ITensorMPS.truncate!(H.mpo; cutoff=cut, maxdim=maxdim)
@@ -309,7 +335,8 @@ function loss_profile_mpo(H::TBHamiltonian, f;
                           Lx=nothing,
                           type = Float64,
                           space::Symbol = :full)
-    _require_binary_site_order(H, "loss_profile_mpo")
+    _in_layout(H) || _require_binary_site_order(H, "loss_profile_mpo")
+    _in_layout(H) && return _layout_loss_profile_mpo(H, f; Lx, type, space)
     if space === :full
         _nh_fullspace_diagonal_mpo(H, f; Lx=Lx, type=type)
     elseif space === :position
@@ -335,7 +362,7 @@ function add_loss!(H::TBHamiltonian, f;
                    maxdim::Int = 200,
                    type = Float64,
                    space::Symbol = :full)
-    _require_binary_position_space(H, "add_loss!")
+    _in_layout(H) || _require_binary_position_space(H, "add_loss!")
     term = ComplexF64(coefficient) * loss_profile_mpo(H, f; Lx=Lx, type=type, space=space)
     cut  = _mpo_cutoff(tol, _cutoff_dim(H), "add_loss!")
     H.mpo = +(H.mpo, term; cutoff=cut, maxdim=maxdim)

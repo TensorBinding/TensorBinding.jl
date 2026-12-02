@@ -103,6 +103,13 @@ bugs without breaking the API.
   p-wave bond is a displacement `distance = (dx, dy)` with open per-axis shifts, on a
   position-only spin block; `get_scf(…, :pwave; distance)` passes it on in the layout (in
   the binary order it still does not, as before). Test `test/layout_scf.jl`.
+- **Non-Hermitian terms and KPM in the anti-mirror layout.** `add_nh_onsite!`,
+  `loss_profile_mpo` (both spaces; `:full` reads the binary label of every site, as before),
+  `add_loss!` and `hermitized_hamiltonian`/`hermitize` take a Hamiltonian in the layout (the
+  block site at the end, outside the register). `nh_spectrum_grid` runs there in its four
+  modes: the basis probe is a layout state, the `:diag` readout comes in label order, and
+  the stochastic probes are drawn in the binary order, so they are the binary path's own;
+  the probe modes need a position-only parent. Test `test/layout_nh.jl`.
 - **`chern_marker` in the anti-mirror layout**, with or without a sublattice factor: the
   position operators are embedded through the register and the cell probes are
   `layout_state`s, so the marker matches the binary one (to the purification tolerance).
