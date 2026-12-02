@@ -15,6 +15,8 @@ using TensorBinding: get_Hamiltonian, add_onsite!, add_spin!, add_zeeman!, get_s
 const KW = (; maxdim = 400, cutoff = 1e-14, purif_tol = 1e-10, purif_maxiter = 80,
             verbose = false)
 
+# The residual histories compare at rtol 1e-5 with an absolute floor of 1e-6: a residual is the
+# difference of two nearly equal profiles, so its relative accuracy is below theirs.
 # the profile of an MPS on the sites of H, dense in label order
 prof(H, ψ) = TB._label_vector(ψ, getfield(H, :aux), TB._position_bits(H))
 diagof(H, W) = vec(TB.layout_diagonal(H, W))
@@ -35,7 +37,7 @@ end
     @test TB.site_layout(Hl) isa TB.AntiMirrorLayout
     rb = get_scf(Hb, U, :cdw; interaction, scale = 6.0, maxiters = 4, tol = 1e-12, KW..., kw...)
     rl = get_scf(Hl, U, :cdw; interaction, scale = 6.0, maxiters = 4, tol = 1e-12, KW..., kw...)
-    @test [h.rms_error for h in rl.history] ≈ [h.rms_error for h in rb.history] rtol = 1e-5
+    @test [h.rms_error for h in rl.history] ≈ [h.rms_error for h in rb.history] rtol = 1e-5 atol = 1e-6
     @test diagof(rl.ham, rl.density_mpo) ≈ diagof(rb.ham, rb.density_mpo) atol = 1e-5
     @test prof(Hl, rl.density_mps) ≈ prof(Hb, rb.density_mps) atol = 1e-5
 end
@@ -116,10 +118,73 @@ end
                               start_b..., KW...)
     rl = scf_magnetic_hubbard(Hl, 2.5; scale = 6.0, max_scf_iter = 4, scf_tol = 1e-12,
                               start_l..., KW...)
-    @test [h.rms_error for h in rl.history] ≈ [h.rms_error for h in rb.history] rtol = 1e-5
+    @test [h.rms_error for h in rl.history] ≈ [h.rms_error for h in rb.history] rtol = 1e-5 atol = 1e-6
     @test prof(Hlu, rl.rho_up) ≈ prof(Hbu, rb.rho_up) atol = 1e-5
     @test prof(Hlu, rl.rho_dn) ≈ prof(Hbu, rb.rho_dn) atol = 1e-5
     @test diagof(rl.H_up, rl.density_up_mpo) ≈ diagof(rb.H_up, rb.density_up_mpo) atol = 1e-5
+end
+
+# the spin block the BdG loops work on (spin added to a copy when H has none)
+spinblock(H) = TB._split_spin_channels(TB.has_aux(H, :spin) ? H : (Hc = deepcopy(H); add_spin!(Hc); Hc))[1]
+
+@testset "s-wave: $name" for (name, build, hubbard) in (
+        ("spinful square, pairing only", () -> (H = square(); add_spin!(H); H), false),
+        ("spin × sublattice fused, attractive Hubbard", () -> begin
+             H = get_Hamiltonian("honeycomb", 1.0; L = 4, Lx = 2)
+             add_onsite!(H, 0.2; sublat = 1); add_spin!(H); H
+         end, true),
+    )
+    Hb = build(); Hl = TB.to_layout(Hb, :auto)
+    # two iterations with the fused q = 8 centre (the Hartree feedback included): MPO
+    # products through that site are slow (about 1.5 min per iteration here)
+    kw = (; mu = 0.3, scale = 6.0, max_scf_iter = hubbard ? 2 : 3, scf_tol = 1e-12, KW...)
+    rb = hubbard ? TB.scf_swave_hubbard(Hb, 1.5; kw...) : TB.scf_swave_superconducting(Hb, 1.5; kw...)
+    rl = hubbard ? TB.scf_swave_hubbard(Hl, 1.5; kw...) : TB.scf_swave_superconducting(Hl, 1.5; kw...)
+    @test TB.site_layout(rl.ham) isa TB.AntiMirrorLayout && TB.has_aux(rl.ham, :nambu)
+    hubbard && @test getfield(rl.ham, :aux).fused !== nothing     # Nambu × spin × sublattice
+    Sb, Sl = spinblock(Hb), spinblock(Hl)
+    @test [h.rms_error for h in rl.history] ≈ [h.rms_error for h in rb.history] rtol = 1e-5 atol = 1e-6
+    @test prof(Sl, rl.delta_mps) ≈ prof(Sb, rb.delta_mps) atol = 1e-5
+    @test prof(Sl, rl.anomalous_mps) ≈ prof(Sb, rb.anomalous_mps) atol = 1e-5
+    if hubbard
+        @test prof(Sl, rl.rho_up_mps) ≈ prof(Sb, rb.rho_up_mps) atol = 1e-5
+        @test prof(Sl, rl.rho_dn_mps) ≈ prof(Sb, rb.rho_dn_mps) atol = 1e-5
+    end
+    # the BdG Hamiltonian of the last iteration and its density matrix, in label order
+    @test TB._label_matrix(rl.ham) ≈ TB._label_matrix(rb.ham) atol = 1e-5
+    @test diagof(rl.ham, rl.density_mpo) ≈ diagof(rb.ham, rb.density_mpo) atol = 1e-5
+end
+
+@testset "p-wave equal-spin: per-axis bonds" begin
+    Hb = square(); Hl = TB.to_layout(Hb, :auto)
+    Nx = 2^Hb.Lx
+    kw = (; mu = 0.2, scale = 6.0, max_scf_iter = 3, scf_tol = 1e-12, KW...)
+    # the pure-y bond is the binary distance 2^Lx (no row crossing): the same loop
+    rb = TB.scf_pwave_equalspin(Hb, 1.2; distance = Nx, kw...)
+    rl = TB.scf_pwave_equalspin(Hl, 1.2; distance = (0, 1), kw...)
+    Sb, Sl = spinblock(Hb), spinblock(Hl)
+    @test [h.rms_error for h in rl.history] ≈ [h.rms_error for h in rb.history] rtol = 1e-5 atol = 1e-6
+    for f in (:delta_up_mps, :delta_dn_mps, :anomalous_up_mps, :anomalous_dn_mps)
+        @test prof(Sl, getfield(rl, f)) ≈ prof(Sb, getfield(rb, f)) atol = 1e-5
+    end
+    @test TB._label_matrix(rl.ham) ≈ TB._label_matrix(rb.ham) atol = 1e-5
+    # get_scf forwards the displacement in the layout
+    rg = get_scf(Hl, 1.2, :pwave; distance = (0, 1), mu = 0.2, scale = 6.0, maxiters = 1,
+                 tol = 1e-12, KW...)
+    r1 = TB.scf_pwave_equalspin(Hb, 1.2; distance = Nx, merge(kw, (; max_scf_iter = 1))...)
+    @test prof(Sl, rg.anomalous_up_mps) ≈ prof(Sb, r1.anomalous_up_mps) atol = 1e-5
+    # an x bond stops at the row ends: the pairing against its dense definition
+    Δ = n -> 0.1 + 0.02n
+    δ = TB._layout_pairing_profile_mps(Δ, Sl; tol = 1e-14)
+    P = TB._layout_pwave_bond_mpo(δ, Sl, (1, 0); maxdim = 100, cutoff = 1e-14)
+    N = 2^Hl.L
+    want = zeros(ComplexF64, N, N)
+    for n in 0:N-1
+        n % Nx + 1 < Nx || continue
+        want[n + 1, n + 2] = Δ(n)          # ⟨n|P|n + x̂⟩ = Δ(n)
+        want[n + 2, n + 1] = -Δ(n)         # ⟨n + x̂|P|n⟩ = −Δ(n)
+    end
+    @test TB._label_matrix(TB.TBHamiltonian(Sl; mpo = P)) ≈ want atol = 1e-12
 end
 
 @testset "refusals" begin
@@ -127,8 +192,12 @@ end
     # a kernel on the position sites needs a position-only H
     @test_throws ArgumentError get_scf(Hl, (i, j) -> 0.1, :cdw; interaction = :dense,
                                        scale = 6.0, maxiters = 1, KW...)
-    # the BdG channels are not ported yet: the layout guard
-    @test_throws ArgumentError get_scf(Hl, 1.0, :swave; maxiters = 1, KW...)
+    # p-wave bonds act on the position sites; the layout needs a displacement (dx, dy)
+    @test_throws ArgumentError TB.scf_pwave_equalspin(Hl, 1.0; distance = (1, 0),
+                                                      max_scf_iter = 1, KW...)
+    Hs = TB.to_layout(square(), :auto)
+    @test_throws ArgumentError TB.scf_pwave_equalspin(Hs, 1.0; max_scf_iter = 1, KW...)
+    @test_throws ArgumentError TB.scf_pwave_equalspin(Hs, 1.0; distance = 1, max_scf_iter = 1, KW...)
 end
 
 end # testset

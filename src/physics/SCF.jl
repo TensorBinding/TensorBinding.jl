@@ -340,6 +340,9 @@ function _bdg_from_pairing(H0::TBHamiltonian, delta_mps::MPS;
                                center::Real=0.0,
                                maxdim::Int=100,
                                cutoff::Real=1e-8)
+    _in_layout(H0) &&
+        return _layout_bdg_from_pairing(H0, delta_mps; mu, hartree_up, hartree_dn, scale,
+                                        center, maxdim, cutoff)
     H0_work = H0
     if !has_aux(H0_work, :spin)
         H0_work = deepcopy(H0)
@@ -381,6 +384,7 @@ function swave_anomalous_profile(density_mpo::MPO, Hbdg::TBHamiltonian;
                                      cutoff::Real=1e-8)
     !has_aux(Hbdg, :nambu) && error("swave_anomalous_profile requires a BdG Hamiltonian.")
     !has_aux(Hbdg, :spin) && error("swave_anomalous_profile requires a spinful BdG Hamiltonian.")
+    _in_layout(Hbdg) && return _layout_swave_anomalous(density_mpo, Hbdg; maxdim, cutoff)
 
     ph = _project_aux_block(density_mpo, _aux_index(Hbdg, :nambu), 1, 2; tag="Nambu")
     f_ud = _project_aux_block(ph, _aux_index(Hbdg, :spin), 1, 2; tag="Spin")
@@ -405,6 +409,7 @@ function swave_normal_profiles(density_mpo::MPO, Hbdg::TBHamiltonian;
                                    cutoff::Real=1e-8)
     !has_aux(Hbdg, :nambu) && error("swave_normal_profiles requires a BdG Hamiltonian.")
     !has_aux(Hbdg, :spin) && error("swave_normal_profiles requires a spinful BdG Hamiltonian.")
+    _in_layout(Hbdg) && return _layout_swave_normal(density_mpo, Hbdg; mode, maxdim, cutoff)
 
     if mode === :particle
         block = _project_aux_block(density_mpo, _aux_index(Hbdg, :nambu), 1, 1; tag="Nambu")
@@ -441,12 +446,15 @@ function _pwave_bond_mpo(delta_mps::MPS, sites, distance::Integer;
 end
 
 function _triplet_equalspin_bdg(H0::TBHamiltonian, delta_up::MPS, delta_dn::MPS;
-                                    distance::Integer=1,
+                                    distance=1,
                                     mu::Real=0.0,
                                     scale::Union{Nothing,Real}=nothing,
                                     center::Real=0.0,
                                     maxdim::Int=100,
                                     cutoff::Real=1e-8)
+    _in_layout(H0) &&
+        return _layout_triplet_bdg(H0, delta_up, delta_dn, _layout_bond_displacement(distance);
+                                   mu, scale, center, maxdim, cutoff)
     H0_work = H0
     if !has_aux(H0_work, :spin)
         H0_work = deepcopy(H0)
@@ -507,11 +515,14 @@ spinful BdG density matrix. The profile value at `i` corresponds to the bond
 `(i, i + distance)` in the same non-cyclic convention as `build_shift_mpo`.
 """
 function pwave_equalspin_anomalous_profiles(density_mpo::MPO, Hbdg::TBHamiltonian;
-                                                distance::Integer=1,
+                                                distance=1,      # (dx, dy) in the anti-mirror layout
                                                 maxdim::Int=100,
                                                 cutoff::Real=1e-8)
     !has_aux(Hbdg, :nambu) && error("pwave_equalspin_anomalous_profiles requires a BdG Hamiltonian.")
     !has_aux(Hbdg, :spin) && error("pwave_equalspin_anomalous_profiles requires a spinful BdG Hamiltonian.")
+    _in_layout(Hbdg) &&
+        return _layout_pwave_profiles(density_mpo, Hbdg, _layout_bond_displacement(distance);
+                                      maxdim, cutoff)
 
     ph = _project_aux_block(density_mpo, _aux_index(Hbdg, :nambu), 1, 2; tag="Nambu")
     f_up_mpo = _project_aux_block(ph, _aux_index(Hbdg, :spin), 1, 1; tag="Spin")
@@ -848,10 +859,12 @@ function scf_swave_superconducting(H0::TBHamiltonian, g::Number;
                                    purif_maxiter::Int = 40,
                                    purif_tol::Real = 1e-6,
                                    verbose::Bool = true)
-    _require_binary_site_order(H0, "scf_swave_superconducting")
+    _in_layout(H0) || _require_binary_site_order(H0, "scf_swave_superconducting")
     H_base_up, _ = _split_spin_channels(!has_aux(H0, :spin) ? (Htmp = deepcopy(H0); add_spin!(Htmp; cutoff=cutoff, maxdim=maxdim); Htmp) : H0)
     sites = H_base_up.sites
-    delta = _pairing_profile_mps(initial_delta, H_base_up.L, sites;
+    delta = _in_layout(H0) ?
+        _layout_pairing_profile_mps(initial_delta, H_base_up; type=ComplexF64, tol=cutoff) :
+        _pairing_profile_mps(initial_delta, H_base_up.L, sites;
                                      type=ComplexF64, tol=cutoff)
     rho_up = initial_up === nothing ? constant_mps(collect(sites), background) : initial_up
     rho_dn = initial_dn === nothing ? constant_mps(collect(sites), background) : initial_dn
@@ -1021,7 +1034,7 @@ maxlinkdim_density, maxlinkdim_delta_up, maxlinkdim_delta_dn)` per iteration.
 function scf_pwave_equalspin(H0::TBHamiltonian, V::Number;
                              initial_up = 0.1,
                              initial_dn = nothing,
-                             distance::Integer = 1,
+                             distance = 1,            # (dx, dy) in the anti-mirror layout
                              eta_down::Real = -1.0,
                              pairing_sign::Real = -1.0,
                              mu::Real = 0.0,
@@ -1037,15 +1050,28 @@ function scf_pwave_equalspin(H0::TBHamiltonian, V::Number;
                              purif_maxiter::Int = 40,
                              purif_tol::Real = 1e-6,
                              verbose::Bool = true)
-    _require_binary_site_order(H0, "scf_pwave_equalspin")
-    _warn_linear_index_2d(H0, "scf_pwave_equalspin", distance)
+    if _in_layout(H0)
+        _layout_bond_displacement(distance)          # a displacement (dx, dy), checked early
+    else
+        _require_binary_site_order(H0, "scf_pwave_equalspin")
+        _warn_linear_index_2d(H0, "scf_pwave_equalspin", distance)
+    end
     H_base_up, _ = _split_spin_channels(!has_aux(H0, :spin) ? (Htmp = deepcopy(H0); add_spin!(Htmp; cutoff=cutoff, maxdim=maxdim); Htmp) : H0)
     sites = H_base_up.sites
-    delta_up = _pairing_profile_mps(initial_up, H_base_up.L, sites;
+    if _in_layout(H0)
+        # the bonds act on the position sites: a position-only spin block
+        _layout_position_only(H_base_up, "scf_pwave_equalspin")
+        delta_up = _layout_pairing_profile_mps(initial_up, H_base_up; type=ComplexF64, tol=cutoff)
+        # the binary seed n -> eta_down * delta_up(n), exactly (eval_mps reads labels)
+        delta_dn = initial_dn === nothing ? eta_down * delta_up :
+                   _layout_pairing_profile_mps(initial_dn, H_base_up; type=ComplexF64, tol=cutoff)
+    else
+        delta_up = _pairing_profile_mps(initial_up, H_base_up.L, sites;
                                         type=ComplexF64, tol=cutoff)
-    delta_dn_seed = initial_dn === nothing ? (n -> eta_down * eval_mps(delta_up, n)) : initial_dn
-    delta_dn = _pairing_profile_mps(delta_dn_seed, H_base_up.L, sites;
+        delta_dn_seed = initial_dn === nothing ? (n -> eta_down * eval_mps(delta_up, n)) : initial_dn
+        delta_dn = _pairing_profile_mps(delta_dn_seed, H_base_up.L, sites;
                                         type=ComplexF64, tol=cutoff)
+    end
 
     history = NamedTuple[]
     density_mpo = nothing
@@ -1232,6 +1258,130 @@ function _layout_pair_interaction_mpo(H::TBHamiltonian, terms; type = Float64,
     end
     ITensorMPS.truncate!(acc; maxdim, cutoff)
     return acc
+end
+
+# The BdG Hamiltonians of the SCF loops in the anti-mirror layout, block by block as the
+# binary builders make them (bdg_spin_hamiltonian, _triplet_equalspin_bdg):
+#   N(P_↑ ⊗ H_kin_up) + N(P_↓ ⊗ H_kin_dn) + τ_+ ⊗ P + τ_− ⊗ P†,  P = Σ_k M_k ⊗ W_k,
+# with N(M) = τ_z ⊗ M for a real M, P_p ⊗ M + P_h ⊗ (−M*) otherwise, H_kin_s the spin-s block
+# of H0 − μ plus its Hartree term, and the pairing terms (W_k on the spin block's register,
+# M_k the 2×2 spin matrix) from `pair_terms(H_up)`: (Δ, iσ_y) for the singlet, (Δ_↑-bond, P_↑)
+# and (Δ_↓-bond, P_↓) for the equal-spin triplet. On the register of the spin block extended
+# by the spin and then the Nambu factor (_extend_factor: the same sites in every iteration).
+function _layout_bdg(H0::TBHamiltonian, pair_terms; mu::Real, hartree_up = nothing,
+                     hartree_dn = nothing, scale, center::Real, maxdim::Int, cutoff::Real)
+    H0_work = H0
+    if !has_aux(H0_work, :spin)
+        H0_work = deepcopy(H0)
+        add_spin!(H0_work; cutoff = cutoff, maxdim = maxdim)
+    end
+    H_up, H_dn = _split_spin_channels(H0_work)
+    sites, reg = H_up.sites, getfield(H_up, :aux)
+    Id = MPO(sites, "Id")
+    Hkin_up = +(H_up.mpo, (-mu) * Id; maxdim, cutoff)
+    Hkin_dn = +(H_dn.mpo, (-mu) * Id; maxdim, cutoff)
+    hartree_up === nothing || (Hkin_up = +(Hkin_up, hartree_up; maxdim, cutoff))
+    hartree_dn === nothing || (Hkin_dn = +(Hkin_dn, hartree_dn; maxdim, cutoff))
+
+    kw = (; fuse = _layout_fuses(H0_work), nmid = _centre_offset(H0_work))
+    I2 = Matrix{Float64}(I, 2, 2)
+    _, s1, r1 = _extend_factor(Id, sites, reg, :spin, I2; kw...)
+    _, s2, r2 = _extend_factor(MPO(s1, "Id"), s1, r1, :nambu, I2; kw...)
+    spin(W, M) = first(_extend_factor(W, sites, reg, :spin, M; kw...))
+    nambu(W, M) = first(_extend_factor(W, s1, r1, :nambu, M; kw...))
+    normal(W) = _mpo_is_real(W) ? nambu(W, Float64[1 0; 0 -1]) :
+                +(nambu(W, Float64[1 0; 0 0]), nambu((-1) * dag(W), Float64[0 0; 0 1]); cutoff)
+    H = +(normal(spin(Hkin_up, Float64[1 0; 0 0])), normal(spin(Hkin_dn, Float64[0 0; 0 1]));
+          cutoff)
+    terms = [spin(W, M) for (W, M) in pair_terms(H_up)]
+    P = length(terms) == 1 ? only(terms) : foldl((a, b) -> +(a, b; cutoff), terms)
+    H = +(+(H, nambu(P, Float64[0 1; 0 0]); cutoff),                    # τ_+ ⊗ P
+          nambu(swapprime(dag(P), 0, 1), Float64[0 0; 1 0]); cutoff)    # τ_− ⊗ P†
+    ITensorMPS.truncate!(H; maxdim, cutoff)
+    return TBHamiltonian(H0_work; sites = s2, mpo = H, aux = r2,
+                         scale = Float64(something(scale, H0.scale == 0.0 ? 0.0 : H0.scale)),
+                         center = Float64(center))
+end
+
+# The singlet BdG of _bdg_from_pairing: P = i·σ_y ⊗ Δ, so τ_− ⊗ (−i·σ_y) ⊗ Δ†.
+_layout_bdg_from_pairing(H0::TBHamiltonian, delta_mps::MPS; kwargs...) =
+    _layout_bdg(H0, Hs -> [(mps_to_diagonal_mpo(delta_mps, Hs.sites), Float64[0 1; -1 0])];
+                kwargs...)
+
+# The displacement of a p-wave bond in the layout, (dx, dy).
+function _layout_bond_displacement(distance)
+    (distance isa Tuple && length(distance) == 2 && all(x -> x isa Integer, distance) &&
+     distance != (0, 0)) && return (Int(distance[1]), Int(distance[2]))
+    throw(ArgumentError("in the anti-mirror layout a p-wave bond is a displacement " *
+                        "distance = (dx, dy) of cells, e.g. (1, 0) for p_x, not " *
+                        "$(repr(distance)): the binary order's integer distance runs along " *
+                        "the linear index and crosses the row ends"))
+end
+
+# The equal-spin bond pairing of _pwave_bond_mpo with the open per-axis shift S by d:
+# Δ(i) on (i, i + d) and −Δ(i) on (i + d, i), i.e. D·S† − S·D, on the position sites of the
+# (position-only) spin block Hs.
+function _layout_pwave_bond_mpo(delta_mps::MPS, Hs::TBHamiltonian, d::Tuple{Int, Int};
+                                maxdim::Int, cutoff::Real)
+    D = mps_to_diagonal_mpo(delta_mps, Hs.sites)
+    S = axis_shift_mpo(Hs, d...; boundary = :open)
+    pair = +(apply(D, shift_adjoint_mpo(S); maxdim, cutoff), -apply(S, D; maxdim, cutoff);
+             maxdim, cutoff)
+    ITensorMPS.truncate!(pair; maxdim, cutoff)
+    return pair
+end
+
+# The triplet BdG of _triplet_equalspin_bdg: P = P_↑ ⊗ Δ_↑-bond + P_↓ ⊗ Δ_↓-bond.
+function _layout_triplet_bdg(H0::TBHamiltonian, delta_up::MPS, delta_dn::MPS, d; maxdim::Int,
+                             cutoff::Real, kwargs...)
+    terms(Hs) = [(_layout_pwave_bond_mpo(delta_up, Hs, d; maxdim, cutoff), Float64[1 0; 0 0]),
+                 (_layout_pwave_bond_mpo(delta_dn, Hs, d; maxdim, cutoff), Float64[0 0; 0 1])]
+    return _layout_bdg(H0, terms; maxdim, cutoff, kwargs...)
+end
+
+# The equal-spin anomalous bond profiles F_s(i) = ⟨i|F_ss|i + d⟩ of a layout BdG density.
+function _layout_pwave_profiles(ρ::MPO, Hbdg::TBHamiltonian, d; maxdim::Int, cutoff::Real)
+    S = axis_shift_mpo(Hbdg, d...; boundary = :open)
+    prof(s) = begin
+        F = aux_block(ρ, Hbdg, :nambu => (1, 2), :spin => (s, s))
+        B = apply(F, S; maxdim, cutoff)
+        ITensorMPS.truncate!(B; maxdim, cutoff)
+        extract_diagonal_to_mps(B)
+    end
+    return prof(1), prof(2)
+end
+
+# The singlet anomalous profile and the spin-resolved normal densities of a BdG density
+# matrix in the layout: the register blocks of swave_anomalous_profile and
+# swave_normal_profiles, on the register of the spin block.
+function _layout_swave_anomalous(ρ::MPO, Hbdg::TBHamiltonian; maxdim::Int, cutoff::Real)
+    f_ud = aux_block(ρ, Hbdg, :nambu => (1, 2), :spin => (1, 2))
+    f_du = aux_block(ρ, Hbdg, :nambu => (1, 2), :spin => (2, 1))
+    singlet = +(0.5 * f_ud, -0.5 * f_du; maxdim, cutoff)
+    ITensorMPS.truncate!(singlet; maxdim, cutoff)
+    return extract_diagonal_to_mps(singlet)
+end
+
+function _layout_swave_normal(ρ::MPO, Hbdg::TBHamiltonian; mode::Symbol, maxdim::Int,
+                              cutoff::Real)
+    a, rho_mode = mode === :particle ? (1, :direct) :
+                  mode === :hole_complement ? (2, :complement) :
+                  error("Unsupported s-wave normal density mode :$mode. Use :particle or :hole_complement.")
+    up = aux_block(ρ, Hbdg, :nambu => (a, a), :spin => (1, 1))
+    dn = aux_block(ρ, Hbdg, :nambu => (a, a), :spin => (2, 2))
+    ITensorMPS.truncate!(up; maxdim, cutoff)
+    ITensorMPS.truncate!(dn; maxdim, cutoff)
+    return density_profile_from_dm(up, _chain_sites(up); mode = rho_mode),
+           density_profile_from_dm(dn, _chain_sites(dn); mode = rho_mode)
+end
+
+# A pairing profile given as a function of the cell label, in the layout: the binary build
+# on the binary frame of the spin block, converted (as _pairing_profile_mps on the binary
+# sites).
+function _layout_pairing_profile_mps(delta, Hs::TBHamiltonian; type = ComplexF64, tol::Real)
+    delta isa Function || return _pairing_profile_mps(delta, Hs.L, Hs.sites; type, tol)
+    fs = _binary_frame(Hs)[1]
+    return _from_binary_frame(get_mps(Hs.L, fs, delta; type, tol), Hs)
 end
 
 function _make_cdw_builder(H0::TBHamiltonian, U;
@@ -1456,7 +1606,10 @@ function get_scf(H0::TBHamiltonian, U, channel::Symbol;
                                  builder_kwargs...)
     elseif ch === :pwave
         U isa Number || error("get_scf(..., :pwave) requires numeric U.")
-        return scf_pwave_equalspin(H0, U;
+        # the layout needs the bond displacement: `distance` goes to the driver there (in the
+        # binary order it is not forwarded, as before: the driver keeps its distance = 1)
+        layout_kw = _in_layout(H0) ? (; distance) : (;)
+        return scf_pwave_equalspin(H0, U; layout_kw...,
                                    density_method=dmethod,
                                    Ncheb=Ncheb,
                                    scale_kw...,

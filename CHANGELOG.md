@@ -95,7 +95,14 @@ bugs without breaking the API.
   terms `[(dx, dy) => w, …]`, with open per-axis shifts (no pair across the row ends; the
   binary order's integer distance is refused there); `:dense` and `:distance` need a
   position-only Hamiltonian. `get_scf`'s `distance` keyword is no longer typed `Integer`.
-  The BdG channels (`:swave`, `:pwave`) still refuse the layout. Test `test/layout_scf.jl`.
+  The BdG loops too: `scf_swave_superconducting`, `scf_swave_hubbard` and
+  `scf_pwave_equalspin` (and their readouts `swave_anomalous_profile`,
+  `swave_normal_profiles`, `pwave_equalspin_anomalous_profiles`) build the BdG Hamiltonian
+  block by block as the binary builders do, on the register extended by spin and Nambu
+  (fused at the centre), and read the anomalous and normal profiles as register blocks. The
+  p-wave bond is a displacement `distance = (dx, dy)` with open per-axis shifts, on a
+  position-only spin block; `get_scf(…, :pwave; distance)` passes it on in the layout (in
+  the binary order it still does not, as before). Test `test/layout_scf.jl`.
 - **`chern_marker` in the anti-mirror layout**, with or without a sublattice factor: the
   position operators are embedded through the register and the cell probes are
   `layout_state`s, so the marker matches the binary one (to the purification tolerance).
