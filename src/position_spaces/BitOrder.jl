@@ -29,15 +29,18 @@
 # ============================================================
 
 """
-    AntiMirrorLayout(H::TBHamiltonian; fuse=true, order=:sites)
-    AntiMirrorLayout(binary_sites, Lx, aux; fuse=true, fuse_order=nothing, aux_names=nothing)
+    AntiMirrorLayout(H::TBHamiltonian; fuse=false, order=:sites)
+    AntiMirrorLayout(binary_sites, Lx, aux; fuse=false, fuse_order=nothing, aux_names=nothing)
 
 The anti-mirror site order of a 2D register: the y bits from the most to the least
-significant, the auxiliary sites, the x bits from the least to the most significant. With
-`fuse = true` and two or more auxiliary factors (spin, Nambu, layer, sublattice) these are
-fused into one site of dimension `∏ q_a` (a new `Index` tagged `"Qudit,Site,AuxFused"`):
-as separate sites in the middle, the bond between two coupled factors becomes the largest
-of the chain.
+significant, the auxiliary sites, the x bits from the least to the most significant. By
+default (`fuse = false`) each auxiliary factor (spin, Nambu, layer, sublattice) keeps its own
+site in the middle, and so does a factor added later. An end-to-end benchmark (KPM moments
+and purification, 64² to 256² cells, 4 and 8 auxiliary states) found separate centre sites
+faster and lighter than one fused site in every case: the fused bonds are smaller, but a
+fused site of `q` states enters every MPO product as `q²`. With `fuse = true` and two or more
+factors they are fused into one site of dimension `∏ q_a` (a new `Index` tagged
+`"Qudit,Site,AuxFused"`), the layout of `to_antimirror` (the DFT converter).
 
 `binary_sites` is the site order of the package (auxiliary sites at the start or at the
 end, then the y bits and the x bits, both most significant first), as in `H.sites`; in the
@@ -84,7 +87,7 @@ _factor_from_tags(s::Index) = hastags(s, "Nambu") ? :nambu : hastags(s, "Spin") 
                               hastags(s, "Layer") ? :layer : :sublattice
 
 function AntiMirrorLayout(binary_sites::AbstractVector{<:Index}, Lx::Integer,
-                          aux::AbstractVector{<:Index}; fuse::Bool = true,
+                          aux::AbstractVector{<:Index}; fuse::Bool = false,
                           fuse_order = nothing, aux_names = nothing)
     any(_is_layout_site, binary_sites) &&
         throw(ArgumentError("AntiMirrorLayout: the sites carry the layout tag (they are the " *
@@ -114,7 +117,7 @@ function AntiMirrorLayout(binary_sites::AbstractVector{<:Index}, Lx::Integer,
                             ysites, xsites, fused, Index[ysites; mid; xsites], ord, names, fuse)
 end
 
-function AntiMirrorLayout(H::TBHamiltonian; fuse::Bool = true, order::Symbol = :sites)
+function AntiMirrorLayout(H::TBHamiltonian; fuse::Bool = false, order::Symbol = :sites)
     _is_binary_position_space(H) ||
         throw(ArgumentError("AntiMirrorLayout needs a Hamiltonian in the binary position " *
                             "space, not $(typeof(H.position_space))"))
@@ -645,13 +648,14 @@ end
 A Hamiltonian, an operator or a state in another site layout, exact up to `cutoff` (a
 relative weight; see [`permute_mpo_sites`](@ref) for what the default keeps). The cell
 labels and the auxiliary values stay what they were: only the order of the sites changes,
-and the auxiliary factors are fused into one site or split back.
+and the auxiliary factors are moved to the centre (fused into one site only by a layout built
+with `fuse = true`) or back.
 
 `layout` is one of
 - `:auto`: the layout chosen from the dimension, `ChainLayout()` in 1D (the auxiliary sites
   appended after the least significant bit) and the anti-mirror layout in 2D (`H.Lx` set),
-  with the auxiliary factors fused at the centre in canonical order (Nambu, spin, layer,
-  sublattice);
+  with the auxiliary factors on separate sites at the centre in canonical order (Nambu,
+  spin, layer, sublattice);
 - `:binary`: the order of v0.2 (`BinaryLayout()`); from the anti-mirror layout, the
   auxiliary sites return to their side of the chain with their v0.2 indices;
 - `:chain`, `:antimirror`, or a layout object (an `AntiMirrorLayout` built from `H`).
@@ -688,7 +692,7 @@ function to_layout(H::TBHamiltonian, target = :auto; cutoff::Union{Nothing, Real
         return from isa ChainLayout ? H : _binary_to_chain(H; cutoff = cut, maxdim)
     elseif target === :antimirror || target isa AntiMirrorLayout
         lay = target isa AntiMirrorLayout ? target :
-              AntiMirrorLayout(H; fuse = true, order = :canonical)
+              AntiMirrorLayout(H; fuse = false, order = :canonical)
         lay.binary_sites == H.sites ||
             throw(ArgumentError("to_layout: the AntiMirrorLayout was not built from the sites " *
                                 "of this Hamiltonian"))

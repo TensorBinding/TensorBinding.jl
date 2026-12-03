@@ -10,8 +10,8 @@ bugs without breaking the API.
 ### Added
 
 - **The anti-mirror bit order of 2D registers** (`position_spaces/BitOrder.jl`): the y bits
-  from the most to the least significant, the auxiliary sites in the middle (fused into one
-  site when there are several), the x bits from the least to the most significant.
+  from the most to the least significant, the auxiliary sites in the middle (each on its
+  own site by default; fused into one with `fuse = true`), the x bits from the least to the most significant.
   `AntiMirrorLayout` describes it; `to_antimirror` / `from_antimirror` convert an MPO, an MPS
   or a `TBHamiltonian` by adjacent swaps, exact up to their cutoff (`permute_mpo_sites`, the
   orthogonality centre following the swaps); `antimirror_state`, `antimirror_element`,
@@ -35,8 +35,10 @@ bugs without breaking the API.
   names the replacements. `has_aux(H, :spin)` and `aux_dim(H, :spin)` replace the idioms
   `H.spin_s !== nothing` and `dim(H.spin_s)`. `to_layout` converts a Hamiltonian, an
   operator or a state between the binary order, the 1D chain layout (`ChainLayout`, the
-  auxiliary sites after the position bits) and the anti-mirror layout with the factors fused
-  at the centre in canonical order (Nambu, spin, layer, sublattice), exact up to its cutoff.
+  auxiliary sites after the position bits) and the anti-mirror layout with the factors on
+  separate sites at the centre in canonical order (Nambu, spin, layer, sublattice; not fused:
+  an end-to-end benchmark found separate centre sites faster and lighter than one fused site
+  for KPM and purification), exact up to its cutoff.
   The register primitives work in every layout, fused or not: `aux_operator` and
   `aux_embed` (an operator on factors, alone or times a position-space term), `aux_block`,
   `aux_blocks` and `aux_trace` (blocks, sectors and partial traces), `aux_state`,
@@ -55,7 +57,8 @@ bugs without breaking the API.
   every element kept at any size); the other geometries are converted from their binary
   build, which is exact too (see "Changed results"). The model mutators work in the
   anti-mirror layout: `add_onsite!`, `add_spin!` and `add_superconductivity!` (the new
-  factor fused at the centre in canonical order, exactly), `add_zeeman!`, `add_soc!`,
+  factor at the centre in canonical order, exactly; fused with the others only in a layout
+  built with `fuse = true`), `add_zeeman!`, `add_soc!`,
   `add_hopping!`/`add_hopping_2D!` (per-axis shifts, `boundary = :open` or `:torus`).
   Two terms are 2D there: the Rashba coupling has x and y bonds,
   `2λ(σ_y sin k_x − σ_x sin k_y)` in the convention of the 1D term, and the
@@ -68,7 +71,7 @@ bugs without breaking the API.
   `test/layout_mutators.jl`, `test/layout_builders.jl`.
 - **Spectral methods in the anti-mirror layout.** `get_ldos_spatial` (both modes, sublattice
   resolved or averaged, single sectors), `get_ldos_online`, `get_dos_stochastic` and
-  `get_dos_trace` work on a Hamiltonian whose auxiliary factors are fused at the centre: the
+  `get_dos_trace` work on a Hamiltonian whose auxiliary factors sit at the centre, fused or not: the
   projections go through the register primitives, the probes through `layout_state`, with the
   same results as on the binary Hamiltonian. The 2D Fourier transform of the layout is
   `QFT_y ⊗ QFT_x` (`layout_kspace_diagonal`), a true 2D transform with the momentum label
@@ -113,7 +116,7 @@ bugs without breaking the API.
   `scf_pwave_equalspin` (and their readouts `swave_anomalous_profile`,
   `swave_normal_profiles`, `pwave_equalspin_anomalous_profiles`) build the BdG Hamiltonian
   block by block as the binary builders do, on the register extended by spin and Nambu
-  (fused at the centre), and read the anomalous and normal profiles as register blocks. The
+  (at the centre), and read the anomalous and normal profiles as register blocks. The
   p-wave bond is a displacement `distance = (dx, dy)` with open per-axis shifts, on a
   position-only spin block; `get_scf(…, :pwave; distance)` passes it on in the layout (in
   the binary order it still does not, as before). Test `test/layout_scf.jl`.

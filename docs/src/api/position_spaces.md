@@ -176,7 +176,7 @@ Pages   = ["position_spaces/KBonacci.jl"]
 The binary 2D register orders its sites as the y bits, then the x bits, both from the most
 significant, with the auxiliary sites (spin, Nambu, layer, sublattice) at one end. The
 anti-mirror layout keeps every cell and permutes the sites: the y bits from the most to the
-least significant, then the auxiliary sites (fused into one site when there are several),
+least significant, then the auxiliary sites (each on its own site by default, or fused into one),
 then the x bits from the least to the most significant. The finest bits of both axes meet at
 the centre next to the auxiliary index, so every bond except the centre ones separates the
 coarsest bits of one axis from the rest. For a ground-state projector or another function of

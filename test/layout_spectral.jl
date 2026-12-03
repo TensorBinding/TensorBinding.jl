@@ -1,8 +1,8 @@
 # The KPM spectral methods in the anti-mirror layout (layout plan, phase A3;
 # solvers/kpm/layout_kpm.jl): the spatial LDOS (MPS and MPO modes, sublattice resolved and
 # averaged, single sectors), the online LDOS and the stochastic and trace DOS of
-# Hamiltonians with fused auxiliary factors, against the same calls on the binary
-# Hamiltonian. Exact recursions (small registers, a tight cutoff and a high bond cap), so
+# Hamiltonians with their auxiliary factors at the centre (on separate sites, the default,
+# and fused), against the same calls on the binary Hamiltonian. Exact recursions (small registers, a tight cutoff and a high bond cap), so
 # the two layouts agree to rounding; the per-axis QFT against analytic torus bands.
 module LayoutSpectralTests
 
@@ -31,9 +31,12 @@ end
 
 @testset "KPM spectral methods in the anti-mirror layout" begin
 
-@testset "$name" for (name, Hb) in models()
-    Hl = TB.to_layout(Hb, :auto)
-    @test TB.site_layout(Hl) isa TB.AntiMirrorLayout && Hl.aux.fused !== nothing
+@testset "$name, $(fused ? "fused" : "separate") centre sites" for (name, Hb) in models(),
+                                                                  fused in (false, true)
+    # the default (each factor on its own site) and the fused layout (fuse = true)
+    Hl = fused ? TB.to_layout(Hb, TB.AntiMirrorLayout(Hb; fuse = true, order = :canonical)) :
+                 TB.to_layout(Hb, :auto)
+    @test TB.site_layout(Hl) isa TB.AntiMirrorLayout && (Hl.aux.fused !== nothing) == fused
     @test Hl.scale == Hb.scale
     for mode in (:mps, :mpo)
         @test get_ldos_spatial(Hl, 12, ω; mode, KW...) ≈ get_ldos_spatial(Hb, 12, ω; mode, KW...) atol = 1e-9
@@ -54,7 +57,7 @@ end
 
 @testset "purification readouts get_ldos_drho / get_dos_drho" begin
     Hb = get_Hamiltonian("honeycomb", 1.0; L = 4, Lx = 2)
-    add_zeeman!(Hb, 0.3; direction = :x)                      # spin × sublattice, fused
+    add_zeeman!(Hb, 0.3; direction = :x)                      # spin × sublattice
     Hb.scale, Hb.center = 5.0, 0.0
     Hl = TB.to_layout(Hb, :auto)
     kw = (; dmu = 0.1, maxdim = 400, cutoff = 1e-14, maxiters = 80, tol = 1e-10)

@@ -72,8 +72,10 @@ end
         add_soc!(H, 0.05; type = :ising)
         add_superconductivity!(H, 0.2)
     end
-    @test first.(Hl.aux.slots) == (:nambu, :spin, :sublattice)
-    @test length(Hl.sites) == Hl.L + 1
+    # Nambu, spin and sublattice each on its own site at the centre, in canonical order
+    @test Hl.aux.fused === nothing && length(Hl.sites) == Hl.L + 3
+    @test Hl.sites[(Hl.L - Hl.Lx) .+ (1:3)] ==
+          [Hl.aux.own.nambu, Hl.aux.own.spin, Hl.aux.own.sublattice]
     @test isclose(labmat(Hl), labmat(Hb))
     # what differs by design: the 2D Rashba term and the 2D p-wave pairing exist only here
     Hs = get_Hamiltonian("square_2d", 1.0; L = 4, Lx = 2, layout = :auto)
@@ -105,7 +107,8 @@ end
     # the bilayer, converted
     Bb = TB.bilayer_hamiltonian(:honeycomb, 2, 3; sublattice = true)
     Bl = TB.to_layout(Bb, :auto)
-    @test first.(Bl.aux.slots) == (:layer, :sublattice) && isclose(labmat(Bl), labmat(Bb))
+    @test Bl.sites[(Bl.L - Bl.Lx) .+ (1:2)] == [Bl.aux.own.layer, Bl.aux.own.sublattice] &&
+          isclose(labmat(Bl), labmat(Bb))
     # converted presets do not grow their bonds (the swap cutoff keeps the TCI build as is)
     for (name, p) in (("square_2d", 1.0), ("hex_2d", 1.0), ("triangular_bravais", 1.0),
                       ("chern8", (V = 0.3, t = 1.0)))

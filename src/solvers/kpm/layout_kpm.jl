@@ -5,7 +5,7 @@
 # the auxiliary factors through one AuxProjection (core/AuxDOF.jl): the sectors of the probe
 # states (`_probe_sectors`, MPS modes) and the sector projections of the Chebyshev operators
 # (`_project_aux_sectors`, MPO mode), both written for factors on sites of their own at the
-# ends of the binary chain. In another layout (the anti-mirror one, the factors fused at the
+# ends of the binary chain. In another layout (the anti-mirror one, the factors at the
 # centre) the same loops run with the register primitives:
 #   - the AuxProjection records each factor's dimension through its own Index from the
 #     register (`slot_sites` for a fused factor; that Index is not on the MPO, it only

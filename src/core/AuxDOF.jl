@@ -467,7 +467,8 @@ dimension of the BdG site space (`1e-8` up to D = 2^23; see "Large systems" in
 (default `1e-8`).
 
 **In the anti-mirror layout** (`get_Hamiltonian(…; layout = :auto)`, [`to_layout`](@ref)) the
-Nambu factor is fused at the centre with the others and `position` is not taken. A spinless
+Nambu factor goes to the centre with the others (its own site, or fused with them in a
+layout built with `fuse = true`) and `position` is not taken. A spinless
 2D Hamiltonian there needs a chosen p-wave pairing, `pairing = :px`, `:py` or `:px_ipy`
 (`Δ·(S − S†)` along x, along y, or `Δ·[(S_x − S_x†) + i(S_y − S_y†)]`, with `S_x`, `S_y` the
 per-axis shifts, open by default, `boundary = :torus` to wrap); the p-wave of the binary
@@ -633,7 +634,7 @@ Rashba term is a 2D term: x and y bonds, each with its spin matrix,
 `λ·iσ_y ⊗ (S_x − S_x†) + λ·(−iσ_x) ⊗ (S_y − S_y†)` = `2λ(σ_y sin k_x − σ_x sin k_y)` in the
 convention of the 1D term above, with `S_x`, `S_y` the per-axis shifts. `boundary` is `:open`
 by default there and `:periodic` wraps each axis on itself (a torus); `position` is not taken
-(the spin is fused at the centre).
+(the spin sits at the centre).
 
 `tol` is the relative cutoff of the sums, by default `min(1e-8, 0.1/D)`, D the dimension of
 the site space (`1e-8` up to D = 2^23; see "Large systems" in [`get_Hamiltonian`](@ref));

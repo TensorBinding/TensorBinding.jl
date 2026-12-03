@@ -98,7 +98,7 @@ end
         add_spin!(Hb)
     end
     Hl = TB.to_layout(Hb, :auto)
-    staggered || @test Hl.aux.fused !== nothing
+    staggered || @test Hl.aux.fused === nothing && TB.has_aux(Hl, :spin)   # separate centre sites
     Hbu, _ = TB._split_spin_channels(Hb)
     Hlu, _ = TB._split_spin_channels(Hl)
     if staggered
@@ -129,19 +129,19 @@ spinblock(H) = TB._split_spin_channels(TB.has_aux(H, :spin) ? H : (Hc = deepcopy
 
 @testset "s-wave: $name" for (name, build, hubbard) in (
         ("spinful square, pairing only", () -> (H = square(); add_spin!(H); H), false),
-        ("spin × sublattice fused, attractive Hubbard", () -> begin
+        ("spin × sublattice, attractive Hubbard", () -> begin
              H = get_Hamiltonian("honeycomb", 1.0; L = 4, Lx = 2)
              add_onsite!(H, 0.2; sublat = 1); add_spin!(H); H
          end, true),
     )
     Hb = build(); Hl = TB.to_layout(Hb, :auto)
-    # two iterations with the fused q = 8 centre (the Hartree feedback included): MPO
-    # products through that site are slow (about 1.5 min per iteration here)
+    # two iterations with Nambu, spin and sublattice at the centre (the Hartree feedback
+    # included), on separate sites (the default; one fused q = 8 site was much slower)
     kw = (; mu = 0.3, scale = 6.0, max_scf_iter = hubbard ? 2 : 3, scf_tol = 1e-12, KW...)
     rb = hubbard ? TB.scf_swave_hubbard(Hb, 1.5; kw...) : TB.scf_swave_superconducting(Hb, 1.5; kw...)
     rl = hubbard ? TB.scf_swave_hubbard(Hl, 1.5; kw...) : TB.scf_swave_superconducting(Hl, 1.5; kw...)
     @test TB.site_layout(rl.ham) isa TB.AntiMirrorLayout && TB.has_aux(rl.ham, :nambu)
-    hubbard && @test getfield(rl.ham, :aux).fused !== nothing     # Nambu × spin × sublattice
+    hubbard && @test getfield(rl.ham, :aux).fused === nothing && TB.has_aux(rl.ham, :spin)   # 3 own sites
     Sb, Sl = spinblock(Hb), spinblock(Hl)
     @test [h.rms_error for h in rl.history] ≈ [h.rms_error for h in rb.history] rtol = 1e-5 atol = 1e-6
     @test prof(Sl, rl.delta_mps) ≈ prof(Sb, rb.delta_mps) atol = 1e-5

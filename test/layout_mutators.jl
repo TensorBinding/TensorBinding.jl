@@ -48,7 +48,9 @@ end
     add_onsite!(Hb, n -> 0.05 * (n % 5));   TB._layout_add_onsite!(Hl, n -> 0.05 * (n % 5))
     @test isclose(labmat(Hl), labmat(Hb))
     add_spin!(Hb);                          TB._layout_add_spin!(Hl)
-    @test TB.has_aux(Hl, :spin) && length(Hl.sites) == Hl.L + 1
+    # the new factor on its own site at the centre (the default layout does not fuse)
+    @test TB.has_aux(Hl, :spin) && Hl.aux.fused === nothing &&
+          length(Hl.sites) == Hl.L + length(TB._reg_factors(Hl.aux))
     @test isclose(labmat(Hl), labmat(Hb))
     add_zeeman!(Hb, 0.2; direction = :x);   TB._layout_add_zeeman!(Hl, 0.2; direction = :x)
     add_zeeman!(Hb, i -> 0.01i; direction = :y)
@@ -56,7 +58,9 @@ end
     add_soc!(Hb, 0.07; type = :ising);      TB._layout_add_soc!(Hl, 0.07; type = :ising)
     @test isclose(labmat(Hl), labmat(Hb))
     add_superconductivity!(Hb, 0.25);       TB._layout_add_superconductivity!(Hl, 0.25)
-    @test first.(Hl.aux.slots)[1:2] == (:nambu, :spin)
+    # Nambu first at the centre, then spin (canonical order)
+    Lyl = Hl.L - Hl.Lx
+    @test Hl.sites[Lyl .+ (1:2)] == [Hl.aux.own.nambu, Hl.aux.own.spin]
     @test isclose(labmat(Hl), labmat(Hb))
     @test Hl.scale ≈ Hb.scale
     # on the BdG Hamiltonian: an on-site term and a complex Zeeman profile (hole block −H*)

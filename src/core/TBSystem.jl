@@ -654,8 +654,8 @@ Common keyword arguments
                 given
 - `layout`    : the site layout to build in: `:binary` (the default, the order of v0.2),
                 `:auto` (the chain layout in 1D, the auxiliary sites after the position bits;
-                in 2D the anti-mirror layout, y bits coarse to fine, the auxiliary factors fused
-                at the centre, x bits fine to coarse), `:chain` or `:antimirror`. The
+                in 2D the anti-mirror layout, y bits coarse to fine, the auxiliary factors on
+                their own sites at the centre, x bits fine to coarse), `:chain` or `:antimirror`. The
                 multi-atom lattices are built in the anti-mirror layout directly (per-axis
                 shifts, no row-break masks, so no loss of the row breaks at large L); the other
                 geometries are converted from their binary build ([`to_layout`](@ref)). The

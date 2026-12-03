@@ -78,9 +78,19 @@ without(reg, fs...) = foldl((r, f) -> TB._reg_set_own(r, f, nothing), fs; init =
     @test TB.AuxRegister(; spin = H.spin_s) === H.aux
 end
 
-@testset "fused register: the v0.2 fields error, the accessors work" begin
+@testset "separate centre sites (the default): the v0.2 fields read the own sites" begin
     H = MODELS[1][2]()
     Hl = TB.to_layout(H, :antimirror)
+    @test TB.site_layout(Hl) isa TB.AntiMirrorLayout && !TB.site_layout(Hl).fuse
+    @test Hl.aux.fused === nothing && isempty(Hl.aux.slots)
+    @test Hl.spin_s === Hl.aux.own.spin && Hl.spin_s in Hl.sites && TB.aux_dim(Hl, :spin) == 2
+    @test Hl.nambu_s === Hl.aux.own.nambu && Hl.nambu_s in Hl.sites
+    @test occursin("layout: anti-mirror", sprint(show, Hl)) && !occursin("fused", sprint(show, Hl))
+end
+
+@testset "fused register (fuse = true): the v0.2 fields error, the accessors work" begin
+    H = MODELS[1][2]()
+    Hl = TB.to_layout(H, TB.AntiMirrorLayout(H; fuse = true, order = :canonical))
     @test TB.site_layout(Hl) isa TB.AntiMirrorLayout
     @test Hl.aux.fused !== nothing && first.(Hl.aux.slots) == (:nambu, :spin)
     @test TB.has_aux(Hl, :spin) && TB.has_aux(Hl, :nambu) && TB.aux_dim(Hl, :spin) == 2
@@ -115,19 +125,29 @@ end
 
 @testset "to_layout round trips: $name" for (name, build) in MODELS
     H = build()
+    fs = factors(H)
+    nf = length(fs)
+    Ly = H.L - H.Lx
+    # the default: every factor on its own site at the centre, in canonical order
     Hl = TB.to_layout(H, :auto)
-    @test TB.site_layout(Hl) isa TB.AntiMirrorLayout
-    @test length(Hl.sites) == H.L + 1                  # every factor fused at the centre
-    @test collect(first.(Hl.aux.slots)) == factors(H)  # canonical order
+    @test TB.site_layout(Hl) isa TB.AntiMirrorLayout && Hl.aux.fused === nothing
+    @test length(Hl.sites) == H.L + nf
+    @test Hl.sites[Ly .+ (1:nf)] == [Hl.aux.own[f] for f in fs]
     @test isclose(labmat(Hl), labmat(H))
     Hb = TB.to_layout(Hl, :binary)
     @test Hb.sites == H.sites && Hb.aux === H.aux && TB.site_layout(Hb) === TB.BinaryLayout()
     @test isclose(labmat(Hb), labmat(H))
-    Hu = TB.unfuse(Hl)
+    # fused on request (fuse = true): one site at the centre, the factors as its slots
+    Hf = TB.to_layout(H, TB.AntiMirrorLayout(H; fuse = true, order = :canonical))
+    @test length(Hf.sites) == H.L + 1
+    @test collect(first.(Hf.aux.slots)) == fs        # canonical order
+    @test isclose(labmat(Hf), labmat(H))
+    @test isclose(labmat(TB.to_layout(Hf, :binary)), labmat(H))
+    Hu = TB.unfuse(Hf)
     @test Hu.aux.fused === nothing && length(Hu.sites) == length(H.sites)
     @test isclose(labmat(Hu), labmat(H))
     # the sites-order fusing of private/dft gives the same matrix
-    lay = TB.AntiMirrorLayout(H; order = :sites)
+    lay = TB.AntiMirrorLayout(H; fuse = true, order = :sites)
     @test isclose(labmat(TB.to_layout(H, lay)), labmat(H))
 end
 
@@ -281,8 +301,13 @@ end
         ψ = TB.layout_state(Hl, 3; aux = v)
         @test TB.aux_expectation(Hl, ψ, :spin => σx) ≈ 1 atol = 1e-12            # primitive 7
         @test TB.aux_expectation(Hl, ψ, :spin => σz) ≈ 0 atol = 1e-12
+        # one vector per own site (the default), or one on the fused site (fuse = true)
         sv = TB.aux_state(Hl; v...)
-        @test only(keys(sv)) == Hl.aux.fused && length(sv[Hl.aux.fused]) == 2^0 * prod(last.(Hl.aux.slots))
+        @test Set(keys(sv)) == Set(Hl.aux.own[f] for f in fs) &&
+              all(length(sv[Hl.aux.own[f]]) == TB.aux_dim(H, f) for f in fs)
+        Hf = TB.to_layout(H, TB.AntiMirrorLayout(H; fuse = true, order = :canonical))
+        svf = TB.aux_state(Hf; v...)
+        @test only(keys(svf)) == Hf.aux.fused && length(svf[Hf.aux.fused]) == prod(last.(Hf.aux.slots))
     end
 end
 
