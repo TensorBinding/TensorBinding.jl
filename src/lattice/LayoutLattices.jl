@@ -13,7 +13,10 @@
 # The sublattice lattices take their bond lists from the binary builders of
 # lattice/sublattice.jl (bond `(dx, dy, a, b) => amp` is ⟨cell + (dx, dy), a| H |cell, b⟩ =
 # amp, plus its Hermitian conjugate), so the two builds are the same operator, in different
-# site orders (test/layout_lattices.jl).
+# site orders (test/layout_lattices.jl). Both are exact carry automata (lattice/automata.jl):
+# the native build is the automaton of the bond list in the layout's digit order (y bits
+# most significant first, the sublattice digit, x bits least significant first), where the
+# per-axis shifts above are its single terms.
 #
 # Contents: axis_shift_mpo; _lattice_bonds (the bond lists); _native_sublattice_hamiltonian.
 #
@@ -156,20 +159,21 @@ end
 
 """
     _native_sublattice_hamiltonian(lattice, Lx, Ly, t; t2=0, boundary=:open, cutoff=nothing,
-                                   maxdim=200, tag) -> TBHamiltonian
+                                   maxdim=nothing, tag) -> TBHamiltonian
 
 A multi-atom 2D lattice (`:honeycomb`, `:honeycomb_nnn`, `:kagome`, `:lieb`, `:dice`) built
 in the anti-mirror layout, the sublattice index on its own site at the centre: the intra-
 cell term plus, per bond `(dx, dy, a, b) => amp`, `amp · S(dx, dy) ⊗ |a⟩⟨b|` and its
-Hermitian conjugate, with `S` the per-axis shift of [`axis_shift_mpo`](@ref) (open by
-default). The same operator as the binary builder of lattice/sublattice.jl, in another
-site order. `H.Lx` is set; no geometry (`get_Hamiltonian` attaches it).
+Hermitian conjugate, with `S` the per-axis shift (open by default, `:torus` periodic),
+built as one exact carry automaton (lattice/automata.jl) in the layout's digit order. The
+same operator as the binary builder of lattice/sublattice.jl, in another site order; a
+`cutoff` or `maxdim` given explicitly truncates it. `H.Lx` is set; no geometry (`get_Hamiltonian` attaches it).
 """
 function _native_sublattice_hamiltonian(lattice::Symbol, Lx::Integer, Ly::Integer,
                                         t::Number = 1.0; t2::Number = 0.0,
                                         boundary::Symbol = :open,
                                         cutoff::Union{Nothing, Real} = nothing,
-                                        maxdim::Int = 200,
+                                        maxdim::Union{Nothing,Integer} = nothing,
                                         tag::AbstractString = _native_sublattice_tag(lattice),
                                         pos_sites = nothing)
     B = _lattice_bonds(lattice, t; t2)
@@ -178,20 +182,18 @@ function _native_sublattice_hamiltonian(lattice::Symbol, Lx::Integer, Ly::Intege
     pos = pos_sites === nothing ? siteinds("Qubit", L) : collect(Index, pos_sites)
     sub_s = Index(B.n_sub, tag)
     lay = AntiMirrorLayout(Index[pos; sub_s], Lx, Index[sub_s]; aux_names = [:sublattice])
-    Hs = TBHamiltonian(; L, N = 2^L, sites = lay.sites, mpo = MPO(lay.sites, "Id"),
-                       sublattice_s = sub_s, aux_side = :post, Lx, layout = lay)
-    cut = _mpo_cutoff(cutoff, B.n_sub * 2.0^max(Lx, Ly), "the native lattice builder";
+    # The exact carry automaton of the bond list (lattice/automata.jl) in the layout's digit
+    # order: y bits most significant first, the sublattice digit, x bits least significant
+    # first (lay.sites). Exact and minimal, as the binary builders; a cutoff or maxdim given
+    # explicitly truncates it.
+    digits = Tuple{Int,Int}[[(2, j) for j in Ly-1:-1:0]; [(0, 0)]; [(1, j) for j in 0:Lx-1]]
+    W = _automaton_mpo(lay.sites, digits, [Lx, Ly], _aut_sublattice_terms(B.n_sub, B.intra, B.bonds);
+                       periodic = _layout_boundary(boundary) === :torus,
+                       real = _aut_real_by_type(t, t2))
+    cut = cutoff === nothing ? nothing :
+          _mpo_cutoff(cutoff, B.n_sub * 2.0^max(Lx, Ly), "the native lattice builder";
                       keyword = "cutoff")
-    possites = Index[s for s in lay.sites if s != sub_s]
-    terms = MPO[aux_embed(MPO(possites, "Id"), Hs, :sublattice => _intra_matrix(B.n_sub, B.intra))]
-    for (key, amp) in B.bonds
-        iszero(amp) && continue
-        dx, dy, O = _bond_operator(key, B.n_sub)
-        S = axis_shift_mpo(Hs, dx, dy; boundary)
-        push!(terms, amp * aux_embed(S, Hs, :sublattice => O))
-        push!(terms, conj(amp) * aux_embed(shift_adjoint_mpo(S), Hs, :sublattice => Matrix(O')))
-    end
-    W = _checked_sum_mpos(Tuple(terms); cutoff = cut, maxdim = maxdim)
+    _aut_truncated(W; cutoff = cut, maxdim)
     return TBHamiltonian(; L, N = 2^L, sites = lay.sites, mpo = W, scale = B.scale,
                          sublattice_s = sub_s, aux_side = :post, Lx, layout = lay)
 end
@@ -240,11 +242,12 @@ end
 # geometry and Lx of _build_sublattice (core/ModelRegistry.jl), the operator of
 # _native_sublattice_hamiltonian.
 function _build_sublattice_native(entry, params, L; scale = nothing, tol = nothing,
-                                  maxdim = 200, ref_sites = nothing, kwargs...)
+                                  maxdim = nothing, ref_sites = nothing, kwargs...)
     Lx = get(kwargs, :Lx, L ÷ 2)
     Ly = get(kwargs, :Ly, L - Lx)
     args = Tuple(_param(params, k, v; scalar = k === :t) for (k, v) in pairs(entry.defaults))
-    cut = _mpo_cutoff(tol, entry.n_sub * 2.0^max(Lx, Ly), "get_Hamiltonian")
+    # exact unless tol (a cutoff) or maxdim (a cap) is given, as the binary builds
+    cut = tol === nothing ? nothing : _mpo_cutoff(tol, entry.n_sub * 2.0^max(Lx, Ly), "get_Hamiltonian")
     ref_sites === nothing || _check_ref_sites(ref_sites, siteinds("Qubit", L), entry.name)
     H = _native_sublattice_hamiltonian(_NATIVE_LATTICE[entry.builder], Lx, Ly, args[1];
                                        t2 = length(args) > 1 ? args[2] : 0.0, cutoff = cut, maxdim,

@@ -758,10 +758,9 @@ function get_Hamiltonian(geometry::String, params;
     md = (maxdim === nothing && !_is_exact_automaton(entry)) ? 15 : maxdim
     ms = something(maxdim, 15)
     # With a scale method the builder gets a provisional scale, replaced below.
-    # (the native anti-mirror build sums its terms at a cutoff with maxdim, 15 as before)
     H = native ?
         _build_sublattice_native(entry, params, L; scale = method === nothing ? scale : 1.0,
-                                 tol, maxdim = ms, ref_sites, kwargs...) :
+                                 tol, maxdim = md, ref_sites, kwargs...) :
         entry.build(params, L, projected ? nothing : 2^L, sites;
                     scale = method === nothing ? scale : 1.0, tol, maxdim = md, ref_sites,
                     kwargs...)

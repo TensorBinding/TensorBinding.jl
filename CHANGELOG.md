@@ -49,15 +49,16 @@ bugs without breaking the API.
   `core/AuxExtend.jl`). `get_Hamiltonian(…; layout = :auto)` builds in the layout chosen from
   the dimension: the chain layout in 1D, the anti-mirror layout in 2D (`:chain` and
   `:antimirror` pick one; `:binary`, the default, is the order of v0.2). The multi-atom
-  lattices (honeycomb, honeycomb with NNN, kagome, Lieb, dice) are built natively there: every
-  hop is a product of per-axis shifts (`axis_shift_mpo`, bond dimension 2), so there is no
-  row-break mask and the row breaks survive at any size (the binary builders lose them at
-  2^14 × 2^14 cells with the default `tol`); the other geometries are converted from their
-  binary build. The model mutators work in the anti-mirror layout: `add_onsite!`,
-  `add_spin!` and `add_superconductivity!` (the new factor fused at the centre in canonical
-  order, exactly), `add_zeeman!`, `add_soc!`, `add_hopping!`/`add_hopping_2D!` (per-axis
-  shifts, `boundary = :open` or `:torus`). Two terms are 2D there: the Rashba coupling has x
-  and y bonds, `2λ(σ_y sin k_x − σ_x sin k_y)` in the convention of the 1D term, and the
+  lattices (honeycomb, honeycomb with NNN, kagome, Lieb, dice) are built natively there, as
+  the exact carry automaton of their bond list in the layout's digit order (every hop a
+  product of per-axis shifts, `axis_shift_mpo`; no row-break mask, minimal bond dimension,
+  every element kept at any size); the other geometries are converted from their binary
+  build, which is exact too (see "Changed results"). The model mutators work in the
+  anti-mirror layout: `add_onsite!`, `add_spin!` and `add_superconductivity!` (the new
+  factor fused at the centre in canonical order, exactly), `add_zeeman!`, `add_soc!`,
+  `add_hopping!`/`add_hopping_2D!` (per-axis shifts, `boundary = :open` or `:torus`).
+  Two terms are 2D there: the Rashba coupling has x and y bonds,
+  `2λ(σ_y sin k_x − σ_x sin k_y)` in the convention of the 1D term, and the
   spinless p-wave pairing needs a choice, `pairing = :px`, `:py` or `:px_ipy`. Both are built
   on the square lattice and refused on another (a sublattice factor, or Bravais vectors that
   are not orthogonal and of equal length); the p-wave has the sign of the binary one
