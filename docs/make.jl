@@ -19,6 +19,7 @@ makedocs(;
         "API Reference" => [
             "Core"    => "api/core.md",
             "Position Spaces" => "api/position_spaces.md",
+            "Site Layouts" => "api/layouts.md",
             "Lattice" => "api/lattice.md",
             "Solvers" => "api/solvers.md",
             "Physics" => "api/physics.md",

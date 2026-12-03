@@ -26,8 +26,13 @@ bugs without breaking the API.
   The purifications (`mcweeny_purify`, `sp2_purify`, `get_density`,
   `purification_initial_guess`) accept it.
 - **Site layouts and the auxiliary register** (`core/Register.jl`, `core/AuxPrimitives.jl`;
-  not exported yet). A `TBHamiltonian` records its site order in a new field `layout`
-  (`site_layout(H)`: `BinaryLayout()`, the order of v0.2, unless converted) and its
+  a new docs page, Site Layouts, with migration notes; the functions are exported, the types
+  are not: `to_layout`, `site_layout`, `layout_state`, `layout_element`, `layout_diagonal`,
+  `layout_diagonal_mpo`, `layout_kspace_diagonal`, `layout_kspace_vector`, `position_sites`,
+  `auxiliary_sites`, `axis_shift_mpo`, `has_aux`, `aux_dim`, the `aux_*` primitives and
+  `unfuse`).
+  A `TBHamiltonian` records its site order in a new field `layout` (`site_layout(H)`:
+  `BinaryLayout()`, the order of v0.2, unless converted) and its
   auxiliary factors in `aux::AuxRegister`, which replaces the fields `spin_s`, `nambu_s`,
   `layer_s` and `sublattice_s`: each factor sits on a site of its own or in a slot of one
   fused site. The four names stay readable and writable as properties, with their v0.2

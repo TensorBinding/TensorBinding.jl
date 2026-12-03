@@ -1,0 +1,82 @@
+```@meta
+CurrentModule = TensorBinding
+```
+
+# Site Layouts
+
+A `TBHamiltonian` stores its operator on a chain of sites. Its **site layout** says which
+site holds which bit of the cell label and where the auxiliary factors (Nambu, spin, layer,
+sublattice) sit. Changing the layout permutes the sites: the cells, the labels and the
+operator stay the same, up to the truncation of a conversion. A good layout keeps the bond
+dimensions of the operators you compute small (projectors, Chebyshev polynomials, functions
+of `H`), which makes them cheaper.
+
+| layout | order of the sites | for |
+|---|---|---|
+| `BinaryLayout()`, `:binary` | the order of v0.2: the position bits most significant first (in 2D the y bits, then the x bits), the auxiliary sites at one end | the default; every v0.2 code path |
+| `ChainLayout()`, `:chain` | 1D: the position bits, then the auxiliary sites, Nambu outermost | 1D registers |
+| `AntiMirrorLayout`, `:antimirror` | 2D: the y bits from the most to the least significant, the auxiliary sites at the centre, the x bits from the least to the most significant | 2D registers |
+
+`layout = :auto` picks the chain layout in 1D and the anti-mirror layout in 2D. In the
+anti-mirror layout each auxiliary factor has its own site at the centre, in the order Nambu,
+spin, layer, sublattice. A benchmark of KPM moments and purification found this faster and
+lighter than one fused site of all the factors. Fusing remains available
+(`AntiMirrorLayout(H; fuse = true)`), as in the converter [`to_antimirror`](@ref).
+
+## Building and converting
+
+- `get_Hamiltonian(geometry, params; L, …, layout)` builds in a layout: `:binary` (the
+  default), `:auto`, `:chain` or `:antimirror`. The multi-atom lattices (honeycomb, kagome,
+  Lieb, dice) are built natively in the anti-mirror layout, as exact automata of their bond
+  lists; the other models are converted from their binary build.
+- [`to_layout`](@ref) converts a Hamiltonian (`to_layout(H, :auto)`), or an operator or a
+  state between the layouts of two Hamiltonians (`to_layout(W, from, to)`), exactly up to
+  its cutoff. [`site_layout`](@ref) returns the layout of `H`.
+- The model mutators (`add_onsite!`, `add_hopping!`, `add_spin!`, `add_zeeman!`,
+  `add_soc!`, `add_superconductivity!`, …) and the solvers (KPM spectral functions, bands,
+  QPI, purification, topological markers, SCF, RPA, non-Hermitian terms, the GPU twins) take
+  a Hamiltonian in any layout. In 2D they build the hops from per-axis shifts
+  ([`axis_shift_mpo`](@ref)), so no bond crosses a row end; `boundary = :torus` wraps each
+  axis on itself.
+
+## Reading results by cell label
+
+Whatever the layout, a cell is labelled by `n = ix + iy·2^Lx` and the values of its
+auxiliary factors. [`layout_state`](@ref) builds the basis state of a label,
+[`layout_element`](@ref) reads a matrix element between two labels, and
+[`layout_diagonal`](@ref) / [`layout_diagonal_mpo`](@ref) read and build diagonal
+operators as arrays indexed by label. [`layout_kspace_vector`](@ref) and
+[`layout_kspace_diagonal`](@ref) read the momentum-space results of the per-axis QFT.
+[`position_sites`](@ref) gives the position sites in label order (the binary frame), and
+[`auxiliary_sites`](@ref) the auxiliary ones.
+
+## Auxiliary factors
+
+[`has_aux`](@ref) and [`aux_dim`](@ref) tell whether `H` carries a factor and its dimension.
+The register primitives act on factors in every layout, fused or not:
+[`aux_operator`](@ref) and [`aux_embed`](@ref) build an operator on factors (alone, or
+times a position-space term), [`aux_block`](@ref), [`aux_blocks`](@ref) and
+[`aux_trace`](@ref) take blocks and partial traces, [`aux_state`](@ref) and
+[`aux_expectation`](@ref) build factor states and measure them, and [`unfuse`](@ref)
+splits a fused site back into one site per factor.
+
+## Migrating from 0.2
+
+- Under `layout = :binary`, the default, nothing changes: the v0.2 code paths and their
+  results are kept.
+- Results in another layout agree with the binary ones up to truncation. Compare them by
+  label, through the `layout_*` readouts, not by site position.
+- Code that indexes `H.sites` by position, or reads the auxiliary fields (`H.spin_s`,
+  `H.nambu_s`, `H.layer_s`, `H.sublattice_s`), should use [`position_sites`](@ref),
+  [`auxiliary_sites`](@ref), [`has_aux`](@ref) and [`aux_dim`](@ref): `H.spin_s !== nothing`
+  becomes `has_aux(H, :spin)`, and `dim(H.spin_s)` becomes `aux_dim(H, :spin)`. The fields
+  still read the factor's own site, but a fused factor has none.
+
+## API
+
+```@autodocs
+Modules = [TensorBinding]
+Pages   = ["core/Register.jl", "core/AuxPrimitives.jl", "core/AuxExtend.jl",
+           "core/LayoutMutators.jl", "lattice/LayoutLattices.jl", "physics/qft/layout_qft.jl",
+           "solvers/kpm/layout_kpm.jl"]
+```
