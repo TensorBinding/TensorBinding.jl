@@ -1036,7 +1036,7 @@ end
 # ============================================================
 
 """
-    add_hopping!(H, f; nn=1, boundary=:open, bc=nothing, maxdim=15, tol=nothing,
+    add_hopping!(H, f; nn=1, boundary=:open, bc=nothing, maxdim=nothing, tol=nothing,
                  type=ComplexF64, apply_kwargs=NamedTuple(), sublat=nothing,
                  sublat_from=nothing, sublat_to=nothing, check=true) -> H
 
@@ -1072,15 +1072,19 @@ Add a hopping term to `H`.
 
 - `boundary=:open` or `:periodic` (`bc` overrides it): boundary of the position
   shift for scalar and 1-arg `f` and for the inter-sublattice hops.
-- `maxdim`, `tol`: truncation of the summed MPO; `tol` defaults to `min(1e-8, 0.1/D)`, D
-  the dimension of the site space (`1e-8` up to D = 2^23; see "Large systems" in
-  [`get_Hamiltonian`](@ref)). A given `tol` is also the QTCI tolerance of a 2-arg `f`
-  (default `1e-8`).
+- `tol`: the cutoff of the sum, by default `min(1e-8, 0.1/D)`, D the dimension of the site
+  space (`1e-8` up to D = 2^23; see "Large systems" in [`get_Hamiltonian`](@ref)). A given
+  `tol` is also the QTCI tolerance of a 2-arg `f` (default `1e-8`).
+- `maxdim`: a cap on the bond dimension of the sum, none by default (`nothing`). Until 0.3
+  the default was 15, which cut a Hamiltonian of larger bond dimension (the exact
+  `"qc2dsquare"` and `"chern8"`, or any H with several terms added) at every call.
 - `type`: element type of the QTCI compression of a 2-arg `f`.
 - `check=true`: the sampled self-check of [`hopping2MPO`](@ref) for a 2-arg `f` (the
   default QTCI pivots miss bond classes of a sparse `f`; a build that passes it is kept).
-- `apply_kwargs`: keywords for the `apply` calls inside [`kineticNNN`](@ref)
-  (scalar and 1-arg `f`).
+- `apply_kwargs`: keywords for the `apply` calls inside [`kineticNNN`](@ref) (1-arg `f`).
+
+A uniform hop (scalar `f`) and the inter-sublattice hops are built as exact carry automata
+(lattice/automata.jl), as the lattice builders are.
 
 On a 2D Hamiltonian (`H.Lx` set) the call is forwarded to
 [`add_hopping_2D!`](@ref) with `Lx = H.Lx`, `Ly = H.L - H.Lx`, `nn`, `maxdim` and
@@ -1093,7 +1097,7 @@ function add_hopping!(H::TBHamiltonian, f;
                       nn::Integer      = 1,
                       boundary::Symbol = :open,
                       bc               = nothing,
-                      maxdim           = 15,
+                      maxdim           = nothing,
                       tol              = nothing,
                       type             = ComplexF64,
                       apply_kwargs     = NamedTuple(),
@@ -1144,14 +1148,17 @@ function add_hopping!(H::TBHamiltonian, f;
     pos_s = _pos_sites(H)
     sl_s  = _aux_index(H, :sublattice)
     cut   = _mpo_cutoff(tol, _cutoff_dim(H), "add_hopping!")
-    apkw  = isempty(apply_kwargs) ? (; cutoff=cut, maxdim=maxdim) : apply_kwargs
+    mdkw  = maxdim === nothing ? (;) : (; maxdim)     # no cap unless one is given
     bc === nothing || (boundary = Symbol(bc))
+    periodic = _tb_periodic_boundary(boundary)
+    nn >= 0 || throw(ArgumentError("add_hopping!: nn must be ≥ 0, got $nn"))
 
     # ── Build position-space hopping MPO (shared for all cases) ───────────────
     function pos_hop()
         if f isa Number
-            kineticNNN(H.L, pos_s, f * MPO(pos_s, "Id"), nn;
-                       apply_kwargs=apply_kwargs, boundary=boundary)
+            # a uniform hop of reach nn: an exact carry automaton (lattice/automata.jl)
+            nn >= 1 || throw(ArgumentError("add_hopping!: nn must be ≥ 1 for a hop, got $nn"))
+            _automaton_mpo(pos_s, _chain_layout(H.L), [H.L], _aut_chain_terms(f; nn); periodic)
         elseif f isa Function && applicable(f, 1)
             kineticNNN(H.L, pos_s, get_diagonal_mpo(H.L, pos_s, f), nn;
                        apply_kwargs=apply_kwargs, boundary=boundary)
@@ -1192,14 +1199,22 @@ function add_hopping!(H::TBHamiltonian, f;
             # Intra-cell (zero position shift): Id_pos ⊗ (|to⟩⟨from| + |from⟩⟨to|)
             extend_with_sublat(MPO(pos_s, "Id"), mat_fwd + mat_bwd)
         else
-            ku_nn, kd_nn = shift_pair_mpos(pos_s, nn; cyclic=_tb_periodic_boundary(boundary))
-            +(extend_with_sublat(ku_nn, mat_fwd),
-              extend_with_sublat(kd_nn, mat_bwd); cutoff=cut)
+            # t K_nn ⊗ |to⟩⟨from| + h.c. as one exact carry automaton, the sublattice digit
+            # where H has it (after or before the position bits)
+            sub_last = sl_pos == length(H.sites)
+            digits = sub_last ? _chain_layout(H.L; nsub = n) :
+                                Tuple{Int,Int}[(0, 0); _chain_layout(H.L)]
+            term_sites = sub_last ? Index[pos_s; sl_s] : Index[sl_s; pos_s]
+            _automaton_mpo(term_sites, digits, [H.L],
+                           [_aut_hop([nn], f; op = (sublat_to, sublat_from), nsub = n)];
+                           periodic, real = false)
         end
     end
 
-    H.mpo = +(H.mpo, new_term; maxdim=maxdim, cutoff=cut)
-    ITensorMPS.truncate!(H.mpo; maxdim=maxdim, cutoff=cut)
+    # the sum at the cutoff, capped only by a maxdim the caller gives (until 0.3 the default
+    # cap of 15 cut an exact Hamiltonian of larger bond dimension)
+    H.mpo = +(H.mpo, new_term; cutoff=cut, mdkw...)
+    ITensorMPS.truncate!(H.mpo; cutoff=cut, mdkw...)
     _invalidate_cache!(H)
     return H
 end

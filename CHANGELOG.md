@@ -257,6 +257,26 @@ bugs without breaking the API.
       - the magnon `*_fwd_kpm_ef03_cutoff_verbose` cases (`maxdim = 6`, `cutoff = 1e-4`);
       - dynamics `dmrg_build_K` and `evolve_with_propagator`, their `truncated` fields.
   - Test `test/automata.jl`.
+- **`add_hopping!` and `add_hopping_2D!` no longer cap the bond dimension, and build their
+  hops exactly.**
+  - **No cap:** `maxdim` defaults to `nothing`. It was 15 for `add_hopping!` and 50 for
+    `add_hopping_2D!` and its anti-mirror twin, which cut any Hamiltonian of larger bond
+    dimension at every call: the exact `"qc2dsquare"`, or an H with an exact on-site
+    profile. A given `maxdim` caps as before.
+  - **Exact hops:** uniform and direction-dependent amplitudes give the whole shell as one
+    exact carry automaton, and so do the inter-sublattice hops of `add_hopping!`. A
+    spatially modulated amplitude multiplies its QTCI profile into an exact shift.
+  - **What changes:** `add_hopping_2D!` built each shift as a shift of the linear index
+    times a QTCI validity mask, multiplied at the cutoff. On 2^34 × 2^2 cells
+    (`"square_2d"` plus `add_hopping!(H, 0.5; nn = 2)`), the diagonal bonds across the
+    middle of a row came out as 0 instead of 0.5; they are now 0.5 to 1e-10, the residue of
+    the sum into H at the size-aware cutoff.
+  - **Element types** are unchanged: complex with a sublattice index, as the amplitudes
+    without one.
+  - **Golden data:** scftopo `topology/valley/C_K` moves by 1.2e-6 relative, a marker at
+    `maxdim = 40` whose valley operator gets exact hops now. It was regenerated; nothing
+    else moved.
+  - Test `test/bugfix_add_hopping_exact.jl`.
 
 ## [0.2.2] — 2026-11-18
 

@@ -358,7 +358,7 @@ end
 
 function _layout_add_hopping_2D!(H::TBHamiltonian, f; Lx::Int, Ly::Int, nn::Int = 1,
                                  layer = nothing, lattice = nothing, geometry = nothing,
-                                 maxdim::Int = 50, tol = nothing, boundary::Symbol = :open)
+                                 maxdim::Union{Nothing,Integer} = nothing, tol = nothing, boundary::Symbol = :open)
     _require_layout_mutable(H, "add_hopping_2D!")
     (Lx == H.Lx && Lx + Ly == H.L) ||
         throw(ArgumentError("add_hopping_2D!: Lx = $Lx, Ly = $Ly do not match H (Lx = $(H.Lx), L = $(H.L))"))
@@ -391,7 +391,7 @@ function _layout_add_hopping_2D!(H::TBHamiltonian, f; Lx::Int, Ly::Int, nn::Int 
     V_shared = fkind === :pos1d ? chainV(i -> f(round(Int, i) - 1)) :
                fkind === :pos2d ? chainV(i -> (n = round(Int, i) - 1; f(n % Nx, div(n, Nx)))) :
                nothing
-    apkw = (; cutoff = cut, maxdim = maxdim)
+    apkw = (; cutoff = cut, (maxdim === nothing ? (;) : (; maxdim))...)
     layer_pairs = Pair{Symbol, Any}[]
     if !isnothing(layer)
         has_aux(H, :layer) || error("add_hopping_2D!: `layer` was provided but H.layer_s is not set.")
@@ -423,8 +423,9 @@ function _layout_add_hopping_2D!(H::TBHamiltonian, f; Lx::Int, Ly::Int, nn::Int 
         pair = +(fwd, bwd; cutoff = cut)
         new_term = new_term === nothing ? pair : +(new_term, pair; cutoff = cut)
     end
-    H.mpo = +(H.mpo, new_term; cutoff = cut, maxdim = maxdim)
-    ITensorMPS.truncate!(H.mpo; cutoff = cut, maxdim = maxdim)
+    mdkw = maxdim === nothing ? (;) : (; maxdim)     # no cap unless one is given
+    H.mpo = +(H.mpo, new_term; cutoff = cut, mdkw...)
+    ITensorMPS.truncate!(H.mpo; cutoff = cut, mdkw...)
     _invalidate_cache!(H)
     return H
 end

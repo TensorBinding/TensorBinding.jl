@@ -180,6 +180,7 @@ include("bugfix_rpa_dyson_residual.jl")
 
 # The lattice builders as exact carry automata (src/lattice/automata.jl).
 include("automata.jl")
+include("bugfix_add_hopping_exact.jl")
 
 # The 0.1 names and keywords renamed in 0.2: deprecated aliases with a one-time warning.
 include("deprecations.jl")
