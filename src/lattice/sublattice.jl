@@ -20,6 +20,10 @@
 # compressed at `cutoff`, which lost the row breaks at 2^14 × 2^14 cells (see the
 # CHANGELOG). A `cutoff` or `maxdim` given explicitly truncates the exact MPO.
 #
+# Every builder takes `layout = :binary` (the default), `:auto`, `:chain` or `:antimirror`: in
+# 2D `:auto`/`:antimirror` builds the same automaton natively in the anti-mirror digit order
+# (y bits most significant first, the sublattice site, x bits least significant first).
+#
 # Split from the former lattice/2Dlattice_tk.jl.
 
 # ============================================================
@@ -38,19 +42,33 @@ truncates the MPO afterwards, and so does a `maxdim`; both `nothing` keep it exa
 """
 function _sublattice_automaton(Lx::Integer, Ly::Integer, n_sub::Integer, tag::AbstractString,
                                terms; cutoff, maxdim, scale, periodic = false,
-                               real = :auto)
+                               real = :auto, layout = :binary, pos_sites = nothing,
+                               fname::AbstractString = "the lattice builder")
     L = Lx + Ly
-    pos_sites = siteinds("Qubit", L)
+    pos_sites = pos_sites === nothing ? siteinds("Qubit", L) : collect(Index, pos_sites)
     sub_s = Index(n_sub, tag)
-    all_sites = [pos_sites; sub_s]
     nbits = all(t -> length(t.d) == 1, terms) ? [Lx] : [Lx, Ly]
+    target = _builder_layout_target(layout, fname)
+    if target in (:auto, :antimirror) && length(nbits) == 2 && Lx >= 1 && Ly >= 1
+        # natively in the anti-mirror layout: the same automaton in its digit order (y bits
+        # most significant first, the sublattice digit, x bits least significant first)
+        lay = AntiMirrorLayout(Index[pos_sites; sub_s], Lx, Index[sub_s]; aux_names = [:sublattice])
+        digits = Tuple{Int,Int}[[(2, j) for j in Ly-1:-1:0]; [(0, 0)]; [(1, j) for j in 0:Lx-1]]
+        Ma = _automaton_mpo(lay.sites, digits, nbits, terms; periodic, real)
+        _aut_truncated(Ma; cutoff, maxdim)
+        return TBHamiltonian(; L, N = 2^L, sites = lay.sites, mpo = Ma, scale,
+                             sublattice_s = sub_s, aux_side = :post, Lx, layout = lay)
+    end
+    all_sites = [pos_sites; sub_s]
     M = _automaton_mpo(all_sites, _rowmajor_layout(Lx, Ly; nsub = n_sub), nbits, terms;
                        periodic, real)
     _aut_truncated(M; cutoff, maxdim)                 # exact unless either is given
     # a 2D lattice records its row length (H.Lx); the chain (one register) leaves it unset
-    return TBHamiltonian(; L, N = 2^L, sites = all_sites, mpo = M, scale,
-                         sublattice_s = sub_s, aux_side = :post,
-                         Lx = length(nbits) == 2 ? Lx : nothing)
+    H = TBHamiltonian(; L, N = 2^L, sites = all_sites, mpo = M, scale,
+                      sublattice_s = sub_s, aux_side = :post,
+                      Lx = length(nbits) == 2 ? Lx : nothing)
+    # another layout that is not built natively (the chain layout of the SSH chain): converted
+    return target === :binary ? H : to_layout(H, target)
 end
 
 # The Hermitian ComplexF64 intra-cell matrix with ⟨a|H|b⟩ = amp and ⟨b|H|a⟩ = conj(amp)
@@ -73,7 +91,7 @@ end
 
 """
     kagome_hamiltonian(Lx, Ly, t=1.0; t_AB=t, t_AC=t, t_BC=t,
-                       cutoff=nothing, maxdim=nothing) -> TBHamiltonian
+                       cutoff=nothing, maxdim=nothing, layout=:binary) -> TBHamiltonian
 
 Build a kagomé tight-binding Hamiltonian as a `TBHamiltonian`.
 
@@ -109,12 +127,14 @@ function kagome_hamiltonian(Lx::Integer, Ly::Integer, t::Number = 1.0;
                              t_AC::Number = t,
                              t_BC::Number = t,
                              cutoff::Union{Nothing,Real} = nothing,
-                             maxdim::Union{Nothing,Integer} = nothing)
+                             maxdim::Union{Nothing,Integer} = nothing,
+                             layout = :binary)
     # intra-cell A-B, A-C, B-C (complex: ⟨A|H|B⟩ = t_AB, …); B(r) → A(r + (1, 0)) with
     # t_AB, C(r) → A(r + (0, 1)) with t_AC, C(r) → B(r + (−1, 1)) with t_BC
     scale = 4.5 * max(abs(t_AB), abs(t_AC), abs(t_BC))
     return _sublattice_automaton(Lx, Ly, 3, "Kagome", _aut_kagome_terms(t_AB, t_AC, t_BC);
-                                 cutoff, maxdim, scale, real = _aut_real_by_type(t_AB, t_AC, t_BC))
+                                 cutoff, maxdim, scale, real = _aut_real_by_type(t_AB, t_AC, t_BC),
+                                 layout, fname = "kagome_hamiltonian")
 end
 
 
@@ -123,7 +143,8 @@ end
 # ============================================================
 
 """
-    lieb_hamiltonian(Lx, Ly, t=1.0; t_AB=t, t_AC=t, cutoff=nothing, maxdim=nothing) -> TBHamiltonian
+    lieb_hamiltonian(Lx, Ly, t=1.0; t_AB=t, t_AC=t, cutoff=nothing, maxdim=nothing,
+                       layout=:binary) -> TBHamiltonian
 
 Build a Lieb tight-binding Hamiltonian as a `TBHamiltonian`.
 
@@ -154,11 +175,13 @@ function lieb_hamiltonian(Lx::Integer, Ly::Integer, t::Number = 1.0;
                            t_AB::Number = t,
                            t_AC::Number = t,
                            cutoff::Union{Nothing,Real} = nothing,
-                           maxdim::Union{Nothing,Integer} = nothing)
+                           maxdim::Union{Nothing,Integer} = nothing,
+                           layout = :binary)
     # intra-cell A-B (t_AB) and A-C (t_AC); B(r) → A(r + (1, 0)), C(r) → A(r + (0, 1))
     scale = 2.5 * max(abs(t_AB), abs(t_AC))
     return _sublattice_automaton(Lx, Ly, 3, "Lieb", _aut_lieb_terms(t_AB, t_AC);
-                                 cutoff, maxdim, scale, real = _aut_real_by_type(t_AB, t_AC))
+                                 cutoff, maxdim, scale, real = _aut_real_by_type(t_AB, t_AC),
+                                 layout, fname = "lieb_hamiltonian")
 end
 
 
@@ -167,7 +190,8 @@ end
 # ============================================================
 
 """
-    honeycomb_sublattice_hamiltonian(Lx, Ly, t=1.0; cutoff=nothing, maxdim=nothing) -> TBHamiltonian
+    honeycomb_sublattice_hamiltonian(Lx, Ly, t=1.0; cutoff=nothing, maxdim=nothing,
+                       layout=:binary) -> TBHamiltonian
 
 Build a uniform honeycomb tight-binding Hamiltonian with an explicit 2-component
 sublattice index, as a `TBHamiltonian`.
@@ -193,16 +217,19 @@ The sublattice index is stored in `H.sublattice_s`; `H.aux_side = :post`.
 """
 function honeycomb_sublattice_hamiltonian(Lx::Integer, Ly::Integer, t::Number = 1.0;
                                            cutoff::Union{Nothing,Real} = nothing,
-                                           maxdim::Union{Nothing,Integer} = nothing)
+                                           maxdim::Union{Nothing,Integer} = nothing,
+                                           layout = :binary)
     # intra-cell A-B (complex t: ⟨A|H|B⟩ = t); B(r) → A(r + (1, 0)) and A(r + (0, 1)).
     # Honeycomb spectrum: Dirac bands at ±3t bandwidth.
     return _sublattice_automaton(Lx, Ly, 2, "Honeycomb", _aut_honeycomb_terms(t);
-                                 cutoff, maxdim, scale = 3.5 * abs(t), real = _aut_real_by_type(t))
+                                 cutoff, maxdim, scale = 3.5 * abs(t), real = _aut_real_by_type(t),
+                                 layout, fname = "honeycomb_sublattice_hamiltonian")
 end
 
 
 """
-    honeycomb_nnn_hamiltonian(Lx, Ly, t=1.0, t2=0.0; cutoff=nothing, maxdim=nothing) -> TBHamiltonian
+    honeycomb_nnn_hamiltonian(Lx, Ly, t=1.0, t2=0.0; cutoff=nothing, maxdim=nothing,
+                       layout=:binary) -> TBHamiltonian
 
 Build a honeycomb tight-binding Hamiltonian with both nearest-neighbor (NN)
 and next-nearest-neighbor (NNN) hopping, as a `TBHamiltonian`.
@@ -230,12 +257,14 @@ construct the NN and NNN terms manually.
 function honeycomb_nnn_hamiltonian(Lx::Integer, Ly::Integer,
                                    t::Number = 1.0, t2::Number = 0.0;
                                    cutoff::Union{Nothing,Real} = nothing,
-                                   maxdim::Union{Nothing,Integer} = nothing)
+                                   maxdim::Union{Nothing,Integer} = nothing,
+                                   layout = :binary)
     # the NN bonds of honeycomb_sublattice_hamiltonian, and the NNN bonds (1, 0), (0, 1),
     # (1, −1) with the sublattice operator I₂ (A→A and B→B with t2, conj(t2) back)
     return _sublattice_automaton(Lx, Ly, 2, "Honeycomb", _aut_honeycomb_nnn_terms(t, t2);
                                  cutoff, maxdim, scale = 3.5 * abs(t) + 3.5 * abs(t2),
-                                 real = _aut_real_by_type(t, t2))
+                                 real = _aut_real_by_type(t, t2), layout,
+                                 fname = "honeycomb_nnn_hamiltonian")
 end
 
 
@@ -244,7 +273,8 @@ end
 # ============================================================
 
 """
-    dice_hamiltonian(Lx, Ly, t=1.0; t_AB=t, t_AC=t, cutoff=nothing, maxdim=nothing) -> TBHamiltonian
+    dice_hamiltonian(Lx, Ly, t=1.0; t_AB=t, t_AC=t, cutoff=nothing, maxdim=nothing,
+                       layout=:binary) -> TBHamiltonian
 
 Build a dice (T3) tight-binding Hamiltonian as a `TBHamiltonian`.
 
@@ -279,12 +309,14 @@ function dice_hamiltonian(Lx::Integer, Ly::Integer, t::Number = 1.0;
                            t_AB::Number = t,
                            t_AC::Number = t,
                            cutoff::Union{Nothing,Real} = nothing,
-                           maxdim::Union{Nothing,Integer} = nothing)
+                           maxdim::Union{Nothing,Integer} = nothing,
+                           layout = :binary)
     # intra-cell A-B only (t_AB); B(r), C(r) → A(r + (1, 0)) and A(r + (0, 1)) with t_AB,
     # t_AC, and C(r) → A(r + (1, 1)) with t_AC
     scale = 4.5 * max(abs(t_AB), abs(t_AC))
     return _sublattice_automaton(Lx, Ly, 3, "Dice", _aut_dice_terms(t_AB, t_AC);
-                                 cutoff, maxdim, scale, real = _aut_real_by_type(t_AB, t_AC))
+                                 cutoff, maxdim, scale, real = _aut_real_by_type(t_AB, t_AC),
+                                 layout, fname = "dice_hamiltonian")
 end
 
 
@@ -293,7 +325,8 @@ end
 # ============================================================
 
 """
-    ssh_sublattice_hamiltonian(L, t=1.0, d=0.0; cutoff=nothing, maxdim=nothing) -> TBHamiltonian
+    ssh_sublattice_hamiltonian(L, t=1.0, d=0.0; cutoff=nothing, maxdim=nothing,
+                       layout=:binary) -> TBHamiltonian
 
 Build an SSH (Su-Schrieffer-Heeger) tight-binding Hamiltonian with an explicit
 2-component sublattice index, as a `TBHamiltonian`.
@@ -318,14 +351,18 @@ the binary-increment wrap-around), consistent with all other QTT Hamiltonians.
 The MPO is an exact carry automaton (`ComplexF64`): no bond is lost at any L. A `cutoff`
 given explicitly truncates it afterwards (with `maxdim`), the value used as given (a warning
 when it is large enough to drop single bonds, see "Large systems" in
-[`get_Hamiltonian`](@ref)).
+[`get_Hamiltonian`](@ref)). `layout = :auto` or `:chain` returns it in the chain layout
+(see the Site Layouts page); `:binary` is the default.
 """
 function ssh_sublattice_hamiltonian(L::Integer, t::Number = 1.0, d::Number = 0.0;
                                     cutoff::Union{Nothing,Real} = nothing,
-                                    maxdim::Union{Nothing,Integer} = nothing)
+                                    maxdim::Union{Nothing,Integer} = nothing,
+                                    layout = :binary)
     cut = cutoff === nothing ? nothing :
           _mpo_cutoff(cutoff, 2 * 2.0^L, "ssh_sublattice_hamiltonian"; keyword="cutoff")
-    return _ssh_sublattice_hamiltonian(L, t, d; cutoff=cut, maxdim=maxdim)
+    H = _ssh_sublattice_hamiltonian(L, t, d; cutoff=cut, maxdim=maxdim)
+    # `layout = :auto` or `:chain`: the chain layout (the sublattice site after the bits)
+    return _builder_layout(H, layout, "ssh_sublattice_hamiltonian")
 end
 
 # ssh_sublattice_hamiltonian with a resolved cutoff (`nothing`: exact; get_Hamiltonian

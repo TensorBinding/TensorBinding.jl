@@ -181,7 +181,7 @@ end
 """
     bilayer_hamiltonian(lattice, Lx, Ly;
         stacking=:AA, t_intra=1.0, t_inter=0.3, sublattice=false,
-        cutoff=1e-8, maxdim=200) -> TBHamiltonian
+        cutoff=1e-8, maxdim=200, layout=:binary) -> TBHamiltonian
 
 Build a bilayer tight-binding Hamiltonian as a `TBHamiltonian`.
 
@@ -202,6 +202,8 @@ Build a bilayer tight-binding Hamiltonian as a `TBHamiltonian`.
                  (`honeycomb_sublattice_hamiltonian`); `:honeycomb` only
 - `cutoff`     : MPO truncation cutoff
 - `maxdim`     : maximum bond dimension of the final MPO
+- `layout`     : the site layout of the result, `:binary` (the default), `:auto`, `:antimirror`
+                 or `:chain`, converted with [`to_layout`](@ref)
 
 The assembled Hamiltonian is
 
@@ -224,6 +226,7 @@ function bilayer_hamiltonian(
     sublattice::Bool = false,
     cutoff::Real     = 1e-8,
     maxdim::Int      = 200,
+    layout           = :binary,
 )
     L = Lx + Ly
 
@@ -247,8 +250,9 @@ function bilayer_hamiltonian(
 
         H_total = +(H_intra, H_inter; cutoff=cutoff)
         ITensorMPS.truncate!(H_total; maxdim=maxdim, cutoff=cutoff)
-        return TBHamiltonian(; L, N=2^L, sites=ext_sites, mpo=H_total, geometry=geom,
-                             geometry_uc=geom_uc, layer_s, sublattice_s=sub_s, Lx)
+        H = TBHamiltonian(; L, N=2^L, sites=ext_sites, mpo=H_total, geometry=geom,
+                          geometry_uc=geom_uc, layer_s, sublattice_s=sub_s, Lx)
+        return _builder_layout(H, layout, "the layered lattice builder")
     end
 
     # Layer encoded as a Qubit site (dim=2) so the full ext_sites vector
@@ -273,7 +277,8 @@ function bilayer_hamiltonian(
     H_total = +(H_intra, H_inter; cutoff=cutoff)
     ITensorMPS.truncate!(H_total; maxdim=maxdim, cutoff=cutoff)
     # scale left at 0.0 → lazy DMRG estimation on first KPM_Tn call
-    return TBHamiltonian(; L, N=2^L, sites=ext_sites, mpo=H_total, layer_s, Lx)
+    H = TBHamiltonian(; L, N=2^L, sites=ext_sites, mpo=H_total, layer_s, Lx)
+    return _builder_layout(H, layout, "the layered lattice builder")
 end
 
 
@@ -284,7 +289,7 @@ end
 """
     multilayer_hamiltonian(lattice, Lx, Ly, n_layers;
         stacking=:AA, t_intra=1.0, t_inter=0.3, sublattice=false,
-        cutoff=1e-8, maxdim=200) -> TBHamiltonian
+        cutoff=1e-8, maxdim=200, layout=:binary) -> TBHamiltonian
 
 Generalisation of `bilayer_hamiltonian` to `n_layers` layers.
 The same `stacking` and `t_inter` are used for every adjacent pair.
@@ -301,6 +306,7 @@ function multilayer_hamiltonian(
     sublattice::Bool = false,
     cutoff::Real     = 1e-8,
     maxdim::Int      = 200,
+    layout           = :binary,
 )
     n_layers ≥ 2 || error("Need at least 2 layers; got $n_layers.")
     L = Lx + Ly
@@ -326,8 +332,9 @@ function multilayer_hamiltonian(
 
         H_total = +(H_intra, H_inter; cutoff=cutoff)
         ITensorMPS.truncate!(H_total; maxdim=maxdim, cutoff=cutoff)
-        return TBHamiltonian(; L, N=2^L, sites=ext_sites, mpo=H_total, geometry=geom,
-                             geometry_uc=geom_uc, layer_s, sublattice_s=sub_s, Lx)
+        H = TBHamiltonian(; L, N=2^L, sites=ext_sites, mpo=H_total, geometry=geom,
+                          geometry_uc=geom_uc, layer_s, sublattice_s=sub_s, Lx)
+        return _builder_layout(H, layout, "the layered lattice builder")
     end
 
     layer_s   = Index(n_layers, "Layer")
@@ -351,5 +358,6 @@ function multilayer_hamiltonian(
     H_total = +(H_intra, H_inter; cutoff=cutoff)
     ITensorMPS.truncate!(H_total; maxdim=maxdim, cutoff=cutoff)
     # scale left at 0.0 → lazy DMRG estimation on first KPM_Tn call
-    return TBHamiltonian(; L, N=2^L, sites=ext_sites, mpo=H_total, layer_s, Lx)
+    H = TBHamiltonian(; L, N=2^L, sites=ext_sites, mpo=H_total, layer_s, Lx)
+    return _builder_layout(H, layout, "the layered lattice builder")
 end

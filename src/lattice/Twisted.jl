@@ -46,7 +46,7 @@ end
 """
     twisted_multilayer_hamiltonian(lattice, Lx, Ly, angles_deg;
         t_intra=1.0, t_inter=0.3, α_decay=1/16.0,
-        tol=1e-6, cutoff=1e-8, maxdim=200) -> TBHamiltonian
+        tol=1e-6, cutoff=1e-8, maxdim=200, layout=:binary) -> TBHamiltonian
 
 Build a twisted multilayer tight-binding Hamiltonian as a `TBHamiltonian`.
 
@@ -76,6 +76,8 @@ which is Hermitian: V_{lk}(i,j) = conj(V_{kl}(j,i)), i.e. V_{lk} = V_{kl}†, fo
 - `tol`      : QTCI tolerance passed to `hopping2MPO`
 - `cutoff`   : MPO truncation cutoff used throughout assembly
 - `maxdim`   : maximum bond dimension of the final MPO
+- `layout`   : the site layout of the result, `:binary` (the default), `:auto`, `:antimirror`
+               or `:chain`, converted with [`to_layout`](@ref)
 
 Returns a `TBHamiltonian` with `H.sites = [layer_s; pos_sites]`, the layer index in
 `H.layer_s` (`H.aux_side = :pre`), `H.Lx = Lx` and `H.scale = 0.0`, so the spectral
@@ -90,6 +92,7 @@ function twisted_multilayer_hamiltonian(
     tol::Real       = 1e-6,
     cutoff::Real    = 1e-8,
     maxdim::Int     = 200,
+    layout          = :binary,
 )
     n_layers = length(angles_deg)
     n_layers ≥ 2 || error("Need at least 2 layers; got $n_layers.")
@@ -133,14 +136,15 @@ function twisted_multilayer_hamiltonian(
     H_total = +(H_intra, H_inter; cutoff=cutoff)
     ITensorMPS.truncate!(H_total; maxdim=maxdim, cutoff=cutoff)
     # scale left at 0.0 → lazy DMRG estimation on first KPM_Tn call
-    return TBHamiltonian(; L, N=2^L, sites=ext_sites, mpo=H_total, layer_s, Lx)
+    H = TBHamiltonian(; L, N=2^L, sites=ext_sites, mpo=H_total, layer_s, Lx)
+    return _builder_layout(H, layout, "twisted_multilayer_hamiltonian")
 end
 
 
 """
     twisted_bilayer_hamiltonian(lattice, Lx, Ly, θ_deg;
         t_intra=1.0, t_inter=0.3, α_decay=1/16.0,
-        tol=1e-6, cutoff=1e-8, maxdim=200) -> TBHamiltonian
+        tol=1e-6, cutoff=1e-8, maxdim=200, layout=:binary) -> TBHamiltonian
 
 Convenience wrapper: two layers, layer 1 at 0° and layer 2 at `θ_deg`.
 Equivalent to `twisted_multilayer_hamiltonian(lattice, Lx, Ly, [0.0, θ_deg]; …)`.
@@ -153,10 +157,11 @@ function twisted_bilayer_hamiltonian(
     tol::Real       = 1e-6,
     cutoff::Real    = 1e-8,
     maxdim::Int     = 200,
+    layout          = :binary,
 )
     return twisted_multilayer_hamiltonian(
         lattice, Lx, Ly, [0.0, Float64(θ_deg)];
         t_intra=t_intra, t_inter=t_inter, α_decay=α_decay,
-        tol=tol, cutoff=cutoff, maxdim=maxdim,
+        tol=tol, cutoff=cutoff, maxdim=maxdim, layout=layout,
     )
 end

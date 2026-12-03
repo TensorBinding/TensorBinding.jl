@@ -177,25 +177,36 @@ function _native_sublattice_hamiltonian(lattice::Symbol, Lx::Integer, Ly::Intege
                                         tag::AbstractString = _native_sublattice_tag(lattice),
                                         pos_sites = nothing)
     B = _lattice_bonds(lattice, t; t2)
-    L = Lx + Ly
-    # the position qubits (y bits, then x bits, most significant first), given or new
-    pos = pos_sites === nothing ? siteinds("Qubit", L) : collect(Index, pos_sites)
-    sub_s = Index(B.n_sub, tag)
-    lay = AntiMirrorLayout(Index[pos; sub_s], Lx, Index[sub_s]; aux_names = [:sublattice])
     # The exact carry automaton of the bond list (lattice/automata.jl) in the layout's digit
-    # order: y bits most significant first, the sublattice digit, x bits least significant
-    # first (lay.sites). Exact and minimal, as the binary builders; a cutoff or maxdim given
-    # explicitly truncates it.
-    digits = Tuple{Int,Int}[[(2, j) for j in Ly-1:-1:0]; [(0, 0)]; [(1, j) for j in 0:Lx-1]]
-    W = _automaton_mpo(lay.sites, digits, [Lx, Ly], _aut_sublattice_terms(B.n_sub, B.intra, B.bonds);
-                       periodic = _layout_boundary(boundary) === :torus,
-                       real = _aut_real_by_type(t, t2))
+    # order, as the multi-atom builders build it with layout = :antimirror
+    # (_sublattice_automaton): y bits most significant first, the sublattice site, x bits
+    # least significant first. A cutoff or maxdim given explicitly truncates it.
     cut = cutoff === nothing ? nothing :
           _mpo_cutoff(cutoff, B.n_sub * 2.0^max(Lx, Ly), "the native lattice builder";
                       keyword = "cutoff")
-    _aut_truncated(W; cutoff = cut, maxdim)
-    return TBHamiltonian(; L, N = 2^L, sites = lay.sites, mpo = W, scale = B.scale,
-                         sublattice_s = sub_s, aux_side = :post, Lx, layout = lay)
+    return _sublattice_automaton(Lx, Ly, B.n_sub, tag, _aut_sublattice_terms(B.n_sub, B.intra, B.bonds);
+                                 cutoff = cut, maxdim, scale = B.scale,
+                                 periodic = _layout_boundary(boundary) === :torus,
+                                 real = _aut_real_by_type(t, t2), layout = :antimirror,
+                                 pos_sites, fname = "the native lattice builder")
+end
+
+# The `layout` keyword of the lattice builders: `:binary` (the default) keeps the build;
+# `:auto`, `:chain` or `:antimirror` converts it with `to_layout` (the multi-atom builders
+# build the anti-mirror layout natively instead, through _sublattice_automaton). A layout
+# object belongs to the sites of an existing Hamiltonian and is refused, as in get_Hamiltonian.
+function _builder_layout_target(layout, fname::AbstractString)
+    (layout === :binary || layout isa BinaryLayout) && return :binary
+    layout in (:auto, :chain, :antimirror) && return layout
+    layout isa AbstractSiteLayout &&
+        throw(ArgumentError("$fname: pass layout = :antimirror or :chain; a layout object belongs " *
+                            "to the sites of an existing Hamiltonian (use to_layout for one)"))
+    throw(ArgumentError("$fname: unknown layout $(repr(layout)); use :binary, :auto, :chain or :antimirror"))
+end
+
+function _builder_layout(H::TBHamiltonian, layout, fname::AbstractString)
+    target = _builder_layout_target(layout, fname)
+    return target === :binary ? H : to_layout(H, target)
 end
 
 # The tags of the binary builders' sublattice index.

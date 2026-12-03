@@ -29,6 +29,11 @@ lighter than one fused site of all the factors. Fusing remains available
   default), `:auto`, `:chain` or `:antimirror`. The multi-atom lattices (honeycomb, kagome,
   Lieb, dice) are built natively in the anti-mirror layout, as exact automata of their bond
   lists; the other models are converted from their binary build.
+- The lattice builders take the same keyword: the multi-atom builders
+  (`kagome_hamiltonian`, `honeycomb_sublattice_hamiltonian`, …) build natively, with any
+  amplitudes; `ssh_sublattice_hamiltonian` returns the chain layout; the stacked lattices
+  (`bilayer_hamiltonian`, `twisted_multilayer_hamiltonian`, …) are converted. A layout
+  object is refused: it belongs to the sites of an existing Hamiltonian.
 - [`to_layout`](@ref) converts a Hamiltonian (`to_layout(H, :auto)`), or an operator or a
   state between the layouts of two Hamiltonians (`to_layout(W, from, to)`), exactly up to
   its cutoff. [`site_layout`](@ref) returns the layout of `H`.

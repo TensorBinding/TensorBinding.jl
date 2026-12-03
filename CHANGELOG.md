@@ -60,7 +60,12 @@ bugs without breaking the API.
   the exact carry automaton of their bond list in the layout's digit order (every hop a
   product of per-axis shifts, `axis_shift_mpo`; no row-break mask, minimal bond dimension,
   every element kept at any size); the other geometries are converted from their binary
-  build, which is exact too (see "Changed results"). The model mutators work in the
+  build, which is exact too (see "Changed results"). The lattice builders take the same
+  `layout` keyword: the multi-atom builders (`kagome_hamiltonian`, `lieb_hamiltonian`,
+  `honeycomb_sublattice_hamiltonian`, `honeycomb_nnn_hamiltonian`, `dice_hamiltonian`, any
+  amplitudes) build natively, the SSH chain in the chain layout, and the stacked lattices
+  (`bilayer_hamiltonian`, `multilayer_hamiltonian`, `twisted_bilayer_hamiltonian`,
+  `twisted_multilayer_hamiltonian`) are converted. The model mutators work in the
   anti-mirror layout: `add_onsite!`, `add_spin!` and `add_superconductivity!` (the new
   factor at the centre in canonical order, exactly; fused with the others only in a layout
   built with `fuse = true`), `add_zeeman!`, `add_soc!`,

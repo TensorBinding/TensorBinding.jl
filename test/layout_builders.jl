@@ -4,7 +4,7 @@
 # the public mutators dispatch to the layout versions; the direct sublattice builders set Lx.
 module LayoutBuildersTests
 
-using TensorBinding, ITensors, ITensorMPS, Test, LinearAlgebra
+using TensorBinding, ITensors, ITensorMPS, Test, LinearAlgebra, Random
 const TB = TensorBinding
 using TensorBinding: get_Hamiltonian, add_onsite!, add_spin!, add_zeeman!, add_soc!,
                      add_superconductivity!, add_hopping!, add_hopping_2D!
@@ -144,6 +144,44 @@ end
     # the masks are exact; M·H·M is two truncated products at cutoff 1e-14 (the policy's 1e-5)
     @test TB._label_matrix(Ml) ≈ TB._label_matrix(Mb) atol = 1e-5
     @test norm(TB._label_matrix(Mb) - TB._label_matrix(Hb)) > 0.1      # the mask does act
+end
+
+@testset "the layout keyword of the lattice builders" begin
+    # the multi-atom builders: native in the anti-mirror layout (the automaton in its digit
+    # order), anisotropic amplitudes included; the sublattice site alone at the centre
+    for (Hb, Hl) in (
+            (TB.kagome_hamiltonian(3, 2; t_AB = 1.0, t_AC = 0.7, t_BC = 0.4),
+             TB.kagome_hamiltonian(3, 2; t_AB = 1.0, t_AC = 0.7, t_BC = 0.4, layout = :auto)),
+            (TB.lieb_hamiltonian(2, 3; t_AB = 0.9, t_AC = 1.1),
+             TB.lieb_hamiltonian(2, 3; t_AB = 0.9, t_AC = 1.1, layout = :antimirror)),
+            (TB.honeycomb_sublattice_hamiltonian(3, 2, 0.8 + 0.3im),
+             TB.honeycomb_sublattice_hamiltonian(3, 2, 0.8 + 0.3im; layout = :auto)),
+            (TB.honeycomb_nnn_hamiltonian(2, 3, 1.0, 0.2),
+             TB.honeycomb_nnn_hamiltonian(2, 3, 1.0, 0.2; layout = :auto)),
+            (TB.dice_hamiltonian(3, 2; t_AB = 1.0, t_AC = 0.6),
+             TB.dice_hamiltonian(3, 2; t_AB = 1.0, t_AC = 0.6, layout = :auto)))
+        @test TB.site_layout(Hl) isa TB.AntiMirrorLayout && Hl.Lx == Hb.Lx
+        @test Hl.sites[Hl.L - Hl.Lx + 1] == Hl.aux.own.sublattice
+        @test isclose(labmat(Hl), labmat(Hb); tol = 1e-12)
+        @test eltype(Hl.mpo[1]) == eltype(Hb.mpo[1])
+    end
+    # the SSH chain in the chain layout; the stacked lattices converted
+    Hs = TB.ssh_sublattice_hamiltonian(4, 1.0, 0.3; layout = :auto)
+    @test TB.site_layout(Hs) === TB.ChainLayout()
+    @test isclose(labmat(Hs), labmat(TB.ssh_sublattice_hamiltonian(4, 1.0, 0.3)); tol = 1e-12)
+    Bl = TB.bilayer_hamiltonian(:honeycomb, 2, 3; sublattice = true, layout = :auto)
+    @test TB.site_layout(Bl) isa TB.AntiMirrorLayout
+    @test isclose(labmat(Bl), labmat(TB.bilayer_hamiltonian(:honeycomb, 2, 3; sublattice = true)))
+    # (the interlayer term is a QTCI build with random pivots: the same seed for both)
+    Random.seed!(11); Tl = TB.twisted_bilayer_hamiltonian(:square, 2, 2, 5.0; layout = :antimirror)
+    Random.seed!(11); Tb = TB.twisted_bilayer_hamiltonian(:square, 2, 2, 5.0)
+    @test TB.site_layout(Tl) isa TB.AntiMirrorLayout
+    # converted by swaps at a relative weight of 1e-16: ~1e-8 in norm on this QTCI term
+    @test isclose(labmat(Tl), labmat(Tb); tol = 1e-6)
+    # a layout object belongs to the sites of an existing Hamiltonian; an unknown name errors
+    Hb = TB.kagome_hamiltonian(2, 2)
+    @test_throws ArgumentError TB.kagome_hamiltonian(2, 2; layout = TB.AntiMirrorLayout(Hb))
+    @test_throws ArgumentError TB.kagome_hamiltonian(2, 2; layout = :mirror)
 end
 
 end # testset
