@@ -31,8 +31,10 @@
 #   - the preset builders ignore the Qubit sites that get_Hamiltonian draws for them;
 #   - the multi-atom lattices ignore every keyword but Lx, Ly (and ref_sites, which
 #     replaces their position qubits); "ssh_sublattice" ignores them all but ref_sites;
-#   - MODEL_REGISTRY keyword defaults that differ from the builders' own (e.g.
-#     "qc2dsquare" tol_quantics=1e-9, maxbonddim_quantics=250) stay: they set the MPOs.
+#   - the presets, the multi-atom lattices, "ssh_sublattice" and "chain_1d" are exact carry
+#     automata (lattice/automata.jl): get_Hamiltonian truncates them only when `tol` is
+#     given (then with `maxdim`), and the registry passes no QTCI keywords (the builders
+#     still accept tol_quantics/maxbonddim_quantics, ignore them, and warn when given).
 
 # ============================================================
 # 1. Parameter helpers
@@ -175,7 +177,7 @@ function _preset_params(name::AbstractString, params, kwargs)
 end
 
 function _build_preset(geometry, params, L, N, sites;
-                       scale=nothing, tol=nothing, maxdim=15,
+                       scale=nothing, tol=nothing, maxdim=nothing,
                        ref_sites::Union{Nothing,Vector{<:Index}}=nothing,
                        kwargs...)
     # Route through build_hamiltonian, which reads MODEL_REGISTRY; params (a scalar,
@@ -193,7 +195,9 @@ function _build_preset(geometry, params, L, N, sites;
         kw_filtered = Dict(k => v for (k, v) in kwargs if k ∉ (:Lx, :Ly))
         build_hamiltonian(geometry, Lx, Ly; mparam_dict, kw_filtered...)
     end
-    ITensorMPS.truncate!(mpo; maxdim=maxdim, cutoff=_mpo_cutoff(tol, Dcut, "get_Hamiltonian"))
+    # every preset is an exact carry automaton: an explicit tol or maxdim truncates it, the
+    # value used as given; otherwise it stays exact
+    _truncate_exact!(mpo, tol, maxdim, Dcut)
     # The model builders (HAAH, HSSH, …) create their own site indices internally,
     # so we extract the actual sites from the MPO rather than using the ones
     # created by get_Hamiltonian (which would be a different set).
@@ -214,13 +218,17 @@ end
 # The 2D multi-atom lattices: the builder `entry.builder(Lx, Ly, params...)` with the
 # parameters of `entry.defaults` in order, the geometry from `entry.positions`.
 function _build_sublattice(entry::ModelEntry, params, L;
-                           scale=nothing, tol=nothing, maxdim=200, ref_sites=nothing, kwargs...)
+                           scale=nothing, tol=nothing, maxdim=nothing, ref_sites=nothing, kwargs...)
     Lx = get(kwargs, :Lx, L ÷ 2)
     Ly = get(kwargs, :Ly, L - Lx)
     args = Tuple(_param(params, k, v; scalar = k === :t) for (k, v) in pairs(entry.defaults))
-    cut  = _mpo_cutoff(tol, entry.n_sub * 2.0^max(Lx, Ly), "get_Hamiltonian")   # 2D: the longer side (_cutoff_dim)
+    # the builders are exact carry automata: an explicit tol (the cutoff) or maxdim (the
+    # cap) truncates the result; otherwise it stays exact
+    cut  = tol === nothing ? nothing :
+           _mpo_cutoff(tol, entry.n_sub * 2.0^max(Lx, Ly), "get_Hamiltonian")   # 2D: the longer side (_cutoff_dim)
 
-    H  = getfield(@__MODULE__, entry.builder)(Lx, Ly, args...; cutoff=cut, maxdim=maxdim)
+    H  = getfield(@__MODULE__, entry.builder)(Lx, Ly, args...; cutoff=cut,
+                                               maxdim=maxdim)
     rs = getfield(@__MODULE__, entry.positions)(Lx, Ly)
     H.geometry = let m = rs; i -> m[i, :]; end
 
@@ -240,12 +248,13 @@ function _build_sublattice(entry::ModelEntry, params, L;
 end
 
 # SSH chain with an explicit sublattice index: `t` (or the single number) and `d`.
-function _build_ssh_sublattice(params, L; scale=nothing, tol=nothing, maxdim=15,
+function _build_ssh_sublattice(params, L; scale=nothing, tol=nothing, maxdim=nothing,
                                ref_sites=nothing)
     t = _param(params, :t, 1.0; scalar=true)
     d = _param(params, :d, 0.0)
     H = _ssh_sublattice_hamiltonian(L, t, d;
-                                    cutoff=_mpo_cutoff(tol, 2 * 2.0^L, "get_Hamiltonian"),
+                                    cutoff=tol === nothing ? nothing :
+                                           _mpo_cutoff(tol, 2 * 2.0^L, "get_Hamiltonian"),
                                     maxdim=maxdim)
     isnothing(scale) || (H.scale = Float64(scale))
     ref_sites === nothing || _replace_pos_sites!(H, ref_sites, "ssh_sublattice")
@@ -424,17 +433,17 @@ const _MODEL_ENTRIES = ModelEntry[
                build=_projected_build(_build_kbonacci, "KBonacciPositionSpace"),
                auto=:dmrg, resizable=false),
     _preset("uniform", :HUniform, 1, [:t],
-            (; v=1e-6, tol_quantics=1e-8, maxbonddim_quantics=10, nn=1);
+            (; v=0.0, nn=1);
             geometry=_chain_rule, legacy_scale=_t_scale(2.5),
             rowsum=(params, kwargs) -> (p = _preset_params("uniform", params, kwargs);
                                         2 * abs(p[:t]) + abs(p[:v]))),
-    _preset("ssh", :HSSH, 1, [:t, :d], (; tol_quantics=1e-8, maxbonddim_quantics=10, nn=1);
+    _preset("ssh", :HSSH, 1, [:t, :d], (; nn=1);
             geometry=_chain_rule, legacy_scale=_t_scale(2.5),
             rowsum=(params, kwargs) -> _ssh_rowsum(_preset_params("ssh", params, kwargs))),
     ModelEntry("ssh_sublattice"; kind=:sublattice, dim=1, n_sub=2, params=[:t, :d],
                defaults=(; t=1.0, d=0.0), builder=:ssh_sublattice_hamiltonian,
                build=(params, L, N, sites; ref_sites=nothing, scale=nothing, tol=nothing,
-                      maxdim=15, kwargs...) ->
+                      maxdim=nothing, kwargs...) ->
                    _build_ssh_sublattice(params, L; scale, tol, maxdim, ref_sites),
                auto=:small,
                rowsum=(params, kwargs) -> (t = _param(params, :t, 1.0; scalar=true);
@@ -442,38 +451,37 @@ const _MODEL_ENTRIES = ModelEntry[
                                            abs(t + d) + abs(t - d)),
                resizable=true),
     _preset("aah", :HAAH, 1, [:V, :phi, :t],
-            (; b=(1+sqrt(5))/2, tol_quantics=1e-8, maxbonddim_quantics=50);
+            (; b=(1+sqrt(5))/2);
             geometry=_chain_rule, legacy_scale=_aah_legacy_scale,
             rowsum=(params, kwargs) -> (p = _preset_params("aah", params, kwargs);
                                         2 * abs(p[:t]) + abs(p[:V]))),
     _preset("square_2d", :HUniform2Dsquare, 2, [:t],
-            (; tol_quantics=1e-8, maxbonddim_quantics=10, cutoff=1e-10);
+            NamedTuple();
             geometry=_square_geometry, legacy_scale=_t_scale(4.4),
             rowsum=_bonds("square_2d", 4)),
     _preset("hex_2d", :HUniform2Dhex, 2, [:t],
-            (; tol_quantics=1e-8, maxbonddim_quantics=10, cutoff=1e-10);
+            NamedTuple();
             geometry=_hex_geometry, legacy_scale=_t_scale(4.0),
             rowsum=_bonds("hex_2d", 3)),
     _preset("triangular_2d", :HUniform2Dtri, 2, [:t],
-            (; tol_quantics=1e-8, maxbonddim_quantics=10, cutoff=1e-10);
+            NamedTuple();
             geometry=_tri_geometry, legacy_scale=_t_scale(7.0),
             rowsum=_bonds("triangular_2d", 6)),
     _preset("triangular_bravais", :HUniform2Dtri_bravais, 2, [:t],
-            (; tol_quantics=1e-8, maxbonddim_quantics=10, cutoff=1e-10);
+            NamedTuple();
             geometry=_tri_bravais_geometry, legacy_scale=_t_scale(7.0),
             rowsum=_bonds("triangular_bravais", 6)),
     _preset("chern8", :HChern8, 2, [:V, :t],
-            (; tol_quantics=1e-8, maxbonddim_quantics=10, cutoff=1e-10);
+            NamedTuple();
             geometry=nothing, auto=:geometry,
             rowsum=(params, kwargs) -> _chern8_rowsum(_preset_params("chern8", params, kwargs))),
     _preset("chernhex", :H2DChernhex, 2, [:t, :t2, :ms],
-            (; uniformhaldane=false, uniformsemenoff=false,
-               tol_quantics=1e-8, maxbonddim_quantics=10, cutoff=1e-10);
+            (; uniformhaldane=false, uniformsemenoff=false);
             geometry=nothing, legacy_scale=_chernhex_scale, default_rule=:formula,
             auto=:geometry,
             rowsum=(params, kwargs) -> _chernhex_rowsum(_preset_params("chernhex", params, kwargs))),
     _preset("qc2dsquare", :HQC2Dsquare, 2, [:t],
-            (; tol_quantics=1e-9, maxbonddim_quantics=250, cutoff=1e-10);
+            NamedTuple();
             geometry=nothing, auto=:geometry,
             rowsum=(params, kwargs) -> _qc2dsquare_rowsum(_preset_params("qc2dsquare", params, kwargs))),
     # Multi-atom cells: 4 bonds per site at most (kagome, Lieb), 6 at the dice hub,

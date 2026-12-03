@@ -9,8 +9,8 @@
 #
 # Main entry points: hopping2MPO, kinetic_1d_nn, kineticNNN.
 #
-# Depends on: Utils (shift_pair_mpos, shift_hopping_mpo, custom_mpo, fused_mpo), MPOTools
-# (_default_mpo_cutoff).
+# Depends on: Utils (shift_hopping_mpo, custom_mpo, fused_mpo), MPOTools
+# (_default_mpo_cutoff), lattice/automata.jl (kinetic_1d_nn).
 # The 2D kinetic builders are in lattice/hopping2d.jl.
 
 # ============================================================
@@ -30,15 +30,16 @@ Build the nearest-neighbour hopping MPO for a 1D chain of 2^L sites
 in the quantics binary representation. Hopping amplitude = 1; scale by
 multiplying the result. The default `boundary=:open` preserves the package's
 open-chain convention; `boundary=:periodic` adds the wrap-around bond. `bc`
-(e.g. `:pbc`), when given, overrides `boundary`.
+(e.g. `:pbc`), when given, overrides `boundary`. An exact carry automaton
+(lattice/automata.jl), Float64, bond dimension at most 3 at any L.
 """
 function kinetic_1d_nn(L, sites; boundary::Symbol=:open, bc=nothing)
     @assert L == length(sites) "L must equal length(sites)"
     bc === nothing || (boundary = Symbol(bc))
-    K, Kdag = shift_pair_mpos(sites, 1; cyclic=_tb_periodic_boundary(boundary))
-    # 1e-12 up to L = 36, 0.1/2^L above: the fixed 1e-12 dropped the bond across the
-    # middle of the chain at L = 39 (one direction) and 40 (see _default_mpo_cutoff)
-    return +(K, Kdag; cutoff=min(1e-12, _default_mpo_cutoff(2.0^L)))
+    # Until v0.2.2: K + K† summed at min(1e-12, 0.1/2^L), which kept every bond only
+    # because the size-aware cutoff did (a fixed 1e-12 lost the middle bond from L = 39).
+    return _automaton_mpo(sites, _chain_layout(L), [L], _aut_chain_terms(1.0);
+                          periodic = _tb_periodic_boundary(boundary))
 end
 
 

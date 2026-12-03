@@ -346,7 +346,7 @@ end
 # ============================================================
 
 """
-    get_Hamiltonian(geometry, params; L, scale=nothing, tol=nothing, maxdim=15,
+    get_Hamiltonian(geometry, params; L, scale=nothing, tol=nothing, maxdim=nothing,
                     ref_sites=nothing, kwargs...) -> TBHamiltonian
 
 Build a `TBHamiltonian` from a named geometry and model parameters.
@@ -380,13 +380,14 @@ Preset models (routed through [`build_hamiltonian`](@ref) and `MODEL_REGISTRY`)
 -------------------------------------------------------------------------------
 `params` is a `Number` (taken as the first required parameter), a NamedTuple or a
 Dict; entries beyond the required ones are passed to the builder as keywords, over
-the `MODEL_REGISTRY` defaults (which also set `tol_quantics`, `maxbonddim_quantics`
-and, in 2D, `cutoff`). Extra kwargs: `Lx`, `Ly` (2D only), `mparams` (a
+the `MODEL_REGISTRY` defaults. Every preset is an exact carry automaton; the keywords
+`tol_quantics` and `maxbonddim_quantics` of the former QTCI builds are accepted and
+ignored (with a warning). Extra kwargs: `Lx`, `Ly` (2D only), `mparams` (a
 `"key=value, …"` string that `params` overrides) and `ref_sites`.
 
 | `geometry`             | builder                 | dim | required `params` | optional `params` (default) |
 |------------------------|-------------------------|-----|-------------------|-----------------------------|
-| `"uniform"`            | `HUniform`              | 1D  | `t`               | `v=1e-6`, `nn=1`            |
+| `"uniform"`            | `HUniform`              | 1D  | `t`               | `v=0`, `nn=1`               |
 | `"ssh"`                | `HSSH`                  | 1D  | `t`, `d`          | `nn=1`                      |
 | `"aah"`                | `HAAH`                  | 1D  | `V`, `phi`, `t`   | `b=(1+√5)/2`                |
 | `"square_2d"`          | `HUniform2Dsquare`      | 2D  | `t`               |                             |
@@ -428,17 +429,21 @@ Common keyword arguments
                 (dense spectrum of the model at a small size), `:geometry`
                 (row-sum bound) or `:dmrg` (DMRG spectral bounds of `H`, which also
                 set `center`)
-- `tol`       : relative truncation cutoff of the built MPO; by default
-                `min(1e-8, 0.1/D)`, D the dimension of the site space, which is `1e-8`
-                (as up to v0.2.0) up to D = 2^23 (see "Large systems" below); the
-                projected spaces keep `1e-8`. For `"custom"` and `"haldane"` a given `tol`
-                is also the QTCI tolerance (default `1e-8`). The preset models take their
-                QTCI tolerance from `MODEL_REGISTRY` (`tol_quantics`: `1e-8`, `1e-9`
-                for `"qc2dsquare"`), which `params`/`mparams` override
-- `maxdim`    : maximum MPO bond dimension after construction (default `15`). It can
-                bind: `"qc2dsquare"` needs bond dimension 16 at `L = 8` and 17 at
-                `L = 10`, where the default truncates its MPO (relative error 1.4e-3
-                and 1.1e-2); pass a larger `maxdim` for such models
+- `tol`       : relative truncation cutoff of the built MPO. `"chain_1d"`, the preset
+                models, the multi-atom lattices and `"ssh_sublattice"` are exact carry
+                automata (every matrix element kept at any size, bond dimensions
+                minimal): `tol = nothing` (the default) keeps them exact, except `"chern8"`
+                and `"qc2dsquare"`, which their builders compress at the size-aware cutoff
+                `min(1e-8, 0.1/2^max(Lx, Ly))` (their exact χ reaches 57 and ~100); a given
+                `tol` truncates them, the value used as given (capped only by a given
+                `maxdim`). For `"custom"` and `"haldane"` the default is
+                `min(1e-8, 0.1/D)`, D the dimension of the site space (see "Large systems"
+                below), and a given `tol` is also the QTCI tolerance (default `1e-8`); the
+                projected spaces keep `1e-8`
+- `maxdim`    : maximum MPO bond dimension of a truncated MPO. By default (`nothing`)
+                15 for the models built with a truncation; the exact automata are
+                truncated only when `tol` (the cutoff, no cap) or `maxdim` (the cap) is
+                given
 - `ref_sites` : the `L` position qubits to build on (default `nothing`): they replace the
                 MPO's position site indices, so that Hamiltonians built with the
                 same `ref_sites` share `Index` objects; the multi-atom lattices keep
@@ -464,6 +469,12 @@ spaces. The centre is 0 except for the projected spaces.
 
 Large systems
 -------------
+`"chain_1d"`, the preset models, the multi-atom lattices and `"ssh_sublattice"` are exact
+carry automata and keep every matrix element at any size unless a `tol` is given. What
+follows concerns the models built with a truncation (`"custom"`, `"haldane"`, the
+projected spaces), the term adders (`add_onsite!`, `add_hopping!`, …) and any explicit
+`tol`.
+
 `tol` is relative to the squared norm of the MPO, `‖H‖² = D⟨h²⟩` with D the dimension of
 the site space and `⟨h²⟩` the mean squared norm of a row, so a fixed cutoff drops a term
 carried by a single matrix element once the system is large enough: an element `a`
@@ -513,7 +524,7 @@ function get_Hamiltonian(geometry::String, params;
                          L::Int,
                          scale=nothing,
                          tol=nothing,
-                         maxdim=15,
+                         maxdim=nothing,
                          ref_sites::Union{Nothing,Vector{<:Index}}=nothing,
                          kwargs...)
     entry  = _model_entry(geometry)   # the registry entry (core/ModelRegistry.jl)
@@ -523,15 +534,35 @@ function get_Hamiltonian(geometry::String, params;
     # index-id RNG stream is what it always was).
     projected = entry.kind === :projected
     sites = projected ? nothing : siteinds("Qubit", L)
+    # The exact automata see `maxdim` only when it is given (a cap on the exact MPO); every
+    # other builder, and the scale maker, get the former default 15.
+    md = (maxdim === nothing && !_is_exact_automaton(entry)) ? 15 : maxdim
+    ms = something(maxdim, 15)
     # With a scale method the builder gets a provisional scale, replaced below.
     H = entry.build(params, L, projected ? nothing : 2^L, sites;
-                    scale = method === nothing ? scale : 1.0, tol, maxdim, ref_sites, kwargs...)
+                    scale = method === nothing ? scale : 1.0, tol, maxdim = md, ref_sites,
+                    kwargs...)
     if method !== nothing
-        _apply_scale_method!(H, entry, method, params, L; tol, maxdim, kwargs...)
+        _apply_scale_method!(H, entry, method, params, L; tol, maxdim = ms, kwargs...)
     elseif scale === nothing
-        H.scale = _default_scale(entry, H, params, L; tol, maxdim, kwargs...)
+        H.scale = _default_scale(entry, H, params, L; tol, maxdim = ms, kwargs...)
     end
     return H
+end
+
+# The models built as exact carry automata (lattice/automata.jl): "chain_1d", the presets
+# and the multi-atom lattices (with "ssh_sublattice").
+_is_exact_automaton(entry) = entry.name == "chain_1d" || entry.kind in (:preset, :sublattice)
+
+# get_Hamiltonian's truncation of an exact automaton: none by default; a given `tol` is the
+# cutoff (no cap on the bond dimension: the former cap of 15 put "qc2dsquare" 5e-2 off at
+# 2^8 × 2^8 cells), a given `maxdim` the cap. `D` is the dimension the size-aware cutoff
+# scales with.
+function _truncate_exact!(mpo::MPO, tol, maxdim, D::Real)
+    kw = tol === nothing ? (;) : (; cutoff = _mpo_cutoff(tol, D, "get_Hamiltonian"))
+    maxdim === nothing || (kw = (; kw..., maxdim))
+    isempty(kw) || ITensorMPS.truncate!(mpo; kw...)
+    return mpo
 end
 
 # ============================================================
@@ -541,12 +572,13 @@ end
 function _build_chain_1d(t, L, N, sites;
                          scale=nothing,
                          tol=nothing,
-                         maxdim=15,
+                         maxdim=nothing,
                          boundary::Symbol=:open,
                          bc=nothing)
     bc === nothing || (boundary = Symbol(bc))
     mpo = t * kinetic_1d_nn(L, sites; boundary=boundary)
-    ITensorMPS.truncate!(mpo; maxdim=maxdim, cutoff=_mpo_cutoff(tol, 2.0^L, "get_Hamiltonian"))
+    # exact (a carry automaton); an explicit tol or maxdim truncates it
+    _truncate_exact!(mpo, tol, maxdim, 2.0^L)
     sc  = something(scale, _estimate_scale("chain_1d", t))   # 2.5|t|
     return TBHamiltonian(; L, N, sites, mpo, geometry=_chain_geometry(), scale=sc)
 end
