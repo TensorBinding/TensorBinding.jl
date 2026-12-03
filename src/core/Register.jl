@@ -257,13 +257,13 @@ end
 
 # How `H.spin_s`, `H.nambu_s`, `H.layer_s` and `H.sublattice_s` are treated by getproperty
 # (core/TBSystem.jl):
-#   :allow          read as in v0.2 (the default until the deprecation is switched on);
-#   :warn           a one-time deprecation warning (to be switched on once the tests no
-#                   longer read the fields);
+#   :allow          read as in v0.2, silently;
+#   :warn           a one-time deprecation warning per field (the default since A4, once the
+#                   tests no longer read the fields);
 #   :throw_internal a read made by the package's own source throws, a read from anywhere
 #                   else is allowed: the test of the migration (every internal read goes
 #                   through the register), set by `TB_AUX_READS=throw` in the test harness.
-const _AUX_FIELD_READS = Ref(:allow)
+const _AUX_FIELD_READS = Ref(:warn)
 
 # The package's src and test directories, normalized for comparison with stack-frame file
 # names.

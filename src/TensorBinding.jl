@@ -72,7 +72,7 @@ export fibonacci_ldos_sampling_plan, kspace_sampling_plan, spatial_sampling_plan
 # conversion, label-order readouts and the auxiliary-factor primitives
 export to_layout, site_layout, layout_state, layout_element, layout_diagonal,
        layout_diagonal_mpo, layout_kspace_diagonal, layout_kspace_vector, position_sites,
-       auxiliary_sites, axis_shift_mpo, has_aux, aux_dim, aux_operator, aux_embed, aux_block,
+       auxiliary_sites, axis_shift_mpo, has_aux, aux_dim, aux_index, aux_operator, aux_embed, aux_block,
        aux_blocks, aux_trace, aux_state, aux_expectation, unfuse
 # Bit orders: the anti-mirror 2D layout (position_spaces/BitOrder.jl)
 export antimirror_diagonal, antimirror_diagonal_mpo, antimirror_element, antimirror_identity,

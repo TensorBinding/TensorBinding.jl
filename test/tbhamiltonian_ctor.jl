@@ -18,8 +18,8 @@ using TensorBinding: TBHamiltonian, BinaryPositionSpace, FibonacciPositionSpace,
     @test H.L == 3 && H.N == 8 && H.sites == s && H.mpo === mpo
     @test H.scale === 3.0 && H.center === 0.0
     @test H.aux_side === :pre && H.position_space isa BinaryPositionSpace
-    @test all(isnothing, (H.geometry, H.geometry_uc, H.spin_s, H.nambu_s, H.layer_s,
-                          H.sublattice_s, H.Lx, H.interaction_mpo, H.fock_mpo))
+    @test all(isnothing, (H.geometry, H.geometry_uc, aux_index(H, :spin), aux_index(H, :nambu), aux_index(H, :layer),
+                          aux_index(H, :sublattice), H.Lx, H.interaction_mpo, H.fock_mpo))
     @test H._tn_cache === nothing && H._tn_mps_cache === nothing &&
           H._tn_Ncheb == 0 && H._density_cache === nothing
     @test_throws UndefKeywordError TBHamiltonian(; L=3, N=8, sites=s)
@@ -33,7 +33,7 @@ using TensorBinding: TBHamiltonian, BinaryPositionSpace, FibonacciPositionSpace,
                        sublattice_s=sub, aux_side=:post, Lx=1, position_space=space,
                        interaction_mpo=mpo, fock_mpo=mpo)
     @test Hf.geometry === g && Hf.geometry_uc === g && Hf.scale === 2.5 && Hf.center === 0.5
-    @test Hf.spin_s == Hf.nambu_s == Hf.layer_s == Hf.sublattice_s == sub
+    @test aux_index(Hf, :spin) == aux_index(Hf, :nambu) == aux_index(Hf, :layer) == aux_index(Hf, :sublattice) == sub
     @test Hf.aux_side === :post && Hf.Lx === 1 && Hf.position_space === space
     @test Hf.interaction_mpo === mpo && Hf.fock_mpo === mpo
 

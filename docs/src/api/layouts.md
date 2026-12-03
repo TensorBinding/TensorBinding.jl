@@ -21,7 +21,8 @@ of `H`), which makes them cheaper.
 anti-mirror layout each auxiliary factor has its own site at the centre, in the order Nambu,
 spin, layer, sublattice. A benchmark of KPM moments and purification found this faster and
 lighter than one fused site of all the factors. Fusing remains available
-(`AntiMirrorLayout(H; fuse = true)`), as in the converter [`to_antimirror`](@ref).
+(`AntiMirrorLayout(H; fuse = true)`), the order of the deprecated converter
+[`to_antimirror`](@ref).
 
 ## Building and converting
 
@@ -71,11 +72,20 @@ splits a fused site back into one site per factor.
   results are kept.
 - Results in another layout agree with the binary ones up to truncation. Compare them by
   label, through the `layout_*` readouts, not by site position.
-- Code that indexes `H.sites` by position, or reads the auxiliary fields (`H.spin_s`,
-  `H.nambu_s`, `H.layer_s`, `H.sublattice_s`), should use [`position_sites`](@ref),
-  [`auxiliary_sites`](@ref), [`has_aux`](@ref) and [`aux_dim`](@ref): `H.spin_s !== nothing`
-  becomes `has_aux(H, :spin)`, and `dim(H.spin_s)` becomes `aux_dim(H, :spin)`. The fields
-  still read the factor's own site, but a fused factor has none.
+- The auxiliary fields `H.spin_s`, `H.nambu_s`, `H.layer_s` and `H.sublattice_s` are
+  deprecated (a warning, once per field). They still read the factor's own site.
+  - `H.spin_s` becomes [`aux_index`](@ref)`(H, :spin)`, with the same value: the `Index`,
+    or `nothing`.
+  - `H.spin_s !== nothing` becomes [`has_aux`](@ref)`(H, :spin)`.
+  - `dim(H.spin_s)` becomes [`aux_dim`](@ref)`(H, :spin)`.
+  - A fused factor has no site of its own: use the register primitives.
+- Code that indexes `H.sites` by position should use [`position_sites`](@ref) and
+  [`auxiliary_sites`](@ref).
+- The converters `to_antimirror`, `from_antimirror` and `antimirror_*` are deprecated
+  wrappers that keep their results: use [`to_layout`](@ref) and the `layout_*` readouts.
+  `to_antimirror(H)` fuses the factors and returns a Hamiltonian that only the MPO algebra
+  accepts; `to_layout(H, AntiMirrorLayout(H; fuse = true))` gives the same site order with
+  the whole API.
 
 ## API
 

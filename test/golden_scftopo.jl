@@ -107,7 +107,7 @@ end
 mpofp(mpo::MPO) = mat(dense(mpo))
 mpofp(mpo::MPO, sites) = mat(dense(mpo, sites))
 
-_nsub(H) = H.sublattice_s === nothing ? 1 : dim(H.sublattice_s)
+_nsub(H) = aux_index(H, :sublattice) === nothing ? 1 : dim(aux_index(H, :sublattice))
 _auxpos(H, s) = s === nothing ? nothing : findfirst(==(s), H.sites)
 
 "Every field of a TBHamiltonian that the mutators and SCF builders touch."
@@ -120,8 +120,8 @@ function hsum(H)
             tags = [string(tags(s)) for s in H.sites],
             L = H.L, N = H.N, Lx = H.Lx, scale = H.scale, center = H.center,
             aux_side = H.aux_side,
-            spin_pos = _auxpos(H, H.spin_s), nambu_pos = _auxpos(H, H.nambu_s),
-            layer_pos = _auxpos(H, H.layer_s), sublattice_pos = _auxpos(H, H.sublattice_s),
+            spin_pos = _auxpos(H, aux_index(H, :spin)), nambu_pos = _auxpos(H, aux_index(H, :nambu)),
+            layer_pos = _auxpos(H, aux_index(H, :layer)), sublattice_pos = _auxpos(H, aux_index(H, :sublattice)),
             geometry = geom(H.geometry), geometry_uc = geom(H.geometry_uc),
             interaction = H.interaction_mpo === nothing ? nothing : mpofp(H.interaction_mpo),
             fock = H.fock_mpo === nothing ? nothing : mpofp(H.fock_mpo),
@@ -363,9 +363,9 @@ case!("tbsystem/add_spin!/post") do
     H = chain(2); add_spin!(H; position = :post); H
 end
 case!("tbsystem/add_spin!/twice_is_noop") do
-    H = chain(2); add_spin!(H); mpo = H.mpo; s = H.spin_s
+    H = chain(2); add_spin!(H); mpo = H.mpo; s = aux_index(H, :spin)
     add_spin!(H; position = :post)
-    (; same_mpo = H.mpo === mpo, same_spin = H.spin_s === s, H = hsum(H))
+    (; same_mpo = H.mpo === mpo, same_spin = aux_index(H, :spin) === s, H = hsum(H))
 end
 case!("tbsystem/add_spin!/ssh_sublattice") do
     H = ssh(; L = 2); add_spin!(H); H
@@ -920,7 +920,7 @@ bdg_H0() = spinful_chain(2; scale = 2.5)
 delta_mps(H0, v = 0.3) = TB.constant_mps(collect(TB._pos_sites(H0)), v)
 case!("scf/_bdg_from_pairing/spinless_input_mu") do
     H0 = chain(2); d = TB._pairing_profile_mps(n -> 0.2 + 0.1 * n, 2, H0.sites)
-    (; H0_untouched = H0.spin_s === nothing, Hbdg = hsum(TB._bdg_from_pairing(H0, d; mu = 0.1)))
+    (; H0_untouched = aux_index(H0, :spin) === nothing, Hbdg = hsum(TB._bdg_from_pairing(H0, d; mu = 0.1)))
 end
 case!("scf/_bdg_from_pairing/spinful_hartree_scale_center") do
     H0 = bdg_H0(); ps = TB._pos_sites(H0)
@@ -934,9 +934,9 @@ case!("scf/_bdg_from_pairing/zero_scale_stays_zero") do
 end
 case!("scf/_project_aux_block") do
     H0 = bdg_H0(); Hb = TB._bdg_from_pairing(H0, delta_mps(H0); scale = 3.0)
-    ph = TB._project_aux_block(Hb.mpo, Hb.nambu_s, 1, 2; tag = "Nambu")
-    (; ph = dense(ph), ph_ud = dense(TB._project_aux_block(ph, Hb.spin_s, 1, 2; tag = "Spin")),
-       hh = dense(TB._project_aux_block(Hb.mpo, Hb.nambu_s, 2, 2)),
+    ph = TB._project_aux_block(Hb.mpo, aux_index(Hb, :nambu), 1, 2; tag = "Nambu")
+    (; ph = dense(ph), ph_ud = dense(TB._project_aux_block(ph, aux_index(Hb, :spin), 1, 2; tag = "Spin")),
+       hh = dense(TB._project_aux_block(Hb.mpo, aux_index(Hb, :nambu), 2, 2)),
        foreign_index_by_tag = attempt(() -> dense(TB._project_aux_block(Hb.mpo, TB.nambu_index(), 2, 1;
                                                                         tag = "Nambu"))),
        not_found = attempt(() -> TB._project_aux_block(Hb.mpo, TB.spin_index(), 1, 1)))

@@ -867,7 +867,7 @@ case!("scf_hubbard_local_U_pipeline_c64",
 case!("scf_hubbard_U_mpo_initial_up_c64",
     () -> begin
         H = scf_chain()
-        pos = filter(s -> s != H.spin_s, H.sites)
+        pos = filter(s -> s != aux_index(H, :spin), H.sites)
         (H = H, U = 1.5 * MPO(pos, "Id"), init = TB.constant_mps(pos, 0.45))
     end,
     inp -> _scf_core(TB.scf_magnetic_hubbard_gpu(inp.H, inp.U; initial_up = inp.init, SKW...,

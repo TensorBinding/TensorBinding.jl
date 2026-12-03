@@ -61,6 +61,41 @@ without(reg, fs...) = foldl((r, f) -> TB._reg_set_own(r, f, nothing), fs; init =
 
 @testset "auxiliary register and site layouts" begin
 
+@testset "the v0.2 fields are deprecated; aux_index replaces them" begin
+    H = get_Hamiltonian("chain_1d", 1.0; L = 3)
+    add_spin!(H)
+    old = TB._AUX_FIELD_READS[]
+    TB._AUX_FIELD_READS[] = :warn                 # the default (unless TB_AUX_READS=throw)
+    try
+        @test (@test_logs (:warn, r"`H.spin_s` is deprecated: use aux_index") H.spin_s) ===
+              aux_index(H, :spin)
+        @test (@test_logs (:warn, r"`H.nambu_s` is deprecated") H.nambu_s) === nothing
+        H2 = deepcopy(H)
+        @test_logs (:warn, r"`H.spin_s` is deprecated") (H2.spin_s = nothing)
+        @test !TB.has_aux(H2, :spin)
+    finally
+        TB._AUX_FIELD_READS[] = old
+    end
+    @test aux_index(H, :spin) === H.sites[1] && aux_index(H, :layer) === nothing
+    @test_throws ArgumentError aux_index(H, :orbital)
+    H0 = MODELS[1][2]()
+    @test aux_index(TB.to_layout(H0, :antimirror), :spin) isa Index     # separate centre sites
+    Hf = TB.to_layout(H0, TB.AntiMirrorLayout(H0; fuse = true, order = :canonical))
+    @test_throws ArgumentError aux_index(Hf, :spin)                     # fused: no own Index
+    # the converter names of private/dft: deprecated wrappers, same results
+    Hs = get_Hamiltonian("square_2d", 1.0; L = 4, Lx = 2)
+    Ha = @test_logs (:warn, r"`to_antimirror` is deprecated") to_antimirror(Hs)
+    @test isclose(labmat(TB._from_antimirror(Ha)), labmat(Hs))   # its private/dft position space
+    lay = Ha.position_space.layout
+    Id = @test_logs (:warn, r"`antimirror_identity` is deprecated") antimirror_identity(lay)
+    @test Id isa MPO
+end
+
+# The tests of the deprecated fields themselves read them silently.
+allowing_field_reads(f) = (old = TB._AUX_FIELD_READS[]; TB._AUX_FIELD_READS[] = :allow;
+                           try f() finally TB._AUX_FIELD_READS[] = old end)
+
+allowing_field_reads() do
 @testset "the v0.2 fields on the register" begin
     H = get_Hamiltonian("chain_1d", 1.0; L = 3)
     @test H.aux === TB.AuxRegister() && TB.site_layout(H) === TB.BinaryLayout()
@@ -102,6 +137,7 @@ end
     @test occursin("layout: anti-mirror, fused nambu×spin", sprint(show, Hl))
     @test !occursin("layout", sprint(show, H))
 end
+end # allowing_field_reads
 
 @testset "the guard predicate" begin
     H = MODELS[1][2]()
@@ -118,7 +154,7 @@ end
     add_spin!(Hc); add_superconductivity!(Hc, 0.2)
     Hch = TB.to_layout(Hc, :auto)
     @test TB.site_layout(Hch) === TB.ChainLayout() && TB._is_binary_order(Hch)
-    @test Hch.sites[end-1:end] == [Hc.spin_s, Hc.nambu_s] && Hch.aux_side === :post   # Nambu outermost
+    @test Hch.sites[end-1:end] == [aux_index(Hc, :spin), aux_index(Hc, :nambu)] && Hch.aux_side === :post   # Nambu outermost
     @test length(TB._pos_sites(Hch)) == 4
     @test isclose(labmat(Hch), labmat(Hc))
 end
@@ -404,11 +440,11 @@ end
     # one factor: it keeps its own site, at the centre
     Hh = get_Hamiltonian("honeycomb", 1.0; L = 5, Lx = 3)
     Hhl = TB.to_layout(Hh, :auto)
-    @test Hhl.aux.fused === nothing && Hhl.sublattice_s === Hh.sublattice_s
-    @test findfirst(==(Hh.sublattice_s), Hhl.sites) == Hh.L - Hh.Lx + 1
+    @test Hhl.aux.fused === nothing && aux_index(Hhl, :sublattice) === aux_index(Hh, :sublattice)
+    @test findfirst(==(aux_index(Hh, :sublattice)), Hhl.sites) == Hh.L - Hh.Lx + 1
     @test isclose(labmat(Hhl), labmat(Hh))
     @test isclose(labmat(TB.aux_block(Hhl, :sublattice => (1, 2))),
-                  labmat(TB._project_aux_block(Hh.mpo, Hh.sublattice_s, 1, 2), TB.AuxRegister(),
+                  labmat(TB._project_aux_block(Hh.mpo, aux_index(Hh, :sublattice), 1, 2), TB.AuxRegister(),
                          pos_bits(Hh)))
     @test TB.to_layout(Hhl, :binary).sites == Hh.sites
 end
@@ -422,9 +458,9 @@ end
     bits = pos_bits(H)
     reg′ = without(H.aux, :spin)
     @test isclose(labmat(TB.aux_block(Hs, :spin => (2, 1))),
-                  labmat(TB._project_aux_block(H.mpo, H.spin_s, 2, 1), reg′, bits))
+                  labmat(TB._project_aux_block(H.mpo, aux_index(H, :spin), 2, 1), reg′, bits))
     W = get_Hamiltonian("square_2d", 0.7; L = H.L, Lx = H.Lx, ref_sites = TB._pos_sites(H)).mpo
-    ref = TB._lift_to_aux_sites(H, W, Dict{Index, Any}(H.nambu_s => σz, H.sublattice_s => σx))
+    ref = TB._lift_to_aux_sites(H, W, Dict{Index, Any}(aux_index(H, :nambu) => σz, aux_index(H, :sublattice) => σx))
     @test isclose(labmat(Hs, TB.aux_embed(TB.to_layout(W, H, Hs), Hs, :nambu => σz,
                                           :sublattice => σx)), labmat(H, ref))
     Hb = TB.to_layout(Hs, :binary)
@@ -438,7 +474,7 @@ end
         add_superconductivity!(Hc, 0.2; position)
         Hc.scale = 3.0
         Hch = TB.to_layout(Hc, :chain)
-        @test Hch.sites[end] == Hc.nambu_s                  # Nambu outermost, at the end
+        @test Hch.sites[end] == aux_index(Hc, :nambu)                  # Nambu outermost, at the end
         aux(Hx) = TB._aux_projection(Hx; autoenable = false, nambu_proj = true, spin_proj = true)
         refs = collect(TB._project_aux_sectors(Hc.mpo, aux(Hc)))
         got = collect(TB._project_aux_sectors(Hch.mpo, aux(Hch)))
@@ -457,7 +493,7 @@ end
         Hs = get_Hamiltonian("ssh_sublattice", (t = 1.0, d = 0.3); L = 3)
         Hsc = TB.to_layout(Hs, :chain)
         add_spin!(Hsc)
-        @test Hsc.sites[end] == Hsc.spin_s && Hsc.sites[end-1] == Hsc.sublattice_s
+        @test Hsc.sites[end] == aux_index(Hsc, :spin) && Hsc.sites[end-1] == aux_index(Hsc, :sublattice)
         @test_throws ArgumentError add_zeeman!(deepcopy(Hsc), 0.1; position = :pre)
     end
 end

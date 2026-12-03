@@ -222,7 +222,7 @@ function hh_record(Hh, H)
             position_space = string(nameof(typeof(Hh.position_space))),
             interaction_is_nothing = Hh.interaction_mpo === nothing,
             fock_is_nothing = Hh.fock_mpo === nothing,
-            spin_is_nothing = Hh.spin_s === nothing)
+            spin_is_nothing = aux_index(Hh, :spin) === nothing)
 end
 
 function nh_record(NH)

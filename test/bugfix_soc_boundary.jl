@@ -28,7 +28,7 @@ using TensorBinding: get_Hamiltonian, add_soc!, get_matrix
     Ho = chain(); add_soc!(Ho, λ; boundary=:open)
     Hp = chain(); add_soc!(Hp, λ; boundary=:periodic)
     Hd = chain(); add_soc!(Hd, λ)                       # default
-    @test Ho.sites[1] == Ho.spin_s                      # the layout the references assume
+    @test Ho.sites[1] == aux_index(Ho, :spin)                      # the layout the references assume
 
     Mo, Mp, Md = dense(Ho), dense(Hp), dense(Hd)
     @test Mo ≈ K0 + rashba(Ku_open) atol=1e-10
@@ -51,7 +51,7 @@ using TensorBinding: get_Hamiltonian, add_soc!, get_matrix
     Hbad = chain()
     @test_throws ErrorException add_soc!(Hbad, λ; boundary=:twisted)
     @test_throws ErrorException add_soc!(Hbad, λ; type=:ising, boundary=:twisted)
-    @test Hbad.spin_s === nothing
+    @test aux_index(Hbad, :spin) === nothing
 
     # 2D: the term runs along the linear position index only, and says so.
     H2 = get_Hamiltonian("square_2d", 1.0; L=2)

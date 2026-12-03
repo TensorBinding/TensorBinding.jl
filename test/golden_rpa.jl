@@ -506,7 +506,7 @@ function _run_case(fn::Symbol, @nospecialize(S::NamedTuple),
         return merge(mpo_record(Hp.mpo; ref=position_sites(S.H1)),
                      (; L=Hp.L, N=Hp.N, nsites=length(Hp.sites),
                         sites_are_position=Hp.sites == position_sites(S.H1),
-                        scale=Hp.scale, center=Hp.center, spin_s_is_nothing=Hp.spin_s === nothing,
+                        scale=Hp.scale, center=Hp.center, spin_s_is_nothing=aux_index(Hp, :spin) === nothing,
                         aux_side=Hp.aux_side, Lx=Hp.Lx,
                         caches_empty=Hp._density_cache === nothing && Hp._tn_cache === nothing))
     # ---- double Chebyshev ----

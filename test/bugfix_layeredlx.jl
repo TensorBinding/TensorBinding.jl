@@ -32,8 +32,8 @@ using TensorBinding: get_Hamiltonian, bilayer_hamiltonian, multilayer_hamiltonia
     V  = get_valley_operator(Hb)
     Hm = get_Hamiltonian("honeycomb", 1.0; L=Lx + Ly, Lx=Lx, Ly=Ly)
     Vm = fix_sites(get_valley_operator(Hm), Hb.sites[2:end])
-    V_ref = +(prepend_layer_projector(Vm, Hb.layer_s, 1),
-              prepend_layer_projector(Vm, Hb.layer_s, 2); cutoff=1e-12)
+    V_ref = +(prepend_layer_projector(Vm, aux_index(Hb, :layer), 1),
+              prepend_layer_projector(Vm, aux_index(Hb, :layer), 2); cutoff=1e-12)
     @test norm(V) > 0
     @test norm(V - V_ref) / norm(V_ref) < 1e-8
 end

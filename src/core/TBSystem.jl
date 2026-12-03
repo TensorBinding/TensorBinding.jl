@@ -279,6 +279,24 @@ function _aux_index(H::TBHamiltonian, f::Symbol)
     return s
 end
 
+"""
+    aux_index(H, factor) -> Union{Index, Nothing}
+
+The site (`Index`) of the auxiliary `factor` of `H` (`:nambu`, `:spin`, `:layer` or
+`:sublattice`), or `nothing` when `H` does not carry it: what the v0.2 fields `H.nambu_s`,
+`H.spin_s`, `H.layer_s` and `H.sublattice_s` returned, which are deprecated in its favour.
+It works in every layout where the factor has a site of its own (the binary and chain
+layouts, and the anti-mirror layout, whose factors sit on separate sites at the centre by
+default). A factor fused with others into one site (a layout built with `fuse = true`) has
+no `Index` of its own: asking for one is an error that names the replacements ([`has_aux`](@ref),
+[`aux_dim`](@ref), the register primitives).
+"""
+function aux_index(H::TBHamiltonian, factor::Symbol)
+    factor in (:nambu, :spin, :layer, :sublattice) ||
+        throw(ArgumentError("aux_index: unknown factor :$factor (use :nambu, :spin, :layer or :sublattice)"))
+    return _aux_index(H, factor)
+end
+
 @noinline function _fused_factor_error(H::TBHamiltonian, f::Symbol)
     reg = getfield(H, :aux)
     others = [":" * string(g) for g in _reg_fused_factors(reg) if g !== f]
@@ -324,8 +342,9 @@ function _aux_field_access(name::Symbol, mode::Symbol)
         _check_internal_aux_read(name)
     elseif mode === :warn
         f = _AUX_FACTOR_OF_FIELD[name]
-        _depwarn_once("`H.$name` is deprecated: use has_aux(H, :$f) and aux_dim(H, :$f), " *
-                      "or the register primitives for an operator on the factor", name)
+        _depwarn_once("`H.$name` is deprecated: use aux_index(H, :$f) for its Index, " *
+                      "has_aux(H, :$f) and aux_dim(H, :$f), or the register primitives " *
+                      "for an operator on the factor", name)
     end
     return nothing
 end

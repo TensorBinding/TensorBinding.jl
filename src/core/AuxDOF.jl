@@ -807,22 +807,22 @@ function _autoenable_proj(H::TBHamiltonian,
                            nambu_proj::Bool, spin_proj::Bool,
                            layer_proj::Bool, sublat_proj::Bool)
     if has_aux(H, :nambu) && !nambu_proj
-        @info "H.nambu_s detected; auto-enabling nambu_proj=true " *
+        @info "Nambu factor detected; auto-enabling nambu_proj=true " *
               "(pass proj_nambu=1/2 to select particle/hole sector)."
         nambu_proj = true
     end
     if has_aux(H, :spin) && !spin_proj
-        @info "H.spin_s detected; auto-enabling spin_proj=true " *
+        @info "Spin factor detected; auto-enabling spin_proj=true " *
               "(pass proj_s=1/2 to select ↑/↓ sector)."
         spin_proj = true
     end
     if has_aux(H, :layer) && !layer_proj
-        @info "H.layer_s detected; auto-enabling layer_proj=true " *
+        @info "Layer factor detected; auto-enabling layer_proj=true " *
               "(pass proj_layer=k to select a layer)."
         layer_proj = true
     end
     if has_aux(H, :sublattice) && !sublat_proj
-        @info "H.sublattice_s detected; auto-enabling sublat_proj=true " *
+        @info "Sublattice factor detected; auto-enabling sublat_proj=true " *
               "(pass proj_sl=k to select a sublattice)."
         sublat_proj = true
     end

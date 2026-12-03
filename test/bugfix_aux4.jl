@@ -110,8 +110,8 @@ end
     # get_ldos_spatial(:mpo) threw deep inside ITensors.
     Hq = zeeman_chain4(:pre)
     Hp = zeeman_chain4(:post)
-    s  = Hp.spin_s
-    @test Hp.sites[end] == s && Hq.sites[1] == Hq.spin_s
+    s  = aux_index(Hp, :spin)
+    @test Hp.sites[end] == s && Hq.sites[1] == aux_index(Hq, :spin)
     @test aux_site(Hp, :spin) == (s, :post)
 
     both = [[s => 1], [s => 2]]
@@ -165,15 +165,15 @@ end
     Hs.scale = 2.8
     ωr = TBA._rescaled_energies(Hs, W4)
     low(; kw...) = get_bands(Hs.mpo, Hs.scale, Hs.center, Hs.sites, NC4, 1, ωr; num_x=4, kw...)
-    msg = errmsg4(() -> low(sublat_s=Hs.sublattice_s))
+    msg = errmsg4(() -> low(sublat_s=aux_index(Hs, :sublattice)))
     @test msg !== nothing && occursin("ArgumentError", msg) && occursin("sublat_proj", msg)
-    @test low(sublat_s=Hs.sublattice_s, sublat_proj=true) ≈
+    @test low(sublat_s=aux_index(Hs, :sublattice), sublat_proj=true) ≈
           get_bands(Hs, NC4, 1, W4; num_x=4)
     Hb = chain4(3)
     add_superconductivity!(Hb, 0.3)
     Hb.scale = 3.0
     msg = errmsg4(() -> get_bands(Hb.mpo, Hb.scale, 0.0, Hb.sites, NC4, 1, [0.0];
-                                  nambu_s=Hb.nambu_s, num_x=2))
+                                  nambu_s=aux_index(Hb, :nambu), num_x=2))
     @test msg !== nothing && occursin("ArgumentError", msg) && occursin("nambu_proj", msg)
 end
 
@@ -181,17 +181,17 @@ end
     Hq = bdg_spin_chain4(:pre)
     Hp = bdg_spin_chain4(:post)
     # aux_site(H, :spin) refused the spin index as interior on every BdG+spin model.
-    @test aux_site(Hq, :spin) == (Hq.spin_s, :pre) && aux_site(Hq, :nambu) == (Hq.nambu_s, :pre)
-    @test aux_site(Hp, :spin) == (Hp.spin_s, :post) && aux_site(Hp, :nambu) == (Hp.nambu_s, :post)
-    @test Hp.sites[end-1:end] == [Hp.spin_s, Hp.nambu_s]
+    @test aux_site(Hq, :spin) == (aux_index(Hq, :spin), :pre) && aux_site(Hq, :nambu) == (aux_index(Hq, :nambu), :pre)
+    @test aux_site(Hp, :spin) == (aux_index(Hp, :spin), :post) && aux_site(Hp, :nambu) == (aux_index(Hp, :nambu), :post)
+    @test Hp.sites[end-1:end] == [aux_index(Hp, :spin), aux_index(Hp, :nambu)]
     # an index between position sites is still refused
     Hs = zeeman_chain4(:pre)
     ps = TBA._pos_sites(Hs)
-    Hi = TBHamiltonian(Hs; sites=[ps[1]; Hs.spin_s; ps[2:end]])
+    Hi = TBHamiltonian(Hs; sites=[ps[1]; aux_index(Hs, :spin); ps[2:end]])
     msg = errmsg4(() -> aux_site(Hi, :spin))
     @test msg !== nothing && occursin("interior position 2", msg)
 
-    s, ν = Hp.spin_s, Hp.nambu_s
+    s, ν = aux_index(Hp, :spin), aux_index(Hp, :nambu)
     all4 = [[ν => a, s => b] for a in 1:2 for b in 1:2]
     A = get_bands(Hp, NC4, 1, W4; num_x=8, KW4...)
     @test A ≈ dense_bands4(Hp, NC4, W4, all4, KG4) atol=1e-8
@@ -207,8 +207,8 @@ end
     Hl = TBHamiltonian(H0; sites=sl, mpo=dense_mpo4(M, sl), layer_s=layer)
     add_spin!(Hl)
     Hl.scale, Hl.center = 3.2, 0.0
-    @test aux_site(Hl, :layer) == (layer, :pre) && Hl.sites[1:2] == [Hl.spin_s, layer]
-    sl4 = [[Hl.spin_s => a, layer => b] for a in 1:2 for b in 1:2]
+    @test aux_site(Hl, :layer) == (layer, :pre) && Hl.sites[1:2] == [aux_index(Hl, :spin), layer]
+    sl4 = [[aux_index(Hl, :spin) => a, layer => b] for a in 1:2 for b in 1:2]
     @test get_ldos_spatial(Hl, NC4, W4; KW4...) ≈ dense_ldos4(Hl, NC4, W4, sl4) atol=1e-8
     @test get_bands(Hl, NC4, 1, W4; num_x=8, KW4...) ≈
           dense_bands4(Hl, NC4, W4, sl4, KG4) atol=1e-8
@@ -222,9 +222,9 @@ end
         A = dmat4(H.mpo)
         for σ in 1:2
             P = TBA._project_spin_sector(H, σ)
-            @test P.spin_s === nothing && length(P.sites) == 4
+            @test aux_index(P, :spin) === nothing && length(P.sites) == 4
             @test TBA._mpo_ket_sites(P.mpo) == P.sites
-            @test dmat4(P.mpo) ≈ sector_block4(A, H.sites, [H.spin_s => σ]) atol=1e-12
+            @test dmat4(P.mpo) ≈ sector_block4(A, H.sites, [aux_index(H, :spin) => σ]) atol=1e-12
         end
     end
     # spin alone (first or last site): unchanged
@@ -232,7 +232,7 @@ end
         H = zeeman_chain4(position)
         P = TBA._project_spin_sector(H, 2)
         @test TBA._mpo_ket_sites(P.mpo) == P.sites == TBA._pos_sites(H)
-        @test dmat4(P.mpo) ≈ sector_block4(dmat4(H.mpo), H.sites, [H.spin_s => 2]) atol=1e-12
+        @test dmat4(P.mpo) ≈ sector_block4(dmat4(H.mpo), H.sites, [aux_index(H, :spin) => 2]) atol=1e-12
     end
 end
 

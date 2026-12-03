@@ -349,7 +349,7 @@ empty caches. APIs that read labels off the site order refuse it (see `AntiMirro
 the MPO-level tools of this file, the purifications (`mcweeny_purify(H)`, `sp2_purify`,
 `get_density`), the KPM moment recursions and DMRG bounds work on it.
 """
-function to_antimirror(W::Union{MPO,MPS}, lay::AntiMirrorLayout;
+function _to_antimirror(W::Union{MPO,MPS}, lay::AntiMirrorLayout;
                        cutoff::Real = _swap_cutoff(lay.binary_sites), maxdim = nothing)
     _check_order(W, lay.binary_sites, "to_antimirror")
     V = _permute_matching(W, _unfused_order(lay); cutoff, maxdim)
@@ -367,7 +367,7 @@ package applies to it. For an operator computed in the layout at a working cutof
 purified projector), pass that cutoff: with the default the truncation noise of the
 computation is kept and the bonds come back larger than those of the binary order.
 """
-function from_antimirror(W::Union{MPO,MPS}, lay::AntiMirrorLayout;
+function _from_antimirror(W::Union{MPO,MPS}, lay::AntiMirrorLayout;
                          cutoff::Real = _swap_cutoff(lay.binary_sites), maxdim = nothing)
     _check_order(W, lay.sites, "from_antimirror")
     V = lay.fused === nothing ? W : _unfuse_aux(W, lay; cutoff, maxdim)
@@ -414,7 +414,7 @@ The basis state |n, aux⟩ on the sites of the layout: cell label `n = ix + iy·
 (0-based) and one 1-based value per auxiliary factor, in the order of `lay.aux` (the order
 of the package's sites).
 """
-function antimirror_state(lay::AntiMirrorLayout, n::Integer; aux = ())
+function _antimirror_state(lay::AntiMirrorLayout, n::Integer; aux = ())
     vals = _layout_values(lay, n, aux)
     k = 0
     for (v, s) in zip(vals, lay.sites)
@@ -428,9 +428,9 @@ end
 
 The matrix element ⟨n, aux| W |n′, aux′⟩ of an operator in the layout.
 """
-function antimirror_element(lay::AntiMirrorLayout, W::MPO, row::Tuple, col::Tuple)
-    bra = antimirror_state(lay, row[1]; aux = row[2])
-    ket = antimirror_state(lay, col[1]; aux = col[2])
+function _antimirror_element(lay::AntiMirrorLayout, W::MPO, row::Tuple, col::Tuple)
+    bra = _antimirror_state(lay, row[1]; aux = row[2])
+    ket = _antimirror_state(lay, col[1]; aux = col[2])
     return inner(bra', W, ket)
 end
 
@@ -467,7 +467,7 @@ the order of `lay.aux` (the binary order, as in [`antimirror_state`](@ref)), the
 slowest; one column without auxiliary sites. Dense: `2^L·Q` numbers. For the density of a
 projector this is the occupation of every site and orbital.
 """
-function antimirror_diagonal(lay::AntiMirrorLayout, W::MPO)
+function _antimirror_diagonal(lay::AntiMirrorLayout, W::MPO)
     _check_order(W, lay.sites, "antimirror_diagonal")
     ts, fresh = _diag_tensors(W)
     T = ts[1]
@@ -502,7 +502,7 @@ small variation on a large uniform value survives (a Hartree potential with its 
 Dense input, so for very large registers build the term in the binary order
 (`get_diagonal_mpo`, `add_onsite!` on a copy) and use [`to_antimirror`](@ref).
 """
-function antimirror_diagonal_mpo(lay::AntiMirrorLayout, V::AbstractVecOrMat; cutoff::Real = 1e-28)
+function _antimirror_diagonal_mpo(lay::AntiMirrorLayout, V::AbstractVecOrMat; cutoff::Real = 1e-28)
     L = lay.Lx + lay.Ly
     nm = length(lay.sites) - L
     Q = nm == 0 ? 1 : prod(dim.(lay.sites[lay.Ly+1:lay.Ly+nm]))
@@ -541,7 +541,7 @@ end
 The identity on the sites of the layout (the starting point of a purification guess,
 `ρ₀ = (I − (H − c)/s)/2`).
 """
-antimirror_identity(lay::AntiMirrorLayout) = MPO(lay.sites, "Id")
+_antimirror_identity(lay::AntiMirrorLayout) = MPO(lay.sites, "Id")
 
 # ============================================================
 # 5. The position space of a TBHamiltonian in the layout
@@ -580,14 +580,14 @@ end
 _reorders_sites(::AntiMirrorSpace) = true      # trips _require_binary_site_order
 
 ambient_dimension(::AntiMirrorSpace, H::TBHamiltonian) = 2^H.L
-physical_projector(sp::AntiMirrorSpace, H::TBHamiltonian) = antimirror_identity(sp.layout)
+physical_projector(sp::AntiMirrorSpace, H::TBHamiltonian) = _antimirror_identity(sp.layout)
 
 function physical_site_state(sp::AntiMirrorSpace, H::TBHamiltonian, x::Integer)
     1 <= x <= H.N || throw(BoundsError(1:H.N, x))
     isempty(sp.layout.aux) ||
         error("physical_site_state needs a position-only Hamiltonian; use " *
-              "antimirror_state(layout, n; aux=…) for a state with auxiliary values.")
-    return antimirror_state(sp.layout, x - 1)
+              "layout_state(H, n; aux=…) for a state with auxiliary values.")
+    return _antimirror_state(sp.layout, x - 1)
 end
 
 function site_axis(::AntiMirrorSpace, H::TBHamiltonian; ordering::Symbol = :physical, kwargs...)
@@ -607,10 +607,10 @@ end
 # which the APIs that read those fields do not expect) and no stored interaction kernels
 # (the mean-field loops that read them need the binary order); both are kept in the
 # position space and restored by from_antimirror.
-function to_antimirror(H::TBHamiltonian; fuse::Bool = true,
+function _to_antimirror(H::TBHamiltonian; fuse::Bool = true,
                        cutoff::Real = _swap_cutoff(H.sites), maxdim = nothing)
     lay = AntiMirrorLayout(H; fuse)
-    W = to_antimirror(H.mpo, lay; cutoff, maxdim)
+    W = _to_antimirror(H.mpo, lay; cutoff, maxdim)
     kept = (spin_s = _aux_index(H, :spin), nambu_s = _aux_index(H, :nambu), layer_s = _aux_index(H, :layer),
             sublattice_s = _aux_index(H, :sublattice), aux_side = H.aux_side,
             interaction_mpo = H.interaction_mpo, fock_mpo = H.fock_mpo)
@@ -620,7 +620,7 @@ function to_antimirror(H::TBHamiltonian; fuse::Bool = true,
                          sublattice_s = nothing, interaction_mpo = nothing, fock_mpo = nothing)
 end
 
-function from_antimirror(H::TBHamiltonian; cutoff::Real = _swap_cutoff(H.sites),
+function _from_antimirror(H::TBHamiltonian; cutoff::Real = _swap_cutoff(H.sites),
                          maxdim = nothing)
     H.position_space isa AntiMirrorSpace ||
         throw(ArgumentError("from_antimirror needs a Hamiltonian in the AntiMirrorSpace"))
@@ -631,7 +631,7 @@ function from_antimirror(H::TBHamiltonian; cutoff::Real = _swap_cutoff(H.sites),
         throw(ArgumentError("from_antimirror: the position space does not record the " *
                             "auxiliary fields of the binary Hamiltonian; build it with " *
                             "to_antimirror(H)"))
-    W = from_antimirror(H.mpo, sp.layout; cutoff, maxdim)
+    W = _from_antimirror(H.mpo, sp.layout; cutoff, maxdim)
     return TBHamiltonian(H; sites = sp.layout.binary_sites, mpo = W,
                          position_space = BinaryPositionSpace(), f...)
 end
@@ -720,9 +720,9 @@ _convert_kernel(::Nothing, f) = nothing
 _convert_kernel(K::MPO, f) = f(K)
 
 function _binary_to_antimirror(H::TBHamiltonian, lay::AntiMirrorLayout; cutoff, maxdim)
-    W = to_antimirror(H.mpo, lay; cutoff, maxdim)
+    W = _to_antimirror(H.mpo, lay; cutoff, maxdim)
     lp = _position_layout(lay)
-    conv(K) = to_antimirror(K, lp; cutoff, maxdim)
+    conv(K) = _to_antimirror(K, lp; cutoff, maxdim)
     return TBHamiltonian(H; sites = lay.sites, mpo = W, aux = _antimirror_register(H, lay),
                          layout = lay,
                          interaction_mpo = _convert_kernel(H.interaction_mpo, conv),
@@ -903,9 +903,98 @@ function to_layout(W::Union{MPO, MPS}, H::TBHamiltonian; cutoff::Union{Nothing, 
 end
 
 to_layout(W::Union{MPO, MPS}, ::BinaryLayout, lay::AntiMirrorLayout; kwargs...) =
-    to_antimirror(W, lay; kwargs...)
+    _to_antimirror(W, lay; kwargs...)
 to_layout(W::Union{MPO, MPS}, lay::AntiMirrorLayout, ::BinaryLayout; kwargs...) =
-    from_antimirror(W, lay; kwargs...)
+    _from_antimirror(W, lay; kwargs...)
 to_layout(W::Union{MPO, MPS}, from::AbstractSiteLayout, to::AbstractSiteLayout; kwargs...) =
     throw(ArgumentError("to_layout(W, $(_layout_name(from)), $(_layout_name(to))): give the " *
                         "Hamiltonians before and after, to_layout(W, H, to_layout(H, …))"))
+
+# ============================================================
+# 8. Deprecated: the converter names of private/dft (layout plan §3.1, A4)
+# ============================================================
+#
+# Wrappers (not aliases) over the implementations above, with their arguments and results
+# (the fused order of private/dft, `antimirror_diagonal` N × Q), through 0.3. Each warns
+# once and names its replacement in the layout API.
+
+"""
+    to_antimirror(H; fuse=true, cutoff, maxdim), to_antimirror(W, lay; cutoff, maxdim)
+
+Deprecated. Use [`to_layout`](@ref)`(H, :antimirror)` (each auxiliary factor on its own
+site at the centre), or `to_layout(H, AntiMirrorLayout(H; fuse = true))` for the fused
+order of this function; for an operator or a state, `to_layout(W, H, Hl)`.
+"""
+function to_antimirror(args...; kwargs...)
+    _depwarn_once("`to_antimirror` is deprecated: use to_layout(H, :antimirror), or " *
+                  "to_layout(H, AntiMirrorLayout(H; fuse = true)) for its fused order; " *
+                  "to_layout(W, H, Hl) for an operator", :to_antimirror)
+    return _to_antimirror(args...; kwargs...)
+end
+
+"""
+    from_antimirror(H; cutoff, maxdim), from_antimirror(W, lay; cutoff, maxdim)
+
+Deprecated. Use [`to_layout`](@ref)`(H, :binary)`, or `to_layout(W, Hl, H)` for an operator
+or a state.
+"""
+function from_antimirror(args...; kwargs...)
+    _depwarn_once("`from_antimirror` is deprecated: use to_layout(H, :binary), or " *
+                  "to_layout(W, Hl, H) for an operator", :from_antimirror)
+    return _from_antimirror(args...; kwargs...)
+end
+
+"""
+    antimirror_state(lay, n; aux=()) -> MPS
+
+Deprecated. Use [`layout_state`](@ref)`(H, n; aux)`.
+"""
+function antimirror_state(args...; kwargs...)
+    _depwarn_once("`antimirror_state` is deprecated: use layout_state(H, n; aux)", :antimirror_state)
+    return _antimirror_state(args...; kwargs...)
+end
+
+"""
+    antimirror_element(lay, W, row, col) -> Number
+
+Deprecated. Use [`layout_element`](@ref)`(H, W, (n, aux), (n′, aux′))`.
+"""
+function antimirror_element(args...; kwargs...)
+    _depwarn_once("`antimirror_element` is deprecated: use layout_element(H, W, row, col)",
+                  :antimirror_element)
+    return _antimirror_element(args...; kwargs...)
+end
+
+"""
+    antimirror_diagonal(lay, W) -> Matrix (N × Q)
+
+Deprecated. Use [`layout_diagonal`](@ref)`(H, W)`, an array indexed by the cell and the
+values of each factor.
+"""
+function antimirror_diagonal(args...; kwargs...)
+    _depwarn_once("`antimirror_diagonal` is deprecated: use layout_diagonal(H, W) (an array " *
+                  "indexed by the cell and each factor's value)", :antimirror_diagonal)
+    return _antimirror_diagonal(args...; kwargs...)
+end
+
+"""
+    antimirror_diagonal_mpo(lay, V; cutoff=1e-28) -> MPO
+
+Deprecated. Use [`layout_diagonal_mpo`](@ref)`(H, V)`.
+"""
+function antimirror_diagonal_mpo(args...; kwargs...)
+    _depwarn_once("`antimirror_diagonal_mpo` is deprecated: use layout_diagonal_mpo(H, V)",
+                  :antimirror_diagonal_mpo)
+    return _antimirror_diagonal_mpo(args...; kwargs...)
+end
+
+"""
+    antimirror_identity(lay) -> MPO
+
+Deprecated. Use `MPO(H.sites, "Id")`.
+"""
+function antimirror_identity(args...; kwargs...)
+    _depwarn_once("`antimirror_identity` is deprecated: use MPO(H.sites, \"Id\")",
+                  :antimirror_identity)
+    return _antimirror_identity(args...; kwargs...)
+end

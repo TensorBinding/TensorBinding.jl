@@ -52,7 +52,7 @@ end
     t2 = lattice === :honeycomb_nnn ? 0.25 - 0.1im : 0.0
     Hn = TB._native_sublattice_hamiltonian(lattice, Lx, Ly, t; t2)
     @test TB.site_layout(Hn) isa TB.AntiMirrorLayout && Hn.Lx == Lx
-    @test Hn.sublattice_s === Hn.sites[Ly + 1]                 # its own site, at the centre
+    @test aux_index(Hn, :sublattice) === Hn.sites[Ly + 1]                 # its own site, at the centre
     builder = lattice === :honeycomb ? TB.honeycomb_sublattice_hamiltonian :
               lattice === :honeycomb_nnn ? TB.honeycomb_nnn_hamiltonian :
               lattice === :kagome ? TB.kagome_hamiltonian :

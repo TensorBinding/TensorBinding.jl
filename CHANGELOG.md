@@ -18,7 +18,8 @@ bugs without breaking the API.
   `antimirror_diagonal`, `antimirror_diagonal_mpo` and `antimirror_identity` work in cell
   labels. For projectors and functions of H the bonds are markedly smaller and products
   cheaper than in the binary order. Opt-in: nothing changes for Hamiltonians in the binary
-  order.
+  order. These seven names were written for the DFT codes and are superseded by the layout
+  API below; they remain as deprecated wrappers (see "Deprecated").
 - **`AntiMirrorSpace`**, the position space of a `TBHamiltonian` in that layout, and the
   guard `_require_binary_site_order`, which only spaces that permute the sites trip: the
   label-based builders and mutators, probes with auxiliary values, block readouts, QFT, RPA
@@ -29,16 +30,17 @@ bugs without breaking the API.
   a new docs page, Site Layouts, with migration notes; the functions are exported, the types
   are not: `to_layout`, `site_layout`, `layout_state`, `layout_element`, `layout_diagonal`,
   `layout_diagonal_mpo`, `layout_kspace_diagonal`, `layout_kspace_vector`, `position_sites`,
-  `auxiliary_sites`, `axis_shift_mpo`, `has_aux`, `aux_dim`, the `aux_*` primitives and
-  `unfuse`).
+  `auxiliary_sites`, `axis_shift_mpo`, `has_aux`, `aux_dim`, `aux_index`, the `aux_*`
+  primitives and `unfuse`).
   A `TBHamiltonian` records its site order in a new field `layout` (`site_layout(H)`:
   `BinaryLayout()`, the order of v0.2, unless converted) and its
   auxiliary factors in `aux::AuxRegister`, which replaces the fields `spin_s`, `nambu_s`,
   `layer_s` and `sublattice_s`: each factor sits on a site of its own or in a slot of one
   fused site. The four names stay readable and writable as properties, with their v0.2
-  values; on a fused factor, which has no `Index` of its own, reading one is an error that
-  names the replacements. `has_aux(H, :spin)` and `aux_dim(H, :spin)` replace the idioms
-  `H.spin_s !== nothing` and `dim(H.spin_s)`. `to_layout` converts a Hamiltonian, an
+  values, but are deprecated (see "Deprecated"); on a fused factor, which has no `Index` of
+  its own, reading one is an error that names the replacements. `aux_index(H, :spin)`
+  returns the `Index` of a factor's own site (or `nothing`), and `has_aux(H, :spin)` and
+  `aux_dim(H, :spin)` replace the idioms `H.spin_s !== nothing` and `dim(H.spin_s)`. `to_layout` converts a Hamiltonian, an
   operator or a state between the binary order, the 1D chain layout (`ChainLayout`, the
   auxiliary sites after the position bits) and the anti-mirror layout with the factors on
   separate sites at the centre in canonical order (Nambu, spin, layer, sublattice; not fused:
@@ -200,6 +202,29 @@ bugs without breaking the API.
     accepted and ignored, with a warning once per builder.
   - `MODEL_REGISTRY` no longer lists them, nor the presets' `cutoff`.
   - The `"uniform"` default `v` is now 0; see "Changed results".
+
+### Deprecated
+
+Each old spelling warns once per name and session (a `@warn`; under
+`julia --depwarn=error` it throws), returns what it returned before, and stays through
+0.3.x.
+
+- **The auxiliary fields** `H.spin_s`, `H.nambu_s`, `H.layer_s` and `H.sublattice_s`,
+  read or written: `aux_index(H, :spin)` returns the same `Index` (or `nothing`);
+  `has_aux(H, :spin)` and `aux_dim(H, :spin)` replace `H.spin_s !== nothing` and
+  `dim(H.spin_s)`; an operator on a factor comes from the register primitives (`aux_operator`,
+  `aux_embed`), which also work on fused factors. The package itself no longer reads them
+  (`TB_AUX_READS=throw` in the test harness makes an internal read an error), and the
+  notes of the spectral functions that switch a projection on name the factor ("Spin factor
+  detected") rather than the field.
+- **The `antimirror_*` converters** become wrappers over the layout API, with their
+  arguments, return shapes and the fused order of their conversion unchanged:
+  `to_antimirror(H)` → `to_layout(H, :antimirror)` (or
+  `to_layout(H, AntiMirrorLayout(H; fuse = true))` for the fused order), `from_antimirror`
+  → `to_layout(H, :binary)`, an operator or a state → `to_layout(W, from, to)`;
+  `antimirror_state` → `layout_state`, `antimirror_element` → `layout_element`,
+  `antimirror_diagonal` → `layout_diagonal`, `antimirror_diagonal_mpo` →
+  `layout_diagonal_mpo`, `antimirror_identity` → `MPO(H.sites, "Id")`.
 
 ### Changed results
 

@@ -126,7 +126,7 @@ end
     @testset "layout constructors" begin
         Hb = _am_models()[2][2]                                # h-BN, sublattice behind
         lay = _TBa.AntiMirrorLayout(Hb)
-        lay2 = _TBa.AntiMirrorLayout(Hb.sites, Hb.Lx, [Hb.sublattice_s])
+        lay2 = _TBa.AntiMirrorLayout(Hb.sites, Hb.Lx, [aux_index(Hb, :sublattice)])
         @test lay2.sites == lay.sites && lay2.xsites == lay.xsites
         # a register whose non-auxiliary sites are not its L position bits is refused
         extra = _TBa.TBHamiltonian(Hb; sites = [Hb.sites; Index(2, "Qubit,Site,extra")])
@@ -141,8 +141,8 @@ end
             Hb2 = _TBa.from_antimirror(Ha)
             @test Hb2.position_space isa _TBa.BinaryPositionSpace
             @test Hb2.sites == Hb.sites
-            @test (Hb2.spin_s, Hb2.nambu_s, Hb2.layer_s, Hb2.sublattice_s, Hb2.aux_side) ==
-                  (Hb.spin_s, Hb.nambu_s, Hb.layer_s, Hb.sublattice_s, Hb.aux_side)
+            @test (aux_index(Hb2, :spin), aux_index(Hb2, :nambu), aux_index(Hb2, :layer), aux_index(Hb2, :sublattice), Hb2.aux_side) ==
+                  (aux_index(Hb, :spin), aux_index(Hb, :nambu), aux_index(Hb, :layer), aux_index(Hb, :sublattice), Hb.aux_side)
             @test _dm(Hb2.mpo) ≈ _dm(Hb.mpo) atol = 1e-12
             # APIs that read labels off the site order refuse it: the older guard and the new
             # one, whose message names the site order

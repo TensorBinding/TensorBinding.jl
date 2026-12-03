@@ -137,7 +137,7 @@ end
     Hm = mask_hamiltonian(H, sdf; sigma=0.3)
     m  = [1 / (1 + exp(-sdf(H.geometry(i)...) / 0.3)) for i in 1:12]
     @test l4_dense(Hm) ≈ Diagonal(m) * l4_dense(H) * Diagonal(m) atol=1e-7
-    @test Hm.sublattice_s == H.sublattice_s
+    @test aux_index(Hm, :sublattice) == aux_index(H, :sublattice)
     a, b, c = 0.5im, 0.8 + 0.1im, -0.6
     @test l4_dense(L4.kagome_hamiltonian(2, 1; t_AB=a, t_AC=b, t_BC=c)) ≈
           l4_kagome(2, 1, a, b, c) atol=1e-12

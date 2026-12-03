@@ -238,7 +238,7 @@ idx_desc(i::Index) = (dim(i), string(tags(i)))
 mpo_summary(M::MPO) = (dense = dense_matrix(M), mpo_sites = site_desc(mpo_site_inds(M)),
                        linkdims = linkdims_of(M))
 
-n_atoms(H) = H.N * (H.sublattice_s === nothing ? 1 : dim(H.sublattice_s))
+n_atoms(H) = H.N * (aux_index(H, :sublattice) === nothing ? 1 : dim(aux_index(H, :sublattice)))
 
 function geom_eval(g, n::Int)
     g === nothing && return nothing
@@ -256,8 +256,8 @@ function tb_summary(H)
             aux_side = H.aux_side,
             sites = site_desc(H.sites),
             sites_match_mpo = collect(H.sites) == mpo_site_inds(H.mpo),
-            spin_s = idx_desc(H.spin_s), nambu_s = idx_desc(H.nambu_s),
-            layer_s = idx_desc(H.layer_s), sublattice_s = idx_desc(H.sublattice_s),
+            spin_s = idx_desc(aux_index(H, :spin)), nambu_s = idx_desc(aux_index(H, :nambu)),
+            layer_s = idx_desc(aux_index(H, :layer)), sublattice_s = idx_desc(aux_index(H, :sublattice)),
             position_space = string(nameof(typeof(H.position_space))),
             geometry = geom_eval(H.geometry, n_atoms(H)),
             geometry_uc = geom_eval(H.geometry_uc, n_atoms(H)),
