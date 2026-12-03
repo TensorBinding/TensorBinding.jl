@@ -178,6 +178,14 @@ bugs without breaking the API.
   pure y hop. The terms are unchanged. Hamiltonians from the direct sublattice builders
   are caught too, now that those builders set `Lx` (Changed results). Test
   `test/bugfix_linear_index_2d_warn.jl`.
+- **`get_Hamiltonian(...; maxdim)` defaults to `nothing`.** For the models built with a
+  truncation it still means 15. For the exact builders below it means no cap, and a value
+  the caller gives caps their MPO. The builders' own `cutoff` and `maxdim` default to
+  `nothing` (exact); a given value truncates the exact MPO.
+  - The keywords `tol_quantics` and `maxbonddim_quantics` of the former QTCI presets are
+    accepted and ignored, with a warning once per builder.
+  - `MODEL_REGISTRY` no longer lists them, nor the presets' `cutoff`.
+  - The `"uniform"` default `v` is now 0; see "Changed results".
 
 ### Changed results
 
@@ -197,6 +205,57 @@ bugs without breaking the API.
   `test/data/lattice_golden.jl`; a full regeneration moves other cases by rounding).
   `add_soc!`'s `boundary` keyword defaults to `nothing` (`:periodic` in the binary order, as
   before; `:open` in the anti-mirror layout).
+- **The lattice builders are exact carry automata** (`src/lattice/automata.jl`, after
+  Tiago Antão's lattice-automata notes). They build the MPO directly: one carry transducer
+  per axis, with the open boundary as the transducer's own overflow, and conditions on
+  single digits for the row selects, checkerboards, parities and domain walls. The terms are
+  summed exactly and reduced to minimal bond dimension, with no truncation relative to
+  ‖H‖. Until now each hop was a QTCI amplitude profile times a shift of the linear index
+  times a row mask, with every product and sum compressed at a cutoff.
+  - **Builders:**
+    - `kinetic_1d_nn` (`"chain_1d"`);
+    - the presets `HUniform`, `HSSH`, `HAAH`, `HUniform2Dsquare`, `HUniform2Dhex`,
+      `HUniform2Dtri`, `HUniform2Dtri_bravais`, `HChern8`, `H2DChernhex`, `HQC2Dsquare`;
+    - the multi-atom builders `honeycomb_sublattice_hamiltonian`,
+      `honeycomb_nnn_hamiltonian`, `kagome_hamiltonian`, `lieb_hamiltonian`,
+      `dice_hamiltonian`, `ssh_sublattice_hamiltonian`.
+  - **Same operators:** 188 comparisons with the former builders at small sizes agree to
+    rounding (the QTCI presets to their tolerance).
+  - **Same element types:** ComplexF64 for the presets; the multi-atom lattices are real
+    for Real-typed amplitudes.
+  - **Bond dimensions** are equal or smaller (`triangular_bravais` 6 → 5).
+  - **Large sizes:** every matrix element is kept. Examples: the bond across the middle of
+    each row at (Lx, Ly) = (34, 2), which the uniform presets lost through their fixed
+    internal cutoff of 1e-10; the row breaks of the multi-atom lattices at 2^14 × 2^14 cells,
+    4.5e-3 off before; a 2^60-site chain.
+  - **`get_Hamiltonian`:** no longer truncates these models unless `tol` (a cutoff, no cap)
+    or `maxdim` (a cap) is given.
+  - **`"qc2dsquare"` and `"chern8"`:** their cosine fields are now built exactly as sums of
+    plane waves. The exact bond dimension reaches about 100 and 57 at large grids, so these
+    two are compressed by default at the size-aware cutoff `min(1e-8, 0.1/2^max(Lx, Ly))`:
+    about χ 20 and 5e-5 relative error at 2^10 × 2^10. `cutoff = nothing` gives the exact
+    MPO. The former default (QTCI, capped at 15 by `get_Hamiltonian`) was 1.4e-3 to 7e-2
+    off for `"qc2dsquare"` at 2^4 to 2^10 cells a side.
+  - **`"aah"`:** the potential is exact. The former Float64 evaluation of the cosine lost
+    the phase at large L: 1.4e-6 off at L = 30, 0.12 at L = 45. A complex `V` or `phi` gives
+    the non-Hermitian cosine.
+  - **`"uniform"`:** the default `v` is 0. The former default of 1e-6 was dropped by the
+    truncation of the sum, so the default operator is unchanged.
+  - **Golden data regenerated:**
+    - **lattice:** 14 cases. Bond dimensions, the registry entries, and the explicit lossy
+      truncation `get_Hamiltonian_chain_1d_L3_scale_maxdim2`.
+    - **Moved at the rounding level** (1e-10 to 6e-7 relative), carried through truncated
+      MPO arithmetic in the new gauge of H: scftopo (32 paths), rpa (most of its 23 cases),
+      nh `aah_lossy_spectral_function` (its potential is now exact), kpm
+      `get_ldos_spectrum/spin3`.
+    - **Moved by more, all of them truncation-dominated:**
+      - kpm `KPM_Tn/mpo/chain4/maxdim4_cutoff1e-6`, `get_ldos_w_from_Tn/chain3/lorentz_maxdim3`
+        and `green/chain3/lorentz/w0.7_maxdim3`;
+      - rpa `bubble_kagome_kpm` and `rpa_charge_kagome`, at `maxdim = 20` where the bubble
+        needs 81: the former and the new builders agree at `maxdim = 400`;
+      - the magnon `*_fwd_kpm_ef03_cutoff_verbose` cases (`maxdim = 6`, `cutoff = 1e-4`);
+      - dynamics `dmrg_build_K` and `evolve_with_propagator`, their `truncated` fields.
+  - Test `test/automata.jl`.
 
 ## [0.2.2] — 2026-11-18
 

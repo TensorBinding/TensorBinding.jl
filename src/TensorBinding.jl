@@ -101,6 +101,10 @@ export chern_marker_gpu, get_bands_gpu, get_dos_stochastic_gpu,
 #                            sum_mpos, _checked_sum_mpos, the size-aware default cutoff of the builders
 #                            (_default_mpo_cutoff, _mpo_cutoff)
 #                            → Utils
+# lattice/automata.jl        exact carry-automaton MPOs of lattice operators (_automaton_mpo:
+#                            per-register carry transducers, direct sum, exact minimisation),
+#                            the row-major digit order, a dense reference
+#                            → (ITensors only)
 # core/Hamiltonian.jl        1D kinetic MPOs, the QTCI hopping builder hopping2MPO
 #                            → Utils, MPOTools
 # core/Register.jl          the site layout types (BinaryLayout, ChainLayout) and the auxiliary
@@ -137,14 +141,14 @@ export chern_marker_gpu, get_bands_gpu, get_dos_stochastic_gpu,
 # lattice/hopping2d.jl       binary shift MPOs (generate_kin_u/d), masked_shift_hopping and
 #                            the 2D kinetic builders over it
 #                            → Utils, masks2d
-# lattice/presets.jl         preset QTCI model Hamiltonians H*
-#                            → Utils, MPOTools, Hamiltonian, hopping2d
+# lattice/presets.jl         preset model Hamiltonians H* (exact carry automata)
+#                            → automata
 # core/ModelRegistry.jl      model registry MODELS (MODEL_REGISTRY), build_hamiltonian, the
 #                            per-kind builders, the KPM scale maker estimate_scale
 #                            → Utils, MPOTools, TBSystem, geometry, Fibonacci, MetallicMean, KBonacci,
 #                              presets, sublattice*, DMRG*
 # lattice/sublattice.jl      kagome/Lieb/honeycomb/dice/SSH sublattice builders
-#                            → Utils, MPOTools, TBSystem, masks2d
+#                            → automata, TBSystem
 # lattice/NNNeighbor.jl      nth-neighbour hopping add_hopping_2D!, get_shell_disps
 #                            → Utils, MPOTools, TBSystem, geometry, masks2d, hopping2d
 # lattice/LayoutLattices.jl 2D lattices in a site layout: per-axis shifts (axis_shift_mpo), the
@@ -266,6 +270,7 @@ export chern_marker_gpu, get_bands_gpu, get_dos_stochastic_gpu,
 
 include("core/Utils.jl")
 include("core/MPOTools.jl")
+include("lattice/automata.jl")
 include("core/Hamiltonian.jl")
 include("core/Register.jl")
 include("core/TBSystem.jl")
