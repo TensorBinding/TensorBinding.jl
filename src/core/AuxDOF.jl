@@ -506,7 +506,7 @@ function add_superconductivity!(H::TBHamiltonian, Δ;
                             "the p-wave pairing runs along the linear index"))
     _require_binary_position_space(H, "add_superconductivity!")
     !has_aux(H, :nambu) ||
-        error("BdG already applied (H has a Nambu factor). Cannot apply twice.")
+        error("BdG already applied (H.nambu_s is set). Cannot apply twice.")
 
     pos   = _aux_position(H, position, H.aux_side, "add_superconductivity!")
     pos_s = _pos_sites(H)

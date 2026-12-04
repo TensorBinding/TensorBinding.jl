@@ -223,7 +223,7 @@ Each old spelling warns once per name and session (a `@warn`; under
   - The package itself no longer reads them (`TB_AUX_READS=throw` in the test harness makes
     an internal read an error). Its docstrings and messages name the factor instead (the
     notes of the spectral functions that switch a projection on: "Spin factor detected"),
-    except five error messages that the golden suites pin.
+    except seven error messages that the golden suites pin.
   - The four names stay in `propertynames(H)`, so that `hasproperty(H, :spin_s)` keeps its
     v0.2 answer.
 - **The `antimirror_*` converters** written for the DFT codes become wrappers over their
