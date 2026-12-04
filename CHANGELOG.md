@@ -20,6 +20,17 @@ bugs without breaking the API.
   pure y hop. The terms are unchanged. Hamiltonians from the direct sublattice builders
   leave `Lx` unset and are not caught. Test `test/bugfix_linear_index_2d_warn.jl`.
 
+### Fixed
+
+- **`get_correction_vector` on GPU inputs** (an MPO and a probe uploaded to the GPU) threw a
+  `MethodError`: the operator-norm estimate of its residual check (`_opnorm_estimate`,
+  `src/solvers/Krylov.jl`) drew its random state on the CPU and applied the GPU operator
+  to it. The state is now built in the operator's array and element type; on the CPU
+  nothing changes. With this, a correction vector of a GPU operator agrees with the CPU one
+  to 1e-13 (ComplexF64) and 2e-7 (ComplexF32) on the test chain, its vector staying on the
+  device. The scans and `refine_bound_state` have no GPU path yet. Test
+  `test/bugfix_cv_gpu.jl` (skipped without CUDA).
+
 ## [0.2.2] — 2026-11-18
 
 This release keeps the v0.2 API. It adds solvers for one probe or one column at a time
