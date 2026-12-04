@@ -799,7 +799,8 @@ case!("topology/get_C/hofstadter_sp2_flat") do
     H = hofstadter(); marker(chern_marker(H, XSQ(4), YSQ(4); method = :sp2, Nel = 8, maxdim = 40, quenched = false), H.N)
 end
 case!("topology/get_C/hofstadter_mcweeny_sequential_Lambda") do
-    # passing the deprecated Λ next to Lambda is an error since 0.2 (Lambda won up to v0.1.1)
+    # Λ next to Lambda: Lambda won up to v0.1.1, an ArgumentError in 0.2; since 0.3 Λ is an
+    # unknown keyword (a MethodError)
     H = hofstadter()
     (; Lambda = marker(chern_marker(H, XSQ(4), YSQ(4); method = :mcweeny, maxdim = 40, Lambda = 2.5,
                                     sequential = true), H.N),

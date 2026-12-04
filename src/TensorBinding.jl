@@ -100,7 +100,7 @@ export chern_marker_gpu, get_bands_gpu, get_dos_stochastic_gpu,
 # order is therefore not a strict layering; a * says the callee is further down.
 #
 # core/Utils.jl              qubit ops, basis MPS, eval_mps, diagonal/shift MPOs, sampling plans,
-#                            dense MPO matrices, deprecation helpers (_depwarn_once, _renamed_kw)
+#                            dense MPO matrices, deprecation helper (_depwarn_once)
 #                            → Fibonacci*, MPOTools*
 # core/MPOTools.jl           mpo_kron, interleave_mpo & co., compose_power, _site_projector_mpo,
 #                            sum_mpos, _checked_sum_mpos, the size-aware default cutoff of the builders
@@ -270,9 +270,6 @@ export chern_marker_gpu, get_bands_gpu, get_dos_stochastic_gpu,
 # gpu/conductivity.jl        conductivity-only Tucker/QFT/Hadamard helpers
 #                            → Utils, TBSystem, rpa/bubble, qft/conjugation, gpu/device,
 #                              gpu/primitives
-# deprecated.jl              the 0.1 names kept through 0.2.x as deprecated aliases (get_C,
-#                            get_W, get_valley_C, get_C_gpu)
-#                            → Utils, Topology, gpu/topology
 
 include("core/Utils.jl")
 include("core/MPOTools.jl")
@@ -338,6 +335,5 @@ include("gpu/exciton.jl")
 include("gpu/nh.jl")
 include("gpu/timeev.jl")
 include("gpu/conductivity.jl")
-include("deprecated.jl")
 
 end

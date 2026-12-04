@@ -65,7 +65,7 @@ println("[info] Warm-up done.")
 
 # ── Chern marker (GPU) ────────────────────────────────────────────────────────
 println("[info] Building Chern marker (GPU McWeeny + C1–C4)...")
-@time C_at = TensorBinding.get_C_gpu(H;
+@time C_at = TensorBinding.chern_marker_gpu(H;
     method    = :mcweeny,
     maxdim    = maxdim,
     cutoff    = cutoff,

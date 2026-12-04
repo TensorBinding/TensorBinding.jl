@@ -19,7 +19,7 @@
 # regeneration to the next; they are kept at their old values. The 0.2.1 fix of
 # add_onsite! on spinful Hamiltonians regenerated tbsystem/add_onsite!/spinful, which
 # had pinned the v0.2.0 error; its new entry was spliced into the stored file, every
-# other entry kept, and the data header says so (this script has no --only).
+# other entry kept, and the data header says so (`--only` does this since 0.3).
 #
 # The cases themselves are defined in test/golden_scftopo.jl (module ScftopoGolden),
 # which this script includes with SCFTOPO_GOLDEN_GENERATOR defined so that only the
@@ -57,6 +57,24 @@ G.set_layout!(GOLDEN_LAYOUT)
 
 
 const OUTFILE = joinpath(@__DIR__, GOLDEN_LAYOUT === :auto ? "scftopo_auto_golden.jl" : "scftopo_golden.jl")
+
+# `--only name1,name2,…` (or `--only=…`): rerun these cases and splice their entries into
+# the stored file, every other entry kept as stored (the get_W/KPM entries move at the
+# 1e-11 level from one full regeneration to the next); the data header names them.
+const ONLY = let args = copy(ARGS), only = nothing
+    i = findfirst(a -> a == "--only" || startswith(a, "--only="), args)
+    if i !== nothing
+        bare = args[i] == "--only"
+        val = bare ? (i < length(args) ? args[i + 1] : error("--only needs a list of case names")) :
+                     split(args[i], '=', limit = 2)[2]
+        only = Set(String.(split(val, ',')))
+        deleteat!(args, bare ? (i:i + 1) : (i:i))
+    end
+    isempty(args) || error("unknown argument(s): ", join(args, " "),
+                           " (the only option is --only name1,name2,...)")
+    only
+end
+
 
 # The git tree hash of the working-tree src/, computed through a throwaway index.
 function src_info()
@@ -96,6 +114,8 @@ function write_golden(path, entries)
         println(io, "# Generated from $source")
         GOLDEN_LAYOUT === :auto && println(io, "# In the :auto site layout (TB_GOLDEN_LAYOUT=auto: every case run with the builders' default at :auto).")
         println(io, "# with Julia $VERSION. Regenerate only for an intentional behaviour change;")
+        ONLY === nothing || println(io, "# Rerun with --only from $source: ", join(sort!(collect(ONLY)), ", "),
+                                    "; every other entry kept as stored.")
         println(io, "# see the generator's header.")
         println(io, "#")
         println(io, "# Each entry is (name, throws, expected): `name` selects a case of")
@@ -117,7 +137,17 @@ function write_golden(path, entries)
     end
 end
 
-total = @elapsed entries = evaluate(G.CASES)
+cases = ONLY === nothing ? G.CASES : [c for c in G.CASES if first(c) in ONLY]
+ONLY === nothing || length(cases) == length(ONLY) ||
+    error("--only: unknown case(s) ", join(setdiff(ONLY, Set(first.(cases))), ", "))
+total = @elapsed fresh = evaluate(cases)
+entries = if ONLY === nothing
+    fresh
+else
+    byname = Dict(e.name => e for e in fresh)
+    [get(byname, e.name, (; name = e.name, throws = e.throws, expected = e.expected))
+     for e in include(OUTFILE)]
+end
 write_golden(OUTFILE, entries)
 
 # Round trip: every entry must read back with identical values and leaf types.

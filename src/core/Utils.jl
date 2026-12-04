@@ -5,7 +5,7 @@
 # sampling planners (real space, Fibonacci, k space), QTCI compression of
 # functions into MPS/MPO, diagonal MPO <-> MPS conversion, auxiliary-site
 # prepend/postpend, small-system debug helpers and the deprecation helpers
-# _depwarn_once/_renamed_kw.
+# _depwarn_once.
 #
 # Main entry points: get_mps, get_mpo, get_diagonal_mpo, qtt_mpo, eval_mps,
 # eval_mps_spatial, spatial_sampling_plan, interval_sampling_plan,
@@ -1850,8 +1850,8 @@ end
 # 13. Deprecation helpers
 # ============================================================
 
-# The 0.1 names and keywords renamed in 0.2 (src/deprecated.jl, `_renamed_kw`) keep
-# working through 0.2.x and go in 0.3. Each warns once per name and session:
+# The deprecated names of the package (the v0.2 auxiliary fields of TBHamiltonian, the
+# antimirror_* converters) warn once per name and session:
 # `Base.depwarn` is silent unless Julia runs with --depwarn=yes, which plain sessions and
 # IJulia do not, so the warning is a `@warn` with `maxlog=1`. Under --depwarn=error it
 # throws, as `Base.depwarn` does, so a test run with that flag shows that no internal
@@ -1862,24 +1862,4 @@ function _depwarn_once(msg::AbstractString, id::Symbol)
     return nothing
 end
 
-# A renamed keyword of `fn`: both spellings default to `nothing`; the old one is used with
-# a one-time warning, passing both is an ArgumentError, and an absent new one falls back
-# to `default`.
-function _renamed_kw(fn::Symbol, newname::Symbol, new, oldname::Symbol, old, default)
-    old === nothing && return something(new, default)
-    new === nothing ||
-        throw(ArgumentError("$fn: pass `$newname` or the deprecated `$oldname`, not both"))
-    _depwarn_once("$fn: the keyword `$oldname` is deprecated, use `$newname`",
-                  Symbol(fn, "_", oldname))
-    return old
-end
-
-# The value `:KPM` of the method keyword `kw` of `fn`, spelled `:kpm` since 0.2: mapped
-# with a one-time warning per function (one shared id would let the first function's
-# warning silence the others').
-function _kpm_method(fn::Symbol, kw::Symbol, method::Symbol)
-    method === :KPM || return method
-    _depwarn_once("$fn: $kw=:KPM is deprecated, use $kw=:kpm", Symbol(fn, "_", kw, "_KPM"))
-    return :kpm
-end
 

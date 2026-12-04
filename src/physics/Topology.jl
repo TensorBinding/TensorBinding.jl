@@ -53,9 +53,8 @@
 # `cutoff` kwargs, which are threaded into every apply, add, and truncate! call.
 #
 # Entry points: chern_marker, winding_marker, valley_chern_marker, get_valley_operator,
-#   get_thouless_pump, thouless_pump, get_C_op_MPO_from_P. The 0.1 names get_C, get_W
-#   and get_valley_C are deprecated aliases (src/deprecated.jl); so are the keywords
-#   Nchebychev (→ Ncheb), Λ (→ Lambda) and the value method=:KPM (→ :kpm).
+#   get_thouless_pump, thouless_pump, get_C_op_MPO_from_P. The 0.1 names get_C, get_W and
+#   get_valley_C, the keywords Nchebychev and Λ and the value method=:KPM went in 0.3.
 # Depends on: core/Utils.jl, core/TBSystem.jl, lattice/NNNeighbor.jl,
 #   solvers/kpm/recursion.jl, physics/Purification.jl (the density dispatcher
 #   _density_matrix behind _get_projector, _cached_density, _density_key,
@@ -86,8 +85,8 @@ Compute or retrieve the ground-state projector P for `H`.
 The projector comes from `get_density`'s dispatcher (`_density_matrix`,
 physics/Purification.jl), with the rules above: `:kpm` here, unlike `get_density`'s,
 never touches the density cache; `:sp2` runs `sp2_purify`'s default 40 iterations.
-`method=:KPM`, the spelling up to v0.1.1, is a deprecated alias of `:kpm` (until v0.1.1
-`:kpm` was an error here). Up to v0.1.1 `:KPM` also expanded a cached Chebyshev list
+Up to v0.1.1 the value was spelled `:KPM` (`:kpm` was an error here; the old spelling went
+in 0.3), and it also expanded a cached Chebyshev list
 shorter than `Ncheb`, always with cutoff 1e-8, and `:mcweeny`/`:sp2` returned a
 density matrix cached by any method, at any Fermi level or filling.
 """
@@ -98,7 +97,6 @@ function _get_projector(H::TBHamiltonian;
                          maxdim::Int      = 40,
                          cutoff::Float64  = 1e-8,
                          Nel              = nothing)
-    method = _kpm_method(:_get_projector, :method, method)
     if method == :kpm
         # H._tn_cache when it has ≥ Ncheb moments, else a fresh KPM_Tn(H, Ncheb)
         return _density_matrix(H, :kpm; ϵF=fermi, Ncheb=Ncheb, maxdim=maxdim,
@@ -172,9 +170,8 @@ assigns the same x-coordinate to both A and B sites of each UC.
 - `l`         : qubits per direction; inferred as `H.L ÷ 2` if `nothing`.
 - `Lambda`    : quenching period Λ (angle = xfunc/Λ); sets the Λ prefactor.
 
-The keywords `Nchebychev` and `Λ` and the value `method=:KPM` (the spellings up to
-v0.1.1, when this function was `get_W`) are deprecated aliases of `Ncheb`, `Lambda`
-and `:kpm`; passing an old and a new spelling together is an `ArgumentError`.
+Up to v0.1.1 this function was `get_W`, with the keywords `Nchebychev` and `Λ` and the
+value `method=:KPM`; those spellings went in 0.3.
 
 # Returns
 `calculate_winding(uc::Int) -> ComplexF64` where `uc` is a 1-indexed unit
@@ -190,12 +187,9 @@ function winding_marker(H::TBHamiltonian, xfunc=nothing;
                Nel              = nothing,
                quenched::Bool   = true,
                l                = nothing,
-               Lambda::Union{Nothing,Real} = nothing,
-               Nchebychev::Union{Nothing,Int} = nothing,   # deprecated: Ncheb
-               Λ::Union{Nothing,Real}  = nothing)          # deprecated: Lambda
-    Ncheb  = _renamed_kw(:winding_marker, :Ncheb, Ncheb, :Nchebychev, Nchebychev, 300)
-    Λ      = _renamed_kw(:winding_marker, :Lambda, Lambda, :Λ, Λ, 10)
-    method = _kpm_method(:winding_marker, :method, method)
+               Lambda::Union{Nothing,Real} = nothing)
+    Ncheb  = something(Ncheb, 300)
+    Λ      = something(Lambda, 10)
     _require_binary_position_space(H, "winding_marker")
     !has_aux(H, :sublattice) || aux_dim(H, :sublattice) == 2 ||
         error("winding_marker requires a 2-component sublattice index (dim=2); got dim=$(aux_dim(H, :sublattice)).")
@@ -394,8 +388,7 @@ traceless anti-Hermitian part gave the local markers imaginary parts of O(0.1)
 - `sites`   : full ITensor site index list (`length == L` or `L+1` for sublattice)
 - `xfunc`, `yfunc` : coordinate functions; `i` is 0-indexed over all physical sites
 - `l`       : qubits per spatial direction; inferred as `L ÷ 2` if `nothing`
-- `Lambda`  : quenching period Λ (quenching angle = coord / Λ); `Λ`, the spelling up
-  to v0.1.1, is a deprecated alias
+- `Lambda`  : quenching period Λ (quenching angle = coord / Λ)
 - `maxdim`  : MPO bond dimension during all multiplications
 - `cutoff`  : truncation threshold during all multiplications and subtractions
 - `quenched`: `true` = 4-term sin/cos decomposition; `false` = flat operators
@@ -437,9 +430,8 @@ function get_C_op_MPO_from_P(P, L, sites, xfunc, yfunc;
                               cutoff::Float64 = 1e-8,
                               quenched::Bool  = true,
                               sequential::Bool = false,
-                              pk_mpo          = nothing,
-                              Λ::Union{Nothing,Real} = nothing)   # deprecated: Lambda
-    Λ = _renamed_kw(:get_C_op_MPO_from_P, :Lambda, Lambda, :Λ, Λ, 10)
+                              pk_mpo          = nothing)
+    Λ = something(Lambda, 10)
     return _chern_marker(P, L, sites, xfunc, yfunc; l, Λ, maxdim, cutoff, quenched,
                          sequential, pk_mpo)
 end
@@ -774,11 +766,8 @@ Reuses `H._tn_cache` or `H._density_cache` when available.  `maxdim` and
 `cutoff` are forwarded uniformly to the projector computation and to all
 MPO multiplications in the Chern marker assembly.
 
-`Lambda` is the quenching period Λ (see `get_C_op_MPO_from_P`). The keywords `Λ` and
-`Nchebychev` and the value `method=:KPM` (the spellings up to v0.1.1, when this
-function was `get_C`) are deprecated aliases of `Lambda`, `Ncheb` and `:kpm`; passing
-an old and a new spelling together is an `ArgumentError` (up to v0.1.1 `Lambda`
-silently won over `Λ`).
+`Lambda` is the quenching period Λ (see `get_C_op_MPO_from_P`). Up to v0.1.1 this function
+was `get_C`; its keywords `Λ` and `Nchebychev` and the value `method=:KPM` went in 0.3.
 
 `sequential=true` (quenched mode only) skips the C1–C4 MPO×MPO products and
 instead applies `P` and the position operators to each basis state inside the
@@ -802,12 +791,9 @@ function chern_marker(H::TBHamiltonian, xfunc=nothing, yfunc=nothing;
                cutoff::Float64  = 1e-8,
                Nel              = nothing,
                quenched::Bool   = true,
-               sequential::Bool = false,
-               Λ::Union{Nothing,Real}         = nothing,   # deprecated: Lambda
-               Nchebychev::Union{Nothing,Int} = nothing)   # deprecated: Ncheb
-    Λ_val = Float64(_renamed_kw(:chern_marker, :Lambda, Lambda, :Λ, Λ, 10))
-    Ncheb  = _renamed_kw(:chern_marker, :Ncheb, Ncheb, :Nchebychev, Nchebychev, 300)
-    method = _kpm_method(:chern_marker, :method, method)
+               sequential::Bool = false)
+    Λ_val = Float64(something(Lambda, 10))
+    Ncheb  = something(Ncheb, 300)
     if _in_layout(H)
         # another layout: the same assembly, with the position operators and probes of the
         # layout (_chern_marker's `layout_H`); a sublattice factor at most, as below
@@ -941,9 +927,8 @@ to `get_C_op_MPO_from_P`, which evaluates the Chern marker as
                the valley operator spectrum is not already close to ±1).
 
 All remaining arguments are forwarded to `_get_projector` and
-`get_C_op_MPO_from_P`; see those functions for documentation. The keywords `Λ` and
-`Nchebychev` and the value `method=:KPM` (the spellings up to v0.1.1, when this
-function was `get_valley_C`) are deprecated aliases of `Lambda`, `Ncheb` and `:kpm`.
+`get_C_op_MPO_from_P`; see those functions for documentation (up to v0.1.1 this function
+was `get_valley_C`).
 """
 function valley_chern_marker(H::TBHamiltonian,
                       xfunc=nothing, yfunc=nothing;
@@ -958,12 +943,9 @@ function valley_chern_marker(H::TBHamiltonian,
                       cutoff::Float64 = 1e-8,
                       Nel             = nothing,
                       quenched::Bool  = true,
-                      sequential::Bool = false,
-                      Λ::Union{Nothing,Real}         = nothing,   # deprecated: Lambda
-                      Nchebychev::Union{Nothing,Int} = nothing)   # deprecated: Ncheb
-    Λ     = _renamed_kw(:valley_chern_marker, :Lambda, Lambda, :Λ, Λ, 10)
-    Ncheb  = _renamed_kw(:valley_chern_marker, :Ncheb, Ncheb, :Nchebychev, Nchebychev, 300)
-    method = _kpm_method(:valley_chern_marker, :method, method)
+                      sequential::Bool = false)
+    Λ     = something(Lambda, 10)
+    Ncheb  = something(Ncheb, 300)
     _in_layout(H) || _require_binary_position_space(H, "valley_chern_marker")
     _in_layout(H) && (has_aux(H, :spin) || has_aux(H, :nambu) || has_aux(H, :layer)) &&
         throw(ArgumentError("valley_chern_marker takes a sublattice factor only"))
@@ -1032,14 +1014,11 @@ length `N = 2^L`, and returns the raw coordinate.  For a 1-indexed chain:
   smooths the discontinuity at PBC at the cost of a `Λ` prefactor.  A negative
   `Lambda` (the default `-1.0`) means `Λ = N` (one full period), giving
   `sin(x/N) * N ≈ x` for `x ≪ N`.
-
-`Λ`, the spelling up to v0.1.1, is a deprecated alias of `Lambda`.
 """
 function get_pump_xop(L::Int, sites::Vector{<:Index}, xfunc;
                       quenched::Bool = false,
-                      Lambda::Union{Nothing,Real} = nothing,
-                      Λ::Union{Nothing,Real}      = nothing)   # deprecated: Lambda
-    Λ     = _renamed_kw(:get_pump_xop, :Lambda, Lambda, :Λ, Λ, -1.0)
+                      Lambda::Union{Nothing,Real} = nothing)
+    Λ     = something(Lambda, -1.0)
     N     = 2^L
     Λ_val = Λ < 0 ? Float64(N) : Λ
     if quenched
@@ -1170,9 +1149,6 @@ then compute the M1Q invariant C = M1Q(T) − M1Q(0).
 - `quenched` : `false` = flat x̂; `true` = sin-quenched (removes PBC discontinuity).
 - `Lambda`   : quenching period of the sin-quenched x̂ (see `get_pump_xop`).
 - `verbose`  : print progress.
-
-The keywords `Nchebychev` and `Λ` and the value `P_method=:KPM` (the spellings up to
-v0.1.1) are deprecated aliases of `Ncheb`, `Lambda` and `:kpm`.
 """
 function get_thouless_pump(H_of_t::Function, Nt::Int, T::Real, xfunc;
                            P_method::Symbol             = :mcweeny,
@@ -1184,12 +1160,9 @@ function get_thouless_pump(H_of_t::Function, Nt::Int, T::Real, xfunc;
                            Lambda::Union{Nothing,Real}  = nothing,
                            Nel                          = nothing,
                            r_center::Union{Nothing,Int} = nothing,
-                           verbose::Bool                = false,
-                           Nchebychev::Union{Nothing,Int} = nothing,   # deprecated: Ncheb
-                           Λ::Union{Nothing,Real}       = nothing)     # deprecated: Lambda
-    Ncheb    = _renamed_kw(:get_thouless_pump, :Ncheb, Ncheb, :Nchebychev, Nchebychev, 200)
-    Λ        = _renamed_kw(:get_thouless_pump, :Lambda, Lambda, :Λ, Λ, -1.0)
-    P_method = _kpm_method(:get_thouless_pump, :P_method, P_method)
+                           verbose::Bool                = false)
+    Ncheb    = something(Ncheb, 200)
+    Λ        = something(Lambda, -1.0)
     dt    = T / Nt
     H0    = H_of_t(0.0)
     _require_binary_site_order(H0, "get_thouless_pump")

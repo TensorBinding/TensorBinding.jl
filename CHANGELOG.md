@@ -280,6 +280,21 @@ Each old spelling warns once per name and session (a `@warn`; under
     `N × Q` matrices).
   - `antimirror_identity(lay)` → `MPO(lay.sites, "Id")`.
 
+### Removed
+
+- **The 0.1 names, as 0.2 promised** (`src/deprecated.jl` is gone): `get_C`, `get_W`,
+  `get_valley_C` and `get_C_gpu` (use `chern_marker`, `winding_marker`,
+  `valley_chern_marker`, `chern_marker_gpu`), the keywords `Nchebychev` (use `Ncheb`) and
+  `Λ` (use `Lambda`) of the topology functions, and the value `method=:KPM` (use `:kpm`).
+  The old names are undefined, an old keyword is an unknown keyword (a `MethodError`), and
+  `:KPM` an unknown method. The tracked examples use the new names
+  (`real_space_topology.ipynb`; the manuscript script `manuscript_chern_gpu.jl` calls
+  `chern_marker_gpu`, the same computation). Test `test/deprecations.jl`. Changed results:
+  the scftopo golden case `topology/get_C/hofstadter_mcweeny_sequential_Lambda`, whose
+  `both` field (`Λ` next to `Lambda`) was the ArgumentError of 0.2 and is now the
+  unknown-keyword MethodError, regenerated in both data files with the generator's new
+  `--only` (every other entry kept).
+
 ### Changed results
 
 - **The direct sublattice builders set `Lx`** (`honeycomb_sublattice_hamiltonian`,

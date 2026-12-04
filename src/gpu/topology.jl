@@ -4,8 +4,7 @@
 # (_chern_marker), with the GPU truncations as keywords. One entry point, so the
 # file has no sections. Moved from the former gpu/GPU_tk.jl.
 #
-# Main entry point: chern_marker_gpu (get_C_gpu up to v0.1.1, now a deprecated alias in
-# src/deprecated.jl).
+# Main entry point: chern_marker_gpu (get_C_gpu up to v0.1.1).
 # Depends on: core/TBSystem.jl, solvers/DMRG.jl (_ensure_scale!), physics/Topology.jl
 # (_chern_marker, _get_projector), physics/Purification.jl
 # (purification_initial_guess, _mcweeny_iterate, _sp2_iterate, _half_filling),
@@ -38,10 +37,8 @@ Returns the same closure `C_at(uc::Int) -> ComplexF64` as `chern_marker`.
 - The default `method` is `:mcweeny` (`chern_marker` defaults to `:kpm`), and
   `printinfo` prints progress.
 
-All other keyword arguments are identical to `chern_marker`, including the deprecated
-spellings up to v0.1.1 (when this function was `get_C_gpu`): `Λ` for `Lambda`,
-`Nchebychev` for `Ncheb` and `method=:KPM` for `:kpm`; passing an old and a new
-spelling together is an `ArgumentError` (up to v0.1.1 `Lambda` silently won over `Λ`).
+All other keyword arguments are identical to `chern_marker` (up to v0.1.1 this function
+was `get_C_gpu`).
 """
 function chern_marker_gpu(H::TBHamiltonian, xfunc=nothing, yfunc=nothing;
                    method::Symbol   = :mcweeny,
@@ -54,13 +51,10 @@ function chern_marker_gpu(H::TBHamiltonian, xfunc=nothing, yfunc=nothing;
                    Nel              = nothing,
                    quenched::Bool   = true,
                    dtype::Type{<:Complex} = ComplexF32,
-                   printinfo::Bool  = false,
-                   Λ::Union{Nothing,Real}         = nothing,   # deprecated: Lambda
-                   Nchebychev::Union{Nothing,Int} = nothing)   # deprecated: Ncheb
+                   printinfo::Bool  = false)
 
-    Λ_val = Float64(_renamed_kw(:chern_marker_gpu, :Lambda, Lambda, :Λ, Λ, 10))
-    Ncheb = _renamed_kw(:chern_marker_gpu, :Ncheb, Ncheb, :Nchebychev, Nchebychev, 300)
-    method = _kpm_method(:chern_marker_gpu, :method, method)
+    Λ_val = Float64(something(Lambda, 10))
+    Ncheb = something(Ncheb, 300)
     # in the anti-mirror layout the position operators and probes of chern_marker (layout_H)
     _in_layout(H) || _require_binary_position_space(H, "chern_marker_gpu")
     _in_layout(H) && (has_aux(H, :spin) || has_aux(H, :nambu) || has_aux(H, :layer)) &&
