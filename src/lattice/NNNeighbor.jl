@@ -212,7 +212,7 @@ Add the `nn`-th nearest-neighbor hopping to a 2D `TBHamiltonian`.
 - `lattice` / `geometry`: optional geometry hints for layered Hamiltonians whose
   `H.geometry` is not set. `lattice` may be `:square`, `:triangular`, or
   `:honeycomb`; `geometry` may be either a function `i -> r_i` or a coordinate
-  matrix with one row per position site, or per atom when `H.sublattice_s` is set.
+  matrix with one row per position site, or per atom when `H` has a sublattice factor.
 - `nn`: neighbor shell index (1 = nearest, 2 = next-nearest, etc.).
 - `tol`: the cutoff of the sum, by default `min(1e-8, 0.1/D)`, D the dimension of the site
   space (`1e-8` up to D = 2^23; see "Large systems" in [`get_Hamiltonian`](@ref)).

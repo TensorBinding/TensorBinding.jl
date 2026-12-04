@@ -176,12 +176,41 @@ end
     Random.seed!(11); Tl = TB.twisted_bilayer_hamiltonian(:square, 2, 2, 5.0; layout = :antimirror)
     Random.seed!(11); Tb = TB.twisted_bilayer_hamiltonian(:square, 2, 2, 5.0)
     @test TB.site_layout(Tl) isa TB.AntiMirrorLayout
-    # converted by swaps at a relative weight of 1e-16: ~1e-8 in norm on this QTCI term
-    @test isclose(labmat(Tl), labmat(Tb); tol = 1e-6)
-    # a layout object belongs to the sites of an existing Hamiltonian; an unknown name errors
+    # converted by swaps at the build's cutoff (1e-8, a relative weight): ~3e-6 in norm on
+    # this QTCI term, inside the build's own truncation
+    @test isclose(labmat(Tl), labmat(Tb); tol = 1e-5)
+    # ... and at its maxdim: the bond cap holds after the conversion (48 at the default swap
+    # cutoff, before A4's review)
+    Random.seed!(11); Tm = TB.twisted_bilayer_hamiltonian(:square, 4, 4, 5.0; maxdim = 12,
+                                                          layout = :antimirror)
+    @test maximum(linkdims(Tm.mpo)) <= 12
+    # the other stacked lattices: without a sublattice the layer factor is a qubit site, at
+    # the centre after the conversion
+    Bq = TB.bilayer_hamiltonian(:square, 2, 3; layout = :auto)
+    @test TB.site_layout(Bq) isa TB.AntiMirrorLayout
+    @test aux_index(Bq, :layer) == Bq.sites[Bq.L - Bq.Lx + 1]
+    @test isclose(labmat(Bq), labmat(TB.bilayer_hamiltonian(:square, 2, 3)))
+    Ml = TB.multilayer_hamiltonian(:square, 2, 2, 3; layout = :auto)
+    @test TB.site_layout(Ml) isa TB.AntiMirrorLayout
+    @test isclose(labmat(Ml), labmat(TB.multilayer_hamiltonian(:square, 2, 2, 3)))
+    # the chain layout: asked for on a 2D builder, or chosen by :auto for a register with
+    # Lx = 0 (a column of cells)
+    Kc = TB.kagome_hamiltonian(2, 2; layout = :chain)
+    @test TB.site_layout(Kc) === TB.ChainLayout()
+    @test isclose(labmat(Kc), labmat(TB.kagome_hamiltonian(2, 2)); tol = 1e-12)
+    K0 = TB.kagome_hamiltonian(0, 3; layout = :auto)
+    @test TB.site_layout(K0) === TB.ChainLayout()
+    @test isclose(labmat(K0), labmat(TB.kagome_hamiltonian(0, 3)); tol = 1e-12)
+    # the stateless layouts stand for their names
+    @test TB.site_layout(TB.kagome_hamiltonian(2, 2; layout = TB.BinaryLayout())) === TB.BinaryLayout()
+    @test TB.site_layout(TB.ssh_sublattice_hamiltonian(3; layout = TB.ChainLayout())) === TB.ChainLayout()
+    # an AntiMirrorLayout belongs to the sites of an existing Hamiltonian; an unknown name, or
+    # the anti-mirror layout of a chain, errors before the build
     Hb = TB.kagome_hamiltonian(2, 2)
     @test_throws ArgumentError TB.kagome_hamiltonian(2, 2; layout = TB.AntiMirrorLayout(Hb))
     @test_throws ArgumentError TB.kagome_hamiltonian(2, 2; layout = :mirror)
+    @test_throws ArgumentError TB.ssh_sublattice_hamiltonian(3; layout = :antimirror)
+    @test_throws ArgumentError TB.twisted_bilayer_hamiltonian(:square, 2, 2, 5.0; layout = :antimiror)
 end
 
 end # testset

@@ -137,7 +137,7 @@ turns it into an MPO on those `sites`).
   `get_bubble_mpo(H, H, ω)`.
 - `:magnetic` — transverse spin bubble χ^{+−}: projects H onto its
   spin-↑ and spin-↓ blocks and calls `get_magnon_bubble`.
-  Requires `H.spin_s !== nothing`. `MPOV` and the result then live on the
+  Requires a spin factor (`has_aux(H, :spin)`). `MPOV` and the result then live on the
   spin-projected sites (`H.sites` without the spin index), as in
   `get_magnon_susceptibility`.
 
@@ -505,7 +505,7 @@ the Wynn ε-algorithm for Padé acceleration of the geometric (bubble) series.
 - `:charge` (default) — density–density channel; uses `get_bubble_mpo(H, H, ω)`.
 - `:magnetic` — transverse spin channel S⁺S⁻; uses `get_magnon_bubble(H, ω)`.
   The spin-↑/↓ projections are performed once before the ω loop.
-  Requires `H.spin_s !== nothing`.
+  Requires a spin factor (`has_aux(H, :spin)`).
 
 **Key idea**: instead of inverting (I − Π₀V), build the Neumann series
   T₀ = Π₀,  Tₙ = Tₙ₋₁·V·Π₀  (so Σ Tₙ → χ_RPA as K→∞),
@@ -589,7 +589,7 @@ This corresponds to the Kubo S⁺S⁻ bubble
 
     Π₀^{+−}(ω) = ∑_k (f_{k↓} − f_{k↑}) / (ω − (ε_{k↓} − ε_{k↑}) + iη)
 
-Errors if `H.spin_s === nothing`.  All `get_bubble_mpo` keyword arguments
+Errors if `H` has no spin factor.  All `get_bubble_mpo` keyword arguments
 are accepted and forwarded.
 """
 function get_magnon_bubble(H::TBHamiltonian, ω::Real; kwargs...)

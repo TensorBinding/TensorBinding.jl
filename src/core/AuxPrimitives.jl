@@ -12,7 +12,7 @@
 # fused value of the factor values (a_1, …, a_m), 1-based, is
 #     c = 1 + Σ_k (a_k − 1)·∏_{j>k} q_j,
 # so an operator on the fused site is the `kron` of the factor operators in slot order.
-# Fusing and unfusing are permutations of basis vectors: no SVD, no cutoff, except `unfuse`,
+# Fusing and unfusing are permutations of basis vectors: no SVD, no cutoff, except `aux_unfuse`,
 # which re-creates the bonds between separate sites.
 #
 # Contents by section:
@@ -24,11 +24,11 @@
 #      layout_diagonal, layout_diagonal_mpo
 #   3. operators on factors: aux_operator, aux_embed (primitive 1)
 #   4. blocks of an operator: aux_block, aux_blocks, aux_trace (primitives 2–4)
-#   5. aux_expectation, unfuse (primitives 7, 8)
+#   5. aux_expectation, aux_unfuse (primitives 7, 8)
 #
 # Main entry points: position_sites, auxiliary_sites, aux_state, layout_state, layout_element,
 # layout_diagonal, layout_diagonal_mpo, aux_operator, aux_embed, aux_block, aux_blocks,
-# aux_trace, aux_expectation, unfuse.
+# aux_trace, aux_expectation, aux_unfuse.
 #
 # Depends on: Register (AuxRegister, _reg_*, _derived_index), TBSystem (TBHamiltonian,
 # site_layout, has_aux), Utils (_mpo_site_pair); the AntiMirrorLayout method of
@@ -772,22 +772,22 @@ function aux_expectation(H::TBHamiltonian, ψ::MPS, pairs::Pair{Symbol}...)
 end
 
 """
-    unfuse(W, H; cutoff=1e-16, maxdim=nothing) -> MPO
-    unfuse(H; cutoff=1e-16, maxdim=nothing) -> TBHamiltonian
+    aux_unfuse(W, H; cutoff=1e-16, maxdim=nothing) -> MPO
+    aux_unfuse(H; cutoff=1e-16, maxdim=nothing) -> TBHamiltonian
 
 The fused auxiliary site of `H` split back into one site per factor, in slot order (the
 first slot nearest the start of the chain), by SVDs that re-create the bonds between them:
 exact up to `cutoff`, a relative weight. For interop with code that needs separate sites.
 Without a fused site, `W` (or `H`) is returned unchanged.
 """
-function unfuse(W::Union{MPO, MPS}, H::TBHamiltonian; cutoff::Real = 1e-16, maxdim = nothing)
+function aux_unfuse(W::Union{MPO, MPS}, H::TBHamiltonian; cutoff::Real = 1e-16, maxdim = nothing)
     _chain_sites(W) == H.sites ||
-        throw(ArgumentError("unfuse: the operator must be on the sites of H, in their order"))
+        throw(ArgumentError("aux_unfuse: the operator must be on the sites of H, in their order"))
     W2, _ = _unfuse(W, getfield(H, :aux); cutoff, maxdim)
     return W2
 end
 
-function unfuse(H::TBHamiltonian; cutoff::Real = 1e-16, maxdim = nothing)
+function aux_unfuse(H::TBHamiltonian; cutoff::Real = 1e-16, maxdim = nothing)
     reg = getfield(H, :aux)
     reg.fused === nothing && return H
     W2, reg2 = _unfuse(H.mpo, reg; cutoff, maxdim)

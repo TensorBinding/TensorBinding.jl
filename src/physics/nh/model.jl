@@ -106,7 +106,7 @@ The result is a copy of `H` with the block operator as `mpo`, the extra site in
 `sites` and `aux_side = block_placement` (the side of the block index, the
 outermost auxiliary index). `L` and `N` stay those of `H`: they count the
 position register, as for any auxiliary index; the block index is not recorded in
-an auxiliary field (`spin_s`, …), so routines that locate sites through those fields
+the auxiliary register (`has_aux`, `aux_index`), so routines that locate sites through it
 do not know it.
 """
 function hermitized_hamiltonian(H::TBHamiltonian;

@@ -181,7 +181,7 @@ function get_bands_gpu(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
 
     # ── Legacy sublattice masks — pre-built on CPU, moved to GPU once ────────
     # Built only when `sublattice=true` (legacy models without a sublat aux index).
-    # For models that use H.sublattice_s (honeycomb, kagome…), sublat_proj=true
+    # For models with a sublattice factor (honeycomb, kagome…), sublat_proj=true
     # and sublattice=false, so this block is skipped entirely.
     if sublattice
         if D == 1

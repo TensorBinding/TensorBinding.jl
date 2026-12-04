@@ -53,8 +53,8 @@
 # it as the `*_side` keywords).
 #
 # When `H::TBHamiltonian` is passed to `get_bands`, all auxiliary indices are
-# auto-detected from the struct fields (H.spin_s, H.nambu_s, H.layer_s,
-# H.sublattice_s) by `_aux_projection` and never need to be passed manually.
+# auto-detected from the auxiliary register of H (has_aux, aux_index) by
+# `_aux_projection` and never need to be passed manually.
 #
 # == High-symmetry k-path shortcut (kpath.jl) ==
 # The `kpath` kwarg in the `TBHamiltonian` overload of `get_bands` eliminates
@@ -139,18 +139,18 @@
 #       Channels: 1=↑, 2=↓.  kwarg: proj_s.
 #
 #   Step 1c layer_proj  — layer aux index (bilayer / multilayer)
-#       For bilayer_hamiltonian / twisted_bilayer_hamiltonian models (H.layer_s).
+#       For bilayer_hamiltonian / twisted_bilayer_hamiltonian models (a layer factor).
 #       Sectors: 1…n_layers.  kwarg: proj_layer.
 #
 #   Step 1b sublat_proj — sublattice aux index (explicit aux models only)
 #       For honeycomb_sublattice_hamiltonian, kagome_hamiltonian,
-#       lieb_hamiltonian, dice_hamiltonian (H.sublattice_s set).
+#       lieb_hamiltonian, dice_hamiltonian (a sublattice factor).
 #       Sectors: 1…dim(sublat_s).  kwarg: proj_sl.
 #
 #   Step 2  sublattice  — LEGACY mask sandwich (preset models, no aux index)
 #       For HUniform2Dhex, H2DChernhex, HUniform2Dtri, HQC2Dsquare, …
 #       The sublattice structure is implicit in the hopping MPO.
-#       Use this when H.sublattice_s is nothing.  kwarg: proj_sl (shared).
+#       Use this when H has no sublattice factor.  kwarg: proj_sl (shared).
 #
 #   Step 3  QFT + diagonal extraction + KPM weight accumulation  (always)
 #       T_k   = conjugate_by_qft(T_proj)
@@ -196,7 +196,7 @@ an `ArgumentError` instead.
 **Nambu (BdG particle/hole) projection — Step 0:**
 - `nambu_proj`   : project each T_n onto Nambu sectors (default `false`).
 - `proj_nambu`   : `1` = particle only, `2` = hole only, `nothing` = sum both.
-- `nambu_s`      : the Nambu `Index` (auto-detected from `H.nambu_s` via the
+- `nambu_s`      : the Nambu `Index` (auto-detected from `aux_index(H, :nambu)` via the
                    `TBHamiltonian` overload).
 - `nambu_side`   : `:pre` (default) or `:post` — position of the Nambu site.
 
@@ -214,14 +214,14 @@ an `ArgumentError` instead.
 **Layer projection — Step 1c (bilayer / multilayer):**
 - `layer_proj`   : project each T_n onto individual layers (default `false`).
 - `proj_layer`   : `k` = layer k only, `nothing` = sum all layers.
-- `layer_s`      : the layer `Index` (auto-detected from `H.layer_s`).
+- `layer_s`      : the layer `Index` (auto-detected from `aux_index(H, :layer)`).
 - `layer_side`   : `:pre` (default) — layer is always prepended.
 
 **Sublattice auxiliary projection — Step 1b (kagome, Lieb, honeycomb):**
 - `sublat_proj`  : project each T_n onto sublattice aux sectors (default `false`).
 - `proj_sl`      : `k` = sublattice k only, `nothing` = sum all.  Shared with
                    the legacy `sublattice` flag (Step 2).
-- `sublat_s`     : the sublattice `Index` (auto-detected from `H.sublattice_s`).
+- `sublat_s`     : the sublattice `Index` (auto-detected from `aux_index(H, :sublattice)`).
 - `sublat_side`  : `:post` (default) or `:pre` — position of the sublattice site.
 
 **Legacy sublattice mask projection — Step 2 (2-sublattice models without aux index):**

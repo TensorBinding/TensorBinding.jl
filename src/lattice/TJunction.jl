@@ -1,6 +1,6 @@
 # TJunction.jl — T/Y-junction Hamiltonians via a spin-1 (dim-3) chain-label index:
 # three 1D chains meeting at a common site, and a triangular lattice of such
-# junctions, each returned as a TBHamiltonian with the index in H.sublattice_s.
+# junctions, each returned as a TBHamiltonian with the index as its sublattice factor.
 #
 # Entry points: add_tjunction!, tjunction_hamiltonian,
 #   tjunction_lattice_hamiltonian, tjunction_index; _is_tjunction (the check of the
@@ -80,7 +80,7 @@ T-junction where only two of the three branches are mutually coupled).
 branches radiating at 0°, 120°, 240° from the origin (junction site).
 See `tjunction_positions` for the atom index convention.
 
-After the call, `H.sublattice_s` stores the TJunction index and
+After the call, the sublattice factor of `H` holds the TJunction index and
 `H.aux_side = :post`.  All caches are invalidated.
 
 `cutoff` is the relative cutoff of the sum. The default is `min(1e-8, 0.1/D)`, D = 3·2^L
@@ -177,9 +177,9 @@ with hopping amplitude `t` meeting at a common junction site.
 
 **Encoding** (`L+1` sites total):
 - Sites 1…L : `L` position qubits (chain length = `2^L` per branch)
-- Site  L+1 : dim-3 "TJunction" index (postpended), stored in `H.sublattice_s`
+- Site  L+1 : dim-3 "TJunction" index (postpended), the sublattice factor (`aux_index(H, :sublattice)`)
 
-**Chain-label states** (in `H.sublattice_s`):
+**Chain-label states** (the values of the sublattice factor):
   1 ↔ branch |-1⟩,  2 ↔ branch |0⟩,  3 ↔ branch |+1⟩
 
 **Geometry** (`H.geometry`): 2D Y-junction with branches at 0°, 120°, 240°
@@ -273,7 +273,8 @@ where each unit cell is a T-junction with three arms of `2^L` sites.
 - `boundary`      : `:open` or `:periodic` for intra-arm hopping
 - `cutoff`, `maxdim` : MPO truncation parameters
 
-`H.sublattice_s` stores the dim-3 TJunction index; `H.aux_side = :post`.
+In the binary layout the sublattice factor (dim 3, `aux_index(H, :sublattice)`) holds the
+TJunction index, the last site (`H.aux_side = :post`).
 `H.L = Lx + Ly + L`, `H.N = 2^(Lx+Ly) * 2^L` (unit_cells × arm_length).
 
 Examples

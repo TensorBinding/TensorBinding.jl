@@ -73,10 +73,9 @@ export fibonacci_ldos_sampling_plan, kspace_sampling_plan, spatial_sampling_plan
 export to_layout, site_layout, layout_state, layout_element, layout_diagonal,
        layout_diagonal_mpo, layout_kspace_diagonal, layout_kspace_vector, position_sites,
        auxiliary_sites, axis_shift_mpo, has_aux, aux_dim, aux_index, aux_operator, aux_embed, aux_block,
-       aux_blocks, aux_trace, aux_state, aux_expectation, unfuse
-# Bit orders: the anti-mirror 2D layout (position_spaces/BitOrder.jl)
-export antimirror_diagonal, antimirror_diagonal_mpo, antimirror_element, antimirror_identity,
-       antimirror_state, from_antimirror, to_antimirror
+       aux_blocks, aux_trace, aux_state, aux_expectation, aux_unfuse
+# (The deprecated antimirror_* converters of position_spaces/BitOrder.jl are not exported:
+# they were never in a release, and their one user calls them qualified.)
 # GPU entry points (need `using CUDA`)
 export chern_marker_gpu, get_bands_gpu, get_dos_stochastic_gpu,
        get_exciton_ldos_spatial_gpu, get_ldos_spatial_gpu, get_ldos_spatial_mps_gpu,
@@ -125,7 +124,7 @@ export chern_marker_gpu, get_bands_gpu, get_dos_stochastic_gpu,
 # core/AuxPrimitives.jl     the label interface of a site layout (position_sites, layout_state,
 #                            layout_element, layout_diagonal(_mpo)) and the register primitives
 #                            (aux_operator, aux_embed, aux_block(s), aux_trace, aux_state,
-#                            aux_expectation, unfuse), in any layout, fused or not
+#                            aux_expectation, aux_unfuse), in any layout, fused or not
 #                            → Utils, Register, TBSystem, BitOrder*
 # core/AuxExtend.jl         adding an auxiliary factor to a register in a non-binary layout (the
 #                            centre block re-fused in canonical order, exactly)

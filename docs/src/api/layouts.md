@@ -13,7 +13,7 @@ of `H`), which makes them cheaper.
 
 | layout | order of the sites | for |
 |---|---|---|
-| `BinaryLayout()`, `:binary` | the order of v0.2: the position bits most significant first (in 2D the y bits, then the x bits), the auxiliary sites at one end | the default; every v0.2 code path |
+| `BinaryLayout()`, `:binary` | the order of v0.2: the position bits most significant first (in 2D the y bits, then the x bits), the auxiliary sites at the ends | the default; every v0.2 code path |
 | `ChainLayout()`, `:chain` | 1D: the position bits, then the auxiliary sites, Nambu outermost | 1D registers |
 | `AntiMirrorLayout`, `:antimirror` | 2D: the y bits from the most to the least significant, the auxiliary sites at the centre, the x bits from the least to the most significant | 2D registers |
 
@@ -30,20 +30,35 @@ lighter than one fused site of all the factors. Fusing remains available
   default), `:auto`, `:chain` or `:antimirror`. The multi-atom lattices (honeycomb, kagome,
   Lieb, dice) are built natively in the anti-mirror layout, as exact automata of their bond
   lists; the other models are converted from their binary build.
-- The lattice builders take the same keyword: the multi-atom builders
-  (`kagome_hamiltonian`, `honeycomb_sublattice_hamiltonian`, …) build natively, with any
-  amplitudes; `ssh_sublattice_hamiltonian` returns the chain layout; the stacked lattices
-  (`bilayer_hamiltonian`, `twisted_multilayer_hamiltonian`, …) are converted. A layout
-  object is refused: it belongs to the sites of an existing Hamiltonian.
+- The lattice builders take the same keyword (the flake and T-junction builders do not):
+  the multi-atom builders (`kagome_hamiltonian`, `honeycomb_sublattice_hamiltonian`, …)
+  build natively, with any amplitudes; `ssh_sublattice_hamiltonian` returns the chain
+  layout; the stacked lattices (`bilayer_hamiltonian`, `twisted_multilayer_hamiltonian`, …)
+  are converted at their `cutoff` and `maxdim`. `:auto` picks the chain layout for a
+  register with `Lx = 0`. `BinaryLayout()` and `ChainLayout()` stand for `:binary` and
+  `:chain`; an `AntiMirrorLayout` is refused, since it belongs to the sites of an existing
+  Hamiltonian.
 - [`to_layout`](@ref) converts a Hamiltonian (`to_layout(H, :auto)`), or an operator or a
   state between the layouts of two Hamiltonians (`to_layout(W, from, to)`), exactly up to
   its cutoff. [`site_layout`](@ref) returns the layout of `H`.
 - The model mutators (`add_onsite!`, `add_hopping!`, `add_spin!`, `add_zeeman!`,
   `add_soc!`, `add_superconductivity!`, …) and the solvers (KPM spectral functions, bands,
   QPI, purification, topological markers, SCF, RPA, non-Hermitian terms, the GPU twins) take
-  a Hamiltonian in any layout. In 2D they build the hops from per-axis shifts
-  ([`axis_shift_mpo`](@ref)), so no bond crosses a row end; `boundary = :torus` wraps each
-  axis on itself.
+  a Hamiltonian in any layout, with the exceptions below.
+- In the anti-mirror layout the 2D terms are built from per-axis shifts
+  ([`axis_shift_mpo`](@ref)), so no bond crosses a row end, and `boundary = :torus` wraps
+  each axis on itself. In the binary and chain orders the 2D caveats of v0.2 remain: Rashba
+  coupling, p-wave pairing and the non-Hermitian directional hops act along the linear
+  index, with bonds across the row ends.
+- Not in another layout yet (an `ArgumentError`; convert with `to_layout(H, :binary)`):
+  the block readouts (`reduce = :block`) of `get_ldos_spatial`, its GPU twin and
+  `get_scf_magnetization_gpu`, `add_tjunction!`, the exciton
+  functions (`exciton_hamiltonian`, `get_exciton_bands`, `get_exciton_continuum`), and
+  probe states with auxiliary values. `chern_marker_gpu` takes a sublattice factor at most
+  there, and a few functions need a position-only Hamiltonian in the anti-mirror layout:
+  `add_nh_onsite!`, `loss_profile_mpo(space = :position)`, the non-scalar modes of
+  `nh_spectrum_grid`, `get_scf(…, :cdw)` with a non-local interaction,
+  `scf_pwave_equalspin` and `get_scf_magnetization_gpu`.
 
 ## Reading results by cell label
 
@@ -63,13 +78,14 @@ The register primitives act on factors in every layout, fused or not:
 [`aux_operator`](@ref) and [`aux_embed`](@ref) build an operator on factors (alone, or
 times a position-space term), [`aux_block`](@ref), [`aux_blocks`](@ref) and
 [`aux_trace`](@ref) take blocks and partial traces, [`aux_state`](@ref) and
-[`aux_expectation`](@ref) build factor states and measure them, and [`unfuse`](@ref)
+[`aux_expectation`](@ref) build factor states and measure them, and [`aux_unfuse`](@ref)
 splits a fused site back into one site per factor.
 
 ## Migrating from 0.2
 
-- Under `layout = :binary`, the default, nothing changes: the v0.2 code paths and their
-  results are kept.
+- Under `layout = :binary`, the default, the layout machinery changes nothing: the v0.2
+  code paths are kept (the results that changed in 0.3 for other reasons are listed in the
+  CHANGELOG, "Changed results").
 - Results in another layout agree with the binary ones up to truncation. Compare them by
   label, through the `layout_*` readouts, not by site position.
 - The auxiliary fields `H.spin_s`, `H.nambu_s`, `H.layer_s` and `H.sublattice_s` are
@@ -85,7 +101,12 @@ splits a fused site back into one site per factor.
   wrappers that keep their results: use [`to_layout`](@ref) and the `layout_*` readouts.
   `to_antimirror(H)` fuses the factors and returns a Hamiltonian that only the MPO algebra
   accepts; `to_layout(H, AntiMirrorLayout(H; fuse = true))` gives the same site order with
-  the whole API.
+  the layout API. For an operator or a state, `to_antimirror(W, lay)` becomes
+  `to_layout(W, BinaryLayout(), lay)` and `from_antimirror(W, lay)` becomes
+  `to_layout(W, lay, BinaryLayout())`. The readouts take their auxiliary values by factor
+  name (`aux = (spin = 2,)`) and return arrays with one dimension per factor, in canonical
+  order, where the old ones took tuples and returned `N × Q` matrices in the order of
+  `lay.aux`.
 
 ## API
 

@@ -76,10 +76,10 @@ Fields
                    spin (`add_spin!`), layer (bilayer/multilayer constructors), sublattice
                    (kagomé/Lieb/honeycomb/dice constructors), each on a site of its own or
                    in a slot of one fused site. Query it with `has_aux(H, :spin)` and
-                   `aux_dim(H, :spin)`. The v0.2 fields `spin_s`, `nambu_s`, `layer_s` and
-                   `sublattice_s` stay readable as properties: the factor's `Index`, or
-                   `nothing` when absent (an error for a fused factor, which has no `Index`
-                   of its own).
+                   `aux_dim(H, :spin)`, and `aux_index(H, :spin)` for the `Index` of a
+                   factor's own site. The v0.2 fields `spin_s`, `nambu_s`, `layer_s` and
+                   `sublattice_s` remain as deprecated properties (a warning once per
+                   field) with the value of `aux_index` (an error for a fused factor).
 - `aux_side`     : `:pre` or `:post` — position of the outermost aux index in `sites`
 
 **Site layout**
@@ -337,9 +337,15 @@ end
     return _aux_index(H, _AUX_FACTOR_OF_FIELD[name])
 end
 
-function _aux_field_access(name::Symbol, mode::Symbol)
+# (`write` is positional: a keyword would add a frame, the keyword body `#_aux_field_access#…`,
+# that _check_internal_aux_read does not know as read machinery.)
+function _aux_field_access(name::Symbol, mode::Symbol, write::Bool = false)
     if mode === :throw_internal
         _check_internal_aux_read(name)
+    elseif mode === :warn && write
+        _depwarn_once("`H.$name = s` is deprecated: build a copy with " *
+                      "TBHamiltonian(H; $name = s), or add the factor with its add_*! " *
+                      "function", Symbol(name, :_write))
     elseif mode === :warn
         f = _AUX_FACTOR_OF_FIELD[name]
         _depwarn_once("`H.$name` is deprecated: use aux_index(H, :$f) for its Index, " *
@@ -535,7 +541,7 @@ end
 # register (as in v0.2, the caches are kept).
 @noinline function _aux_field_write(H::TBHamiltonian, name::Symbol, x)
     mode = _AUX_FIELD_READS[]
-    mode === :allow || _aux_field_access(name, mode)
+    mode === :allow || _aux_field_access(name, mode, true)
     s = x === nothing ? nothing : convert(Index, x)
     _set_aux_index!(H, _AUX_FACTOR_OF_FIELD[name], s)
     return s
@@ -642,7 +648,8 @@ whose sites are not on the `honeycomb_positions` lattice.
 
 For the multi-atom lattices `L` (`= Lx + Ly` in 2D) counts only the position
 qubits; the total atom count is `n_sub × 2^L` with `n_sub` the atoms per cell.
-The sublattice index is stored in `H.sublattice_s` with `H.aux_side = :post`.
+In the binary layout the sublattice factor (`aux_index(H, :sublattice)`) is the last site,
+`H.aux_side = :post`.
 `H.geometry` returns the full real-space position of each atom (1-indexed over
 all `n_sub × 2^L` atoms) and `H.geometry_uc` the Bravais position of its cell.
 
@@ -789,13 +796,15 @@ function get_Hamiltonian(geometry::String, params;
         H.scale = _default_scale(entry, H, params, L; tol, maxdim = ms, kwargs...)
     end
     # Another layout: the multi-atom lattices are built in it (above), the others converted
-    # from their binary build (exact up to the swap cutoff).
+    # from their binary build (exact up to the swap cutoff), capped at a `maxdim` given
+    # explicitly (not the implicit 15 of the builders: the bonds of the anti-mirror order
+    # differ from the binary ones, and an implicit cap would truncate the conversion).
     (target === :binary || native) && return H
     # a 2D model whose builder records no Lx ("haldane") cannot be laid out by dimension
     (entry.dim == 2 && H.Lx === nothing) &&
         throw(ArgumentError("get_Hamiltonian(\"$(entry.name)\"; layout = :$target): the builder " *
                             "records no Lx, so the axes are unknown; build with layout = :binary"))
-    return to_layout(H, target)
+    return to_layout(H, target; maxdim)
 end
 
 # The models built as exact carry automata (lattice/automata.jl): "chain_1d", the presets
@@ -1067,7 +1076,7 @@ Add a hopping term to `H`.
 - `f(i)`, 1-arg `Function` — spatially varying amplitude per site, QTCI-compressed.
 - `f(i,j)`, 2-arg `Function` — full N×N matrix, QTCI-compressed (`nn` ignored).
 
-**Sublattice keywords** (`H.sublattice_s` must be set; call before `add_spin!` etc.)
+**Sublattice keywords** (`H` must have a sublattice factor; call before `add_spin!` etc.)
 
 - `sublat=k` — **intra-sublattice**: restrict the full kinetic term to sublattice `k`
   by postpending the projector `|k⟩⟨k|`.  Works with all three `f` modes.
@@ -1261,7 +1270,7 @@ almost everywhere (see [`get_mps`](@ref)). Pass the values as a vector, or
 `check=true` to check the QTCI build against `f` and replace it when it is wrong
 (`false` by default, the build of v0.2.0).
 
-**`sublat` keyword** (`H.sublattice_s` must be set)
+**`sublat` keyword** (`H` must have a sublattice factor)
 
 - `sublat=nothing` (default) — applies `f` equally to all sublattices.
 - `sublat=k` — restricts the potential to sublattice `k` only via `|k⟩⟨k|`.
@@ -1275,7 +1284,7 @@ almost everywhere (see [`get_mps`](@ref)). Pass the values as a vector, or
   Works for any sublattice-carrying `TBHamiltonian` (kagome, Lieb, dice, …)
   and for spatially-varying `f` as well.
 
-**`layer` keyword** (`H.layer_s` must be set)
+**`layer` keyword** (`H` must have a layer factor)
 
 - `layer=nothing` — apply the same onsite term to every layer.
 - `layer=k` — apply only to layer `k`.

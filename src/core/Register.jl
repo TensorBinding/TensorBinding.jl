@@ -12,7 +12,7 @@
 # - the auxiliary register (`AuxRegister`): which factors the Hamiltonian carries, and for
 #   each one either its own site (an `Index`) or a slot of the one fused site that holds
 #   several factors. It replaces the four fields `spin_s`, `nambu_s`, `layer_s`,
-#   `sublattice_s` of v0.2, which stay readable through `getproperty` (core/TBSystem.jl).
+#   `sublattice_s` of v0.2, which remain as deprecated properties (core/TBSystem.jl).
 #
 # Under `BinaryLayout` the register stores the indices it is given verbatim, without
 # checking that they are sites of the Hamiltonian, so that every result of v0.2 is kept

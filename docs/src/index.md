@@ -67,14 +67,11 @@ functions need CUDA.jl to be loaded (see the README).
   `evolve_with_propagator`, `evolve_with_tdvp`, `evolve_with_tdvp_timedep`
 - Sampling plans: `fibonacci_ldos_sampling_plan`, `kspace_sampling_plan`,
   `spatial_sampling_plan`
-- Site layouts (see the Site Layouts page): `aux_block`, `aux_blocks`, `aux_dim`, `aux_index`,
-  `aux_embed`, `aux_expectation`, `aux_operator`, `aux_state`, `aux_trace`,
+- Site layouts (see the Site Layouts page): `aux_block`, `aux_blocks`, `aux_dim`, `aux_embed`,
+  `aux_expectation`, `aux_index`, `aux_operator`, `aux_state`, `aux_trace`, `aux_unfuse`,
   `auxiliary_sites`, `axis_shift_mpo`, `has_aux`, `layout_diagonal`, `layout_diagonal_mpo`,
   `layout_element`, `layout_kspace_diagonal`, `layout_kspace_vector`, `layout_state`,
-  `position_sites`, `site_layout`, `to_layout`, `unfuse`
-- Deprecated converters of the anti-mirror 2D layout, replaced by the site-layout functions:
-  `antimirror_diagonal`, `antimirror_diagonal_mpo`, `antimirror_element`,
-  `antimirror_identity`, `antimirror_state`, `from_antimirror`, `to_antimirror`
+  `position_sites`, `site_layout`, `to_layout`
 - GPU: `chern_marker_gpu`, `get_bands_gpu`, `get_dos_stochastic_gpu`,
   `get_exciton_ldos_spatial_gpu`, `get_ldos_spatial_gpu`, `get_ldos_spatial_mps_gpu`,
   `get_nh_density_trajectory_gpu`, `get_nh_dos_grid_gpu`, `get_nh_dos_points_gpu`,

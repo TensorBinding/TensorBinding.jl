@@ -301,7 +301,7 @@ position bits: `position` defaults to `:post` there, and `:pre` is an error.
 the dimension of the new site space (`1e-8` up to D = 2^23; see "Large systems" in
 [`get_Hamiltonian`](@ref)).
 
-No-op if `H` is already spinful (`H.spin_s !== nothing`).
+No-op if `H` is already spinful (`has_aux(H, :spin)`).
 Invalidates all caches.
 """
 function add_spin!(H::TBHamiltonian; cutoff::Union{Nothing,Real}=nothing, maxdim::Int=200,
@@ -506,7 +506,7 @@ function add_superconductivity!(H::TBHamiltonian, Δ;
                             "the p-wave pairing runs along the linear index"))
     _require_binary_position_space(H, "add_superconductivity!")
     !has_aux(H, :nambu) ||
-        error("BdG already applied (H.nambu_s is set). Cannot apply twice.")
+        error("BdG already applied (H has a Nambu factor). Cannot apply twice.")
 
     pos   = _aux_position(H, position, H.aux_side, "add_superconductivity!")
     pos_s = _pos_sites(H)
@@ -773,7 +773,7 @@ end
 # (_project_aux_sectors); a direct call only knows that no Index was given.
 project_aux(::MPO, ::Nothing, ::Integer; side::Symbol=:pre) =
     error("project_aux: the auxiliary Index is nothing (no such DOF on the Hamiltonian); " *
-          "pass H.spin_s, H.nambu_s, H.layer_s or H.sublattice_s (aux_site(H, which) " *
+          "pass aux_index(H, :spin) or the index of another factor (aux_site(H, which) " *
           "returns it with its side).")
 
 # The check of project_aux and _project_aux_gpu: `s` must be the site index of
@@ -1136,12 +1136,12 @@ function _project_aux_sectors(T::MPO, aux::AuxProjection;
                               spin_index       = nothing,
                               sublattice::Bool = aux.sublat.on)
     (; nambu, spin, layer, sublat) = aux
-    nambu.on   && _require_aux_index(nambu.index, "nambu_proj", "Nambu", "H.nambu_s", "nambu_s")
+    nambu.on   && _require_aux_index(nambu.index, "nambu_proj", "Nambu", "aux_index(H, :nambu)", "nambu_s")
     spin.on    && isnothing(spin_index) &&
-                  _require_aux_index(spin.index, "spin_proj", "spin", "H.spin_s", "spin_s_aux")
-    layer.on   && _require_aux_index(layer.index, "layer_proj", "layer", "H.layer_s", "layer_s")
+                  _require_aux_index(spin.index, "spin_proj", "spin", "aux_index(H, :spin)", "spin_s_aux")
+    layer.on   && _require_aux_index(layer.index, "layer_proj", "layer", "aux_index(H, :layer)", "layer_s")
     sublattice && _require_aux_index(sublat.index, "sublat_proj", "sublattice",
-                                     "H.sublattice_s", "sublat_s")
+                                     "aux_index(H, :sublattice)", "sublat_s")
     Ts = nambu.on ?
         [project(T, nambu.index::Index, σ; side=nambu.side)
          for σ in _sector_range(nambu.sector, 2)] :

@@ -19,7 +19,7 @@ bugs without breaking the API.
   labels. For projectors and functions of H the bonds are markedly smaller and products
   cheaper than in the binary order. Opt-in: nothing changes for Hamiltonians in the binary
   order. These seven names were written for the DFT codes and are superseded by the layout
-  API below; they remain as deprecated wrappers (see "Deprecated").
+  API below; they remain as deprecated wrappers, not exported (see "Deprecated").
 - **`AntiMirrorSpace`**, the position space of a `TBHamiltonian` in that layout, and the
   guard `_require_binary_site_order`, which only spaces that permute the sites trip: the
   label-based builders and mutators, probes with auxiliary values, block readouts, QFT, RPA
@@ -31,7 +31,7 @@ bugs without breaking the API.
   are not: `to_layout`, `site_layout`, `layout_state`, `layout_element`, `layout_diagonal`,
   `layout_diagonal_mpo`, `layout_kspace_diagonal`, `layout_kspace_vector`, `position_sites`,
   `auxiliary_sites`, `axis_shift_mpo`, `has_aux`, `aux_dim`, `aux_index`, the `aux_*`
-  primitives and `unfuse`).
+  primitives and `aux_unfuse`).
   A `TBHamiltonian` records its site order in a new field `layout` (`site_layout(H)`:
   `BinaryLayout()`, the order of v0.2, unless converted) and its
   auxiliary factors in `aux::AuxRegister`, which replaces the fields `spin_s`, `nambu_s`,
@@ -50,7 +50,7 @@ bugs without breaking the API.
   `aux_embed` (an operator on factors, alone or times a position-space term), `aux_block`,
   `aux_blocks` and `aux_trace` (blocks, sectors and partial traces), `aux_state`,
   `layout_state`, `layout_element`, `aux_expectation`, `layout_diagonal` and
-  `layout_diagonal_mpo` (in cell labels and factor values), `unfuse`, and `to_layout(W, H)` for
+  `layout_diagonal_mpo` (in cell labels and factor values), `aux_unfuse`, and `to_layout(W, H)` for
   a position-space term built in label order. In the binary layout every result is unchanged:
   the golden tests pass, and the tensors of 50 Hamiltonians, projections and probes are
   identical bit for bit to those of the previous commit. Test `test/layout_register.jl`.
@@ -67,7 +67,11 @@ bugs without breaking the API.
   `honeycomb_sublattice_hamiltonian`, `honeycomb_nnn_hamiltonian`, `dice_hamiltonian`, any
   amplitudes) build natively, the SSH chain in the chain layout, and the stacked lattices
   (`bilayer_hamiltonian`, `multilayer_hamiltonian`, `twisted_bilayer_hamiltonian`,
-  `twisted_multilayer_hamiltonian`) are converted. The model mutators work in the
+  `twisted_multilayer_hamiltonian`) are converted at their own `cutoff` and `maxdim`, so
+  their bond cap holds in the layout too. `get_Hamiltonian` converts its other models
+  exactly, capped only at a `maxdim` given explicitly. `:auto` picks the chain layout for a
+  register with `Lx = 0`. `BinaryLayout()` and `ChainLayout()` stand for `:binary` and
+  `:chain`; a wrong `layout` fails before the build. The model mutators work in the
   anti-mirror layout: `add_onsite!`, `add_spin!` and `add_superconductivity!` (the new
   factor at the centre in canonical order, exactly; fused with the others only in a layout
   built with `fuse = true`), `add_zeeman!`, `add_soc!`,
@@ -209,22 +213,38 @@ Each old spelling warns once per name and session (a `@warn`; under
 `julia --depwarn=error` it throws), returns what it returned before, and stays through
 0.3.x.
 
-- **The auxiliary fields** `H.spin_s`, `H.nambu_s`, `H.layer_s` and `H.sublattice_s`,
-  read or written: `aux_index(H, :spin)` returns the same `Index` (or `nothing`);
-  `has_aux(H, :spin)` and `aux_dim(H, :spin)` replace `H.spin_s !== nothing` and
-  `dim(H.spin_s)`; an operator on a factor comes from the register primitives (`aux_operator`,
-  `aux_embed`), which also work on fused factors. The package itself no longer reads them
-  (`TB_AUX_READS=throw` in the test harness makes an internal read an error), and the
-  notes of the spectral functions that switch a projection on name the factor ("Spin factor
-  detected") rather than the field.
-- **The `antimirror_*` converters** become wrappers over the layout API, with their
-  arguments, return shapes and the fused order of their conversion unchanged:
-  `to_antimirror(H)` → `to_layout(H, :antimirror)` (or
-  `to_layout(H, AntiMirrorLayout(H; fuse = true))` for the fused order), `from_antimirror`
-  → `to_layout(H, :binary)`, an operator or a state → `to_layout(W, from, to)`;
-  `antimirror_state` → `layout_state`, `antimirror_element` → `layout_element`,
-  `antimirror_diagonal` → `layout_diagonal`, `antimirror_diagonal_mpo` →
-  `layout_diagonal_mpo`, `antimirror_identity` → `MPO(H.sites, "Id")`.
+- **The auxiliary fields** `H.spin_s`, `H.nambu_s`, `H.layer_s` and `H.sublattice_s`.
+  - A read: `aux_index(H, :spin)` returns the same `Index` (or `nothing`); `has_aux(H, :spin)`
+    and `aux_dim(H, :spin)` replace `H.spin_s !== nothing` and `dim(H.spin_s)`; an operator
+    on a factor comes from the register primitives (`aux_operator`, `aux_embed`), which also
+    work on fused factors.
+  - A write (`H.spin_s = s`, its own warning): `TBHamiltonian(H; spin_s = s)` builds the
+    copy, or the factor's `add_*!` function adds it.
+  - The package itself no longer reads them (`TB_AUX_READS=throw` in the test harness makes
+    an internal read an error). Its docstrings and messages name the factor instead (the
+    notes of the spectral functions that switch a projection on: "Spin factor detected"),
+    except five error messages that the golden suites pin.
+  - The four names stay in `propertynames(H)`, so that `hasproperty(H, :spin_s)` keeps its
+    v0.2 answer.
+- **The `antimirror_*` converters** written for the DFT codes become wrappers over their
+  renamed implementations (`_to_antimirror`, …), with their arguments, return shapes and the
+  fused order of their conversion unchanged; their documentation moved with them, under a
+  deprecation note. They are not exported (they were never in a release; call them
+  qualified, `TensorBinding.to_antimirror`). The replacements:
+  - `to_antimirror(H)` → `to_layout(H, :antimirror)`, or
+    `to_layout(H, AntiMirrorLayout(H; fuse = true))` for the fused order, which keeps the
+    whole layout API (the Hamiltonian of `to_antimirror(H)`, in an `AntiMirrorSpace`, takes
+    only the MPO algebra).
+  - `to_antimirror(W, lay)` → `to_layout(W, BinaryLayout(), lay)`, and `from_antimirror(W, lay)`
+    → `to_layout(W, lay, BinaryLayout())`. `from_antimirror(H)` has no replacement: build
+    with `to_layout` and convert back with `to_layout(H, :binary)`.
+  - `antimirror_state` → `layout_state`, `antimirror_element` → `layout_element`,
+    `antimirror_diagonal` → `layout_diagonal`, `antimirror_diagonal_mpo` →
+    `layout_diagonal_mpo`, on a Hamiltonian built with `to_layout`. The new readouts take
+    the auxiliary values by factor name (`aux = (spin = 2,)`, not a tuple in the order of
+    `lay.aux`) and use arrays of size `(N, q_1, …)` in canonical factor order (not
+    `N × Q` matrices).
+  - `antimirror_identity(lay)` → `MPO(lay.sites, "Id")`.
 
 ### Changed results
 

@@ -77,11 +77,11 @@ which is Hermitian: V_{lk}(i,j) = conj(V_{kl}(j,i)), i.e. V_{lk} = V_{kl}†, fo
 - `cutoff`   : MPO truncation cutoff used throughout assembly
 - `maxdim`   : maximum bond dimension of the final MPO
 - `layout`   : the site layout of the result, `:binary` (the default), `:auto`, `:antimirror`
-               or `:chain`, converted with [`to_layout`](@ref)
+               or `:chain`, converted with [`to_layout`](@ref) at `cutoff` and `maxdim`
 
-Returns a `TBHamiltonian` with `H.sites = [layer_s; pos_sites]`, the layer index in
-`H.layer_s` (`H.aux_side = :pre`), `H.Lx = Lx` and `H.scale = 0.0`, so the spectral
-bounds are estimated on first use; no geometry is set.
+Returns a `TBHamiltonian` with `H.Lx = Lx` and `H.scale = 0.0`, so the spectral bounds are
+estimated on first use; no geometry is set. In the binary layout `H.sites = [layer_s;
+pos_sites]`, the layer factor first (`aux_index(H, :layer)`, `H.aux_side = :pre`).
 """
 function twisted_multilayer_hamiltonian(
     lattice::Symbol, Lx::Int, Ly::Int,
@@ -94,6 +94,7 @@ function twisted_multilayer_hamiltonian(
     maxdim::Int     = 200,
     layout          = :binary,
 )
+    _builder_layout_target(layout, "twisted_multilayer_hamiltonian")   # fails before the build
     n_layers = length(angles_deg)
     n_layers ≥ 2 || error("Need at least 2 layers; got $n_layers.")
     L = Lx + Ly;  N = 2^L
@@ -137,7 +138,7 @@ function twisted_multilayer_hamiltonian(
     ITensorMPS.truncate!(H_total; maxdim=maxdim, cutoff=cutoff)
     # scale left at 0.0 → lazy DMRG estimation on first KPM_Tn call
     H = TBHamiltonian(; L, N=2^L, sites=ext_sites, mpo=H_total, layer_s, Lx)
-    return _builder_layout(H, layout, "twisted_multilayer_hamiltonian")
+    return _builder_layout(H, layout, "twisted_multilayer_hamiltonian"; cutoff, maxdim)
 end
 
 

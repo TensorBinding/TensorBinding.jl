@@ -61,18 +61,35 @@ without(reg, fs...) = foldl((r, f) -> TB._reg_set_own(r, f, nothing), fs; init =
 
 @testset "auxiliary register and site layouts" begin
 
+# Calls `old()` expecting the deprecation warning `pattern` and returns its result; under
+# --depwarn=error checks that it throws and returns `nothing` (as test/deprecations.jl).
+function deprecated_layout_call(old, pattern)
+    if Base.JLOptions().depwarn == 2
+        @test_throws ErrorException old()
+        return nothing
+    end
+    return @test_logs (:warn, pattern) old()
+end
+
 @testset "the v0.2 fields are deprecated; aux_index replaces them" begin
+    # the default is a warning (TB_AUX_READS=throw switches the harness to :throw_internal)
+    get(ENV, "TB_AUX_READS", "") == "throw" || @test TB._AUX_FIELD_READS[] === :warn
     H = get_Hamiltonian("chain_1d", 1.0; L = 3)
     add_spin!(H)
     old = TB._AUX_FIELD_READS[]
-    TB._AUX_FIELD_READS[] = :warn                 # the default (unless TB_AUX_READS=throw)
+    TB._AUX_FIELD_READS[] = :warn
     try
-        @test (@test_logs (:warn, r"`H.spin_s` is deprecated: use aux_index") H.spin_s) ===
-              aux_index(H, :spin)
-        @test (@test_logs (:warn, r"`H.nambu_s` is deprecated") H.nambu_s) === nothing
+        s = deprecated_layout_call(() -> H.spin_s, r"`H.spin_s` is deprecated: use aux_index")
+        s === nothing || @test s === aux_index(H, :spin)
+        @test deprecated_layout_call(() -> H.nambu_s, r"`H.nambu_s` is deprecated") === nothing
+        # once per field: the second read logs nothing
+        Base.JLOptions().depwarn == 2 ||
+            @test_logs (:warn, r"`H.layer_s` is deprecated") (H.layer_s; H.layer_s)
+        # a write names the constructor keyword
         H2 = deepcopy(H)
-        @test_logs (:warn, r"`H.spin_s` is deprecated") (H2.spin_s = nothing)
-        @test !TB.has_aux(H2, :spin)
+        deprecated_layout_call(() -> (H2.spin_s = nothing),
+                               r"`H.spin_s = s` is deprecated: build a copy with TBHamiltonian")
+        Base.JLOptions().depwarn == 2 || @test !TB.has_aux(H2, :spin)
     finally
         TB._AUX_FIELD_READS[] = old
     end
@@ -82,13 +99,41 @@ without(reg, fs...) = foldl((r, f) -> TB._reg_set_own(r, f, nothing), fs; init =
     @test aux_index(TB.to_layout(H0, :antimirror), :spin) isa Index     # separate centre sites
     Hf = TB.to_layout(H0, TB.AntiMirrorLayout(H0; fuse = true, order = :canonical))
     @test_throws ArgumentError aux_index(Hf, :spin)                     # fused: no own Index
-    # the converter names of private/dft: deprecated wrappers, same results
-    Hs = get_Hamiltonian("square_2d", 1.0; L = 4, Lx = 2)
-    Ha = @test_logs (:warn, r"`to_antimirror` is deprecated") to_antimirror(Hs)
-    @test isclose(labmat(TB._from_antimirror(Ha)), labmat(Hs))   # its private/dft position space
-    lay = Ha.position_space.layout
-    Id = @test_logs (:warn, r"`antimirror_identity` is deprecated") antimirror_identity(lay)
-    @test Id isa MPO
+end
+
+@testset "the antimirror_* names: deprecated wrappers with the results of private/dft" begin
+    # never released, so never exported: the DFT code calls them qualified
+    @test !any(n -> Base.isexported(TensorBinding, n),
+               (:to_antimirror, :from_antimirror, :antimirror_state, :antimirror_element,
+                :antimirror_diagonal, :antimirror_diagonal_mpo, :antimirror_identity))
+    Hq = Dict(MODELS)["BdG×spin, 4 × 8 square"]()
+    Ha = TB._to_antimirror(Hq)
+    @test length(Ha.sites) == Hq.L + 1              # fused by default: one Nambu × spin site
+    @test isclose(labmat(TB._from_antimirror(Ha)), labmat(Hq))
+    lay, W, a = Ha.position_space.layout, Ha.mpo, (2, 1)   # a: one value per factor of lay.aux
+    Hw = deprecated_layout_call(() -> TB.to_antimirror(Hq), r"`to_antimirror` is deprecated")
+    Hw === nothing ||
+        @test length(Hw.sites) == Hq.L + 1 && isclose(labmat(TB._from_antimirror(Hw)), labmat(Hq))
+    Hb = deprecated_layout_call(() -> TB.from_antimirror(Ha), r"`from_antimirror` is deprecated")
+    Hb === nothing || @test isclose(labmat(Hb), labmat(Hq))
+    ψ = deprecated_layout_call(() -> TB.antimirror_state(lay, 5; aux = a), r"`antimirror_state` is deprecated")
+    ψ === nothing || @test inner(ψ, TB._antimirror_state(lay, 5; aux = a)) ≈ 1
+    e = deprecated_layout_call(() -> TB.antimirror_element(lay, W, (5, a), (6, a)),
+                               r"`antimirror_element` is deprecated")
+    e === nothing || @test e ≈ TB._antimirror_element(lay, W, (5, a), (6, a))
+    D = deprecated_layout_call(() -> TB.antimirror_diagonal(lay, W), r"`antimirror_diagonal` is deprecated")
+    D === nothing || @test size(D) == (Hq.N, 4) && D ≈ TB._antimirror_diagonal(lay, W)
+    V = real.(TB._antimirror_diagonal(lay, W))
+    Vm = deprecated_layout_call(() -> TB.antimirror_diagonal_mpo(lay, V),
+                                r"`antimirror_diagonal_mpo` is deprecated")
+    Vm === nothing || @test TB._antimirror_diagonal(lay, Vm) ≈ V atol = 1e-12
+    Id = deprecated_layout_call(() -> TB.antimirror_identity(lay), r"`antimirror_identity` is deprecated")
+    Id === nothing || @test Id isa MPO && length(Id) == length(lay.sites)
+    # the same site order through the layout API, with the whole API
+    Hl = TB.to_layout(Hq, TB.AntiMirrorLayout(Hq; fuse = true))
+    @test dim.(Hl.sites) == dim.(Ha.sites)
+    @test isclose(labmat(Hl), labmat(Hq))
+    @test isclose(TB.layout_diagonal(Hl, Hl.mpo), TB.layout_diagonal(Hq, Hq.mpo))
 end
 
 # The tests of the deprecated fields themselves read them silently.
@@ -179,7 +224,7 @@ end
     @test collect(first.(Hf.aux.slots)) == fs        # canonical order
     @test isclose(labmat(Hf), labmat(H))
     @test isclose(labmat(TB.to_layout(Hf, :binary)), labmat(H))
-    Hu = TB.unfuse(Hf)
+    Hu = TB.aux_unfuse(Hf)
     @test Hu.aux.fused === nothing && length(Hu.sites) == length(H.sites)
     @test isclose(labmat(Hu), labmat(H))
     # the sites-order fusing of private/dft gives the same matrix
@@ -383,10 +428,14 @@ end
             _vr_read3(H) = [getproperty(H, f) for f in (:spin_s,)]
             _vr_write(H) = (H.spin_s = nothing)
             """, src)
-        @test_throws ErrorException Base.invokelatest(TB._vr_read1, H)   # defined just now
-        @test_throws ErrorException Base.invokelatest(TB._vr_read2, H)
-        @test_throws ErrorException Base.invokelatest(TB._vr_read3, H)
-        @test_throws ErrorException Base.invokelatest(TB._vr_write, deepcopy(H))
+        # defined just now: looked up in the latest world (a plain TB._vr_read1 here reads
+        # the binding from the world of this block, which Julia 1.12 reports as a
+        # deprecation, an UndefVarError under --depwarn=error)
+        vr(name) = Base.invokelatest(getglobal, TB, name)
+        @test_throws ErrorException Base.invokelatest(vr(:_vr_read1), H)
+        @test_throws ErrorException Base.invokelatest(vr(:_vr_read2), H)
+        @test_throws ErrorException Base.invokelatest(vr(:_vr_read3), H)
+        @test_throws ErrorException Base.invokelatest(vr(:_vr_write), deepcopy(H))
     finally
         TB._AUX_FIELD_READS[] = old
     end
@@ -527,7 +576,7 @@ end
     end
 end
 
-@testset "to_layout of states, kernels and fields; unfuse of an operator" begin
+@testset "to_layout of states, kernels and fields; aux_unfuse of an operator" begin
     H = MODELS[7][2]()
     K = TB.get_diagonal_mpo(H.L, TB._pos_sites(H), Float64[0.1i for i in 1:H.N])
     Hk = TB.TBHamiltonian(H; interaction_mpo = K, scale = 3.3, center = 0.2)
@@ -548,9 +597,9 @@ end
     @test abs(inner(ψb, ψ)) ≈ 1 atol = 1e-12
     # an operator other than H.mpo unfused alongside its Hamiltonian
     O = TB.aux_operator(Hl, :spin => σx, :sublattice => σz)
-    Hu = TB.unfuse(Hl)
-    @test TB._chain_sites(TB.unfuse(O, Hl)) == Hu.sites
-    @test isclose(labmat(Hu, TB.unfuse(O, Hl)), labmat(Hl, O))
+    Hu = TB.aux_unfuse(Hl)
+    @test TB._chain_sites(TB.aux_unfuse(O, Hl)) == Hu.sites
+    @test isclose(labmat(Hu, TB.aux_unfuse(O, Hl)), labmat(Hl, O))
     # a position-only term from label order to the chain order (to_layout(W, H))
     @test isclose(labmat(TB.to_layout(K, Hl), reg0, TB._position_bits(Hl)), labmat(K, reg0, pos_bits(H)))
     # the same layout again is a no-op, also for an equal copy
@@ -586,16 +635,18 @@ end
     @test TB.TBHamiltonian(Hql; sites = Hql.sites, aux = Hql.aux).sites == Hql.sites
     Hf = get_Hamiltonian("fibonacci", (A = 1.0, B = 0.5); L = 5)
     @test_throws ArgumentError TB.position_sites(Hf)
-    # antimirror_diagonal columns follow lay.aux, as antimirror_state does
+    # antimirror_diagonal columns follow lay.aux, as antimirror_state does, whatever the slot
+    # order of the fused site (the implementations of the deprecated names)
     Hh = get_Hamiltonian("honeycomb", 1.0; L = 4, Lx = 2)
     add_zeeman!(Hh, 0.2; direction = :x)                 # [pos…, sublattice, spin]
-    lay = TB.AntiMirrorLayout(Hh; order = :canonical)    # fused (spin, sublattice)
-    Wl = TB.to_antimirror(Hh.mpo, lay)
-    D = TB.antimirror_diagonal(lay, Wl)
+    lay = TB.AntiMirrorLayout(Hh; fuse = true, order = :canonical)   # fused (spin, sublattice)
+    @test lay.fused !== nothing && lay.fuse_order != 1:length(lay.aux)
+    Wl = TB._to_antimirror(Hh.mpo, lay)
+    D = TB._antimirror_diagonal(lay, Wl)
     for n in (0, 7), a1 in 1:2, a2 in 1:2               # lay.aux = [sublattice, spin]
-        @test D[n + 1, 2(a1 - 1) + a2] ≈ TB.antimirror_element(lay, Wl, (n, (a1, a2)), (n, (a1, a2))) atol = 1e-12
+        @test D[n + 1, 2(a1 - 1) + a2] ≈ TB._antimirror_element(lay, Wl, (n, (a1, a2)), (n, (a1, a2))) atol = 1e-12
     end
-    @test TB.antimirror_diagonal(lay, TB.antimirror_diagonal_mpo(lay, real.(D))) ≈ real.(D) atol = 1e-12
+    @test TB._antimirror_diagonal(lay, TB._antimirror_diagonal_mpo(lay, real.(D))) ≈ real.(D) atol = 1e-12
 end
 
 end # testset

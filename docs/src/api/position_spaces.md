@@ -204,7 +204,7 @@ The converters written for the DFT codes, `to_antimirror`, `from_antimirror` and
 auxiliary factors into one site and returns a Hamiltonian in an `AntiMirrorSpace`, which
 only the layout-agnostic MPO algebra accepts (KPM moments, `mcweeny_purify`, `sp2_purify`,
 `get_density`, DMRG bounds, Krylov solves); `from_antimirror` converts it back.
-`to_layout(H, AntiMirrorLayout(H; fuse = true))` gives the same site order with the whole
+`to_layout(H, AntiMirrorLayout(H; fuse = true))` gives the same site order with the layout
 API.
 
 ```@autodocs

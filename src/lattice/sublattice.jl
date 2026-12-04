@@ -1,7 +1,7 @@
 # sublattice.jl — lattices with an explicit sublattice index (kagome, Lieb,
 # honeycomb, honeycomb NNN, dice/T3, SSH chain): the *_hamiltonian builders,
 # each returning a TBHamiltonian with the sublattice site postpended
-# (H.sublattice_s, H.aux_side = :post). get_Hamiltonian("kagome", ...) and the
+# (the sublattice factor, H.aux_side = :post). get_Hamiltonian("kagome", ...) and the
 # other sublattice geometry names call them; the matching *_positions tables
 # live in lattice/geometry.jl.
 #
@@ -31,14 +31,19 @@
 # ============================================================
 
 """
-    _sublattice_automaton(Lx, Ly, n_sub, tag, terms; cutoff, maxdim, scale,
-                          periodic=false, real=:auto) -> TBHamiltonian
+    _sublattice_automaton(Lx, Ly, n_sub, tag, terms; cutoff, maxdim, scale, periodic=false,
+                          real=:auto, layout=:binary, pos_sites=nothing, fname) -> TBHamiltonian
 
 The TBHamiltonian of a multi-atom builder: the exact carry automaton of `terms`
 (lattice/automata.jl, §7) on `Lx + Ly` new position qubits (row-major, `n = ix + iy·2^Lx`)
 and a dimension-`n_sub` sublattice index tagged `tag`, postpended (`aux_side = :post`). Terms
 with one displacement are a chain of `Lx` bits (`Ly = 0`). A `cutoff` given explicitly
 truncates the MPO afterwards, and so does a `maxdim`; both `nothing` keep it exact.
+`layout` is the `layout` keyword of the builder named `fname` (in its error messages):
+`:auto` or `:antimirror` on a 2D register builds the same automaton natively in the
+anti-mirror digit order (y bits most significant first, the sublattice site, x bits least
+significant first); another target is converted from the binary build with `to_layout` at
+`cutoff` and `maxdim`. `pos_sites` reuses given position indices (in label order).
 """
 function _sublattice_automaton(Lx::Integer, Ly::Integer, n_sub::Integer, tag::AbstractString,
                                terms; cutoff, maxdim, scale, periodic = false,
@@ -67,8 +72,9 @@ function _sublattice_automaton(Lx::Integer, Ly::Integer, n_sub::Integer, tag::Ab
     H = TBHamiltonian(; L, N = 2^L, sites = all_sites, mpo = M, scale,
                       sublattice_s = sub_s, aux_side = :post,
                       Lx = length(nbits) == 2 ? Lx : nothing)
-    # another layout that is not built natively (the chain layout of the SSH chain): converted
-    return target === :binary ? H : to_layout(H, target)
+    # another layout that is not built natively (the chain layout of a chain, or a register
+    # with Lx = 0): converted, keeping an explicit truncation
+    return target === :binary ? H : to_layout(H, target; cutoff, maxdim)
 end
 
 # The Hermitian ComplexF64 intra-cell matrix with ⟨a|H|b⟩ = amp and ⟨b|H|a⟩ = conj(amp)
@@ -120,7 +126,8 @@ Amplitudes may be complex: every bond of a type, intra- or inter-cell, has
 
 **Flat band**: at `E = −2t` (uniform case); dispersive bands reach up to `+4t`.
 Boundary wrapping is suppressed.  Real-space coordinates: `kagome_positions(Lx, Ly)`.
-`H.sublattice_s` stores the dim-3 sublattice index; `H.aux_side = :post`.
+In the binary layout the sublattice factor (dim 3, `aux_index(H, :sublattice)`) is the
+last site (`H.aux_side = :post`).
 """
 function kagome_hamiltonian(Lx::Integer, Ly::Integer, t::Number = 1.0;
                              t_AB::Number = t,
@@ -169,7 +176,8 @@ conjugate back.
 **Flat band** at E=0; dispersive bands `±√(|f_B(k)|² + |f_C(k)|²)` with `|f_B| ≤ 2|t_AB|`,
 `|f_C| ≤ 2|t_AC|`, reaching `±2√(t_AB² + t_AC²)` (`±2√2 t` uniform).
 Real-space coordinates: `lieb_positions(Lx, Ly)`.
-`H.sublattice_s` stores the dim-3 index; `H.aux_side = :post`.
+In the binary layout the sublattice factor (dim 3, `aux_index(H, :sublattice)`) is the
+last site (`H.aux_side = :post`).
 """
 function lieb_hamiltonian(Lx::Integer, Ly::Integer, t::Number = 1.0;
                            t_AB::Number = t,
@@ -213,7 +221,8 @@ sublattice index, as a `TBHamiltonian`.
 The spectrum has two Dirac cones touching at E=0 (gapless for uniform t).
 A complex `t` gives `⟨A|H|B⟩ = t` on every bond and `conj(t)` back.
 Use `honeycomb_sublattice_positions(Lx, Ly)` for real-space atom coordinates.
-The sublattice index is stored in `H.sublattice_s`; `H.aux_side = :post`.
+In the binary layout the sublattice factor (`aux_index(H, :sublattice)`) is the last site
+(`H.aux_side = :post`).
 """
 function honeycomb_sublattice_hamiltonian(Lx::Integer, Ly::Integer, t::Number = 1.0;
                                            cutoff::Union{Nothing,Real} = nothing,
@@ -303,7 +312,8 @@ conjugate back.
 `|f_B| ≤ 3|t_AB|` and `|f_C| ≤ 3|t_AC|` (three hub bonds each), reaching
 `±3√(t_AB² + t_AC²)`, i.e. `±3√2 t` for uniform `t`.
 Real-space coordinates: `dice_positions(Lx, Ly)`.
-`H.sublattice_s` stores the dim-3 index; `H.aux_side = :post`.
+In the binary layout the sublattice factor (dim 3, `aux_index(H, :sublattice)`) is the
+last site (`H.aux_side = :post`).
 """
 function dice_hamiltonian(Lx::Integer, Ly::Integer, t::Number = 1.0;
                            t_AB::Number = t,
@@ -358,11 +368,14 @@ function ssh_sublattice_hamiltonian(L::Integer, t::Number = 1.0, d::Number = 0.0
                                     cutoff::Union{Nothing,Real} = nothing,
                                     maxdim::Union{Nothing,Integer} = nothing,
                                     layout = :binary)
+    _builder_layout_target(layout, "ssh_sublattice_hamiltonian") === :antimirror &&
+        throw(ArgumentError("ssh_sublattice_hamiltonian: a chain has no anti-mirror layout; " *
+                            "use layout = :auto or :chain"))
     cut = cutoff === nothing ? nothing :
           _mpo_cutoff(cutoff, 2 * 2.0^L, "ssh_sublattice_hamiltonian"; keyword="cutoff")
     H = _ssh_sublattice_hamiltonian(L, t, d; cutoff=cut, maxdim=maxdim)
     # `layout = :auto` or `:chain`: the chain layout (the sublattice site after the bits)
-    return _builder_layout(H, layout, "ssh_sublattice_hamiltonian")
+    return _builder_layout(H, layout, "ssh_sublattice_hamiltonian"; cutoff = cut, maxdim)
 end
 
 # ssh_sublattice_hamiltonian with a resolved cutoff (`nothing`: exact; get_Hamiltonian

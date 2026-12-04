@@ -156,7 +156,7 @@ Spatially-resolved LDOS, real-space analogue of `get_bands`.
 
 **Return shape (sublattice geometry-awareness)**
 
-For a multi-atom unit cell (`H.sublattice_s` set) the layout depends on the
+For a multi-atom unit cell (a sublattice factor) the layout depends on the
 *sampling scale*, decided by [`spatial_sampling_plan`](@ref) from the local
 stride (see `sublattice` below):
 
@@ -297,7 +297,7 @@ function get_ldos_spatial(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
                            proj_s            = nothing,
                            layer_proj::Bool  = false,
                            proj_layer        = nothing,
-                           sublat_proj::Bool = false,   # kept for backward compat; auto-on when H.sublattice_s is set
+                           sublat_proj::Bool = false,   # kept for backward compat; auto-on with a sublattice factor
                            proj_sl           = nothing)
     # the block readout reads the binary bits; auxiliary sites are read in the binary order
     # or through the register primitives of a layout (solvers/kpm/layout_kpm.jl)
@@ -379,7 +379,7 @@ function get_ldos_spatial(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
     end
 
     # ── Sublattice layout ─────────────────────────────────────────────────────
-    # When H.sublattice_s is set the geometry-aware plan decides the layout:
+    # With a sublattice factor the geometry-aware plan decides the layout:
     #   • resolve (atomic scale, or proj_sl=k): one column per atom,
     #       shape (Nω, ng × n_sub),  col = (ig-1)*n_sub + s   (matches the
     #       honeycomb/kagome/lieb positions-function atom ordering; proj_sl=k

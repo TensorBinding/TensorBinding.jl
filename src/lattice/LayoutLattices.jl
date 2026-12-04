@@ -18,7 +18,8 @@
 # most significant first, the sublattice digit, x bits least significant first), where the
 # per-axis shifts above are its single terms.
 #
-# Contents: axis_shift_mpo; _lattice_bonds (the bond lists); _native_sublattice_hamiltonian.
+# Contents: axis_shift_mpo; _lattice_bonds (the bond lists); _native_sublattice_hamiltonian;
+# _builder_layout_target and _builder_layout (the `layout` keyword of the lattice builders).
 #
 # Main entry points: axis_shift_mpo.
 #
@@ -193,20 +194,29 @@ end
 
 # The `layout` keyword of the lattice builders: `:binary` (the default) keeps the build;
 # `:auto`, `:chain` or `:antimirror` converts it with `to_layout` (the multi-atom builders
-# build the anti-mirror layout natively instead, through _sublattice_automaton). A layout
-# object belongs to the sites of an existing Hamiltonian and is refused, as in get_Hamiltonian.
+# build the anti-mirror layout natively instead, through _sublattice_automaton). The
+# stateless layouts `BinaryLayout()` and `ChainLayout()` stand for `:binary` and `:chain`; an
+# `AntiMirrorLayout` belongs to the sites of an existing Hamiltonian and is refused, as in
+# get_Hamiltonian. The builders resolve the target before they build, so a wrong value fails
+# at once.
 function _builder_layout_target(layout, fname::AbstractString)
     (layout === :binary || layout isa BinaryLayout) && return :binary
+    layout isa ChainLayout && return :chain
     layout in (:auto, :chain, :antimirror) && return layout
     layout isa AbstractSiteLayout &&
-        throw(ArgumentError("$fname: pass layout = :antimirror or :chain; a layout object belongs " *
+        throw(ArgumentError("$fname: pass layout = :antimirror; an AntiMirrorLayout belongs " *
                             "to the sites of an existing Hamiltonian (use to_layout for one)"))
     throw(ArgumentError("$fname: unknown layout $(repr(layout)); use :binary, :auto, :chain or :antimirror"))
 end
 
-function _builder_layout(H::TBHamiltonian, layout, fname::AbstractString)
+# H, built in the binary order, in the builder's target layout. A truncated build passes its
+# working `cutoff` and `maxdim` on: the conversion then keeps the build's truncation and its
+# bond cap (at the default swap cutoff it would keep the truncation noise and inflate the
+# bonds, see permute_mpo_sites); an exact build passes `nothing`.
+function _builder_layout(H::TBHamiltonian, layout, fname::AbstractString;
+                         cutoff = nothing, maxdim = nothing)
     target = _builder_layout_target(layout, fname)
-    return target === :binary ? H : to_layout(H, target)
+    return target === :binary ? H : to_layout(H, target; cutoff, maxdim)
 end
 
 # The tags of the binary builders' sublattice index.

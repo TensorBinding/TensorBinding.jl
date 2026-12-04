@@ -141,7 +141,7 @@ The winding number operator is
 where `P` is the occupied-band projector, `Q = I − P`, `x̂` is the position
 operator, and `σ_z` is the sublattice chirality (A → +1, B → -1).
 
-`H` must have a 2-component sublattice index (`H.sublattice_s` with dim 2).
+`H` must have a 2-component sublattice index (a sublattice factor of dimension 2).
 `σ_z` is built automatically as the diagonal operator `diag(+1, −1)` on that
 index tensored with identity on the position qubits.
 

@@ -5,7 +5,10 @@ using TensorBinding: get_Hamiltonian, add_onsite!, add_spin!, add_superconductiv
 # The anti-mirror layout of 2D registers (position_spaces/BitOrder.jl): y bits coarse→fine,
 # the auxiliary sites (fused or not) in the middle, x bits fine→coarse. Every conversion is
 # a permutation of the basis, so each check compares the dense matrix in the layout with the
-# dense matrix of the binary order, rows and columns permuted label by label.
+# dense matrix of the binary order, rows and columns permuted label by label. The public
+# names (to_antimirror, antimirror_state, …) are deprecated wrappers: the tests call their
+# implementations (_to_antimirror, …), so that a run under --depwarn=error stays clean, and
+# test/layout_register.jl pins the wrappers and their warnings.
 
 const _TBa = TensorBinding
 _dm(W) = _TBa._mpo_dense_matrix(W)
@@ -81,20 +84,20 @@ end
             @test length(lay.sites) == lay.Lx + lay.Ly +
                   (lay.fused === nothing ? length(lay.aux) : 1)
             A = _dm(Hb.mpo)
-            Wa = _TBa.to_antimirror(Hb.mpo, lay)
+            Wa = _TBa._to_antimirror(Hb.mpo, lay)
             B = _dm(Wa)
             labs, pb, pa = _am_perms(lay)
             @test B[pa, pa] ≈ A[pb, pb] atol = 1e-12
             # back to the binary order
-            @test _dm(_TBa.from_antimirror(Wa, lay)) ≈ A atol = 1e-12
+            @test _dm(_TBa._from_antimirror(Wa, lay)) ≈ A atol = 1e-12
             # states and elements
             rng = MersenneTwister(7)
             for _ in 1:6
                 i, j = rand(rng, eachindex(labs)), rand(rng, eachindex(labs))
-                @test _TBa.antimirror_element(lay, Wa, labs[i], labs[j]) ≈ A[pb[i], pb[j]] atol = 1e-12
+                @test _TBa._antimirror_element(lay, Wa, labs[i], labs[j]) ≈ A[pb[i], pb[j]] atol = 1e-12
             end
             # the diagonal in label order, and a diagonal operator from values
-            D = _TBa.antimirror_diagonal(lay, Wa)
+            D = _TBa._antimirror_diagonal(lay, Wa)
             Q = size(D, 2)
             @test size(D) == (1 << (lay.Lx + lay.Ly), Q)
             for (i, (n, a)) in enumerate(labs)
@@ -105,21 +108,21 @@ end
                 @test D[n+1, isempty(a) ? 1 : c] ≈ A[pb[i], pb[i]] atol = 1e-12
             end
             V = randn(MersenneTwister(3), size(D)...)
-            @test _TBa.antimirror_diagonal(lay, _TBa.antimirror_diagonal_mpo(lay, V)) ≈ V atol = 1e-12
+            @test _TBa._antimirror_diagonal(lay, _TBa._antimirror_diagonal_mpo(lay, V)) ≈ V atol = 1e-12
             # a product state of the layout is the basis vector of its label
             n, a = labs[end ÷ 2]
-            ψ = _TBa.antimirror_state(lay, n; aux = a)
+            ψ = _TBa._antimirror_state(lay, n; aux = a)
             @test inner(ψ', Wa, ψ) ≈ B[pa[end ÷ 2], pa[end ÷ 2]] atol = 1e-12
             # an MPS goes over with the same permutation
             φ = random_mps(MersenneTwister(5), lay.binary_sites; linkdims = 4)
-            φa = _TBa.to_antimirror(φ, lay)
+            φa = _TBa._to_antimirror(φ, lay)
             for i in (1, length(labs) ÷ 3, length(labs))
                 n, a = labs[i]
-                @test inner(_TBa.antimirror_state(lay, n; aux = a), φa) ≈
+                @test inner(_TBa._antimirror_state(lay, n; aux = a), φa) ≈
                       inner(_TBa._basis_state_mps(pb[i] - 1, lay.binary_sites), φ) atol = 1e-12
             end
-            @test _dm(_TBa.from_antimirror(_TBa.to_antimirror(Hb.mpo, lay), lay)) ≈ A atol = 1e-12
-            @test maximum(linkdims(_TBa.to_antimirror(Hb.mpo, lay; maxdim = 2))) <= 2
+            @test _dm(_TBa._from_antimirror(_TBa._to_antimirror(Hb.mpo, lay), lay)) ≈ A atol = 1e-12
+            @test maximum(linkdims(_TBa._to_antimirror(Hb.mpo, lay; maxdim = 2))) <= 2
         end
     end
 
@@ -135,10 +138,10 @@ end
 
     @testset "TBHamiltonian in the AntiMirrorSpace" begin
         for (name, Hb) in _am_models()
-            Ha = _TBa.to_antimirror(Hb)
+            Ha = _TBa._to_antimirror(Hb)
             @test Ha.position_space isa _TBa.AntiMirrorSpace
             @test Ha.scale == Hb.scale && Ha.L == Hb.L && Ha.Lx == Hb.Lx
-            Hb2 = _TBa.from_antimirror(Ha)
+            Hb2 = _TBa._from_antimirror(Ha)
             @test Hb2.position_space isa _TBa.BinaryPositionSpace
             @test Hb2.sites == Hb.sites
             @test (aux_index(Hb2, :spin), aux_index(Hb2, :nambu), aux_index(Hb2, :layer), aux_index(Hb2, :sublattice), Hb2.aux_side) ==
@@ -161,7 +164,7 @@ end
         end
         # position-only: the physical site states are those of the layout
         Hb = first(_am_models())[2]
-        Ha = _TBa.to_antimirror(Hb)
+        Ha = _TBa._to_antimirror(Hb)
         for (x, y) in ((1, 2), (5, 13), (64, 63), (17, 17))
             @test inner(_TBa.physical_site_state(Ha, x)', Ha.mpo, _TBa.physical_site_state(Ha, y)) ≈
                   inner(_TBa.physical_site_state(Hb, x)', Hb.mpo, _TBa.physical_site_state(Hb, y)) atol = 1e-12
@@ -175,11 +178,11 @@ end
         lay = _TBa.AntiMirrorLayout(Hb)
         E, U = eigen(Hermitian(_dm(Hb.mpo)))
         P = U[:, E .< 0] * U[:, E .< 0]'
-        Wa = _TBa.to_antimirror(Hb.mpo, lay)
+        Wa = _TBa._to_antimirror(Hb.mpo, lay)
         ρ0 = _TBa.purification_initial_guess(Wa, 4.0, lay.sites; maxdim = 400, cutoff = 1e-14)
         ρ = mcweeny_purify(ρ0; maxiters = 60, maxdim = 400, cutoff = 1e-14, tol = 1e-10)
         labs, pb, pa = _am_perms(lay)
-        D = _TBa.antimirror_diagonal(lay, ρ)
+        D = _TBa._antimirror_diagonal(lay, ρ)
         @test maximum(abs(D[n+1, a[1]] - real(P[pb[i], pb[i]])) for (i, (n, a)) in enumerate(labs)) < 1e-6
     end
 
@@ -193,7 +196,7 @@ end
         Hb = _TBa.TBHamiltonian(_TBa.honeycomb_sublattice_hamiltonian(14, 14, 1.0; cutoff = 1e-12);
                                 Lx = 14)
         lay = _TBa.AntiMirrorLayout(Hb)
-        Wa = _TBa.to_antimirror(Hb.mpo, lay)
+        Wa = _TBa._to_antimirror(Hb.mpo, lay)
         @test maximum(linkdims(Wa)[lay.Ly+1:end]) <= 3
         @test maximum(linkdims(Wa)) <= maximum(linkdims(Hb.mpo))
         Nx = 1 << 14
@@ -202,7 +205,7 @@ end
         b(n, s) = TensorBinding._basis_state_mps(
             (n << 1) + (s - 1), Hb.sites)    # binary order: position bits, then sublattice
         elem_b = inner(b(n1, 2)', Hb.mpo, b(n2, 1))
-        elem_a = _TBa.antimirror_element(lay, Wa, (n1, (2,)), (n2, (1,)))
+        elem_a = _TBa._antimirror_element(lay, Wa, (n1, (2,)), (n2, (1,)))
         @test abs(elem_b) > 0.5
         @test elem_a ≈ elem_b atol = 1e-10
     end
