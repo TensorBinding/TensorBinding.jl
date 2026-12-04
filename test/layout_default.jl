@@ -57,9 +57,9 @@ end
         ("hex_2d", 1.0, (; L = 4, Lx = 2), AntiMirrorLayout, 1e-12),
         ("triangular_2d", 1.0, (; L = 4, Lx = 2), AntiMirrorLayout, 1e-12),
         ("triangular_bravais", 1.0, (; L = 4, Lx = 2), AntiMirrorLayout, 1e-12),
-        ("chern8", (V = 1.0, t = 1.0), (; L = 6, Lx = 3), AntiMirrorLayout, 1e-12),
+        ("chern8", (V = 1.0, t = 1.0), (; L = 6, Lx = 3), AntiMirrorLayout, 1e-3),   # compressed in the layout (below)
         ("chernhex", (t = 1.0, t2 = 0.2, ms = 0.0), (; L = 4, Lx = 2), AntiMirrorLayout, 1e-12),
-        ("qc2dsquare", 1.0, (; L = 6, Lx = 3), AntiMirrorLayout, 1e-12),
+        ("qc2dsquare", 1.0, (; L = 6, Lx = 3), AntiMirrorLayout, 1e-3),
         ("kagome", 1.0, (; L = 4, Lx = 2), AntiMirrorLayout, 1e-12),
         ("lieb", 1.0, (; L = 4, Lx = 2), AntiMirrorLayout, 1e-12),
         ("honeycomb", 1.0, (; L = 4, Lx = 2), AntiMirrorLayout, 1e-12),
@@ -85,6 +85,29 @@ end
         else
             @test relerr(labmat(Ha), labmat(Hb)) <= tol
         end
+    end
+
+    # The presets whose builders compress the exact automaton (plane-wave fields): in another
+    # layout they are built exact, converted exactly and compressed there once, at the
+    # cutoff the binary build ends at. Converting the compressed binary build instead kept
+    # its truncation noise (about twice the bonds at 2^10 × 2^10, Fable review of B, F4).
+    @testset "compressed presets: $g in the layout" for (g, p) in (("chern8", (V = 1.0, t = 1.0)),
+                                                                   ("qc2dsquare", 1.0))
+        L, Lx = 10, 5
+        seedall(9); He = TB._build_preset(g, p, L, 2^L, nothing; Lx, Ly = L - Lx, _exact = true)
+        seedall(9); Hb = get_Hamiltonian(g, p; L, Lx, layout = :binary)
+        seedall(9); Ha = get_Hamiltonian(g, p; L, Lx, layout = :auto)
+        @test site_layout(Ha) isa AntiMirrorLayout
+        cut = TB._default_mpo_cutoff(2.0^Lx)
+        @test maxlinkdim(Ha.mpo) <= maxlinkdim(to_layout(Hb, :auto; cutoff = cut).mpo)
+        @test maxlinkdim(Ha.mpo) <= maxlinkdim(to_layout(Hb, :auto).mpo)
+        Me = labmat(He)
+        eb, ea = relerr(labmat(Hb), Me), relerr(labmat(Ha), Me)
+        @test ea <= 2 * eb + 1e-12          # one truncation of the exact operator
+        # a given tol truncates further, as in the binary build
+        seedall(9); Ht = get_Hamiltonian(g, p; L, Lx, layout = :auto, tol = 1e-4)
+        @test maxlinkdim(Ht.mpo) <= maxlinkdim(Ha.mpo)
+        @test relerr(labmat(Ht), Me) <= 1e-1
     end
 
     @testset "explicit layouts still error where a model has none" begin

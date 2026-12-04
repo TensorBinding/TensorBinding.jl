@@ -82,8 +82,13 @@ bugs without breaking the API.
   default of a run; the golden runners (each with its own `LAYOUT` switch, `:binary` for the
   stored data) and the layout test files build their binary references at the binary
   default whatever it says. `BinaryLayout()` and `ChainLayout()` stand for `:binary` and
-  `:chain`; a wrong `layout` fails before the build. The model mutators work in the
-  anti-mirror layout: `add_onsite!`, `add_spin!` and `add_superconductivity!` (the new
+  `:chain`; a wrong `layout` fails before the build. The presets whose builders compress the
+  exact automaton (`"chern8"`, `"qc2dsquare"`: plane-wave fields) are built exact for
+  another layout, converted exactly and compressed there once, at the cutoff the binary
+  build ends at (the builder's default, or a looser `tol`): a conversion of the compressed
+  binary build kept its truncation noise, about twice the bonds at 2^10 × 2^10. The model
+  mutators work in the anti-mirror layout: `add_onsite!`, `add_spin!` and
+  `add_superconductivity!` (the new
   factor at the centre in canonical order, exactly; fused with the others only in a layout
   built with `fuse = true`), `add_zeeman!`, `add_soc!`,
   `add_hopping!`/`add_hopping_2D!` (per-axis shifts, `boundary = :open` or `:torus`).

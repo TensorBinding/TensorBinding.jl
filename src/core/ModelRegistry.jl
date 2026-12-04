@@ -179,11 +179,16 @@ end
 function _build_preset(geometry, params, L, N, sites;
                        scale=nothing, tol=nothing, maxdim=nothing,
                        ref_sites::Union{Nothing,Vector{<:Index}}=nothing,
+                       _exact::Bool=false,
                        kwargs...)
     # Route through build_hamiltonian, which reads MODEL_REGISTRY; params (a scalar,
     # a NamedTuple or a Dict) becomes its mparam_dict.
     entry = MODELS[geometry]
     mparam_dict = _preset_param_dict(entry, params)
+    # `_exact` (get_Hamiltonian, building for another layout): the presets compressed by
+    # default (_COMPRESSED_PRESETS) come exact and untruncated, to be compressed in the
+    # layout after an exact conversion
+    _exact && (mparam_dict[:cutoff] = nothing)
     Dcut = 2.0^L   # the dimension the size-aware cutoff scales with (2D: the longer side)
     mpo = if entry.dim == 1
         build_hamiltonian(geometry, L; mparam_dict, kwargs...)
@@ -197,7 +202,7 @@ function _build_preset(geometry, params, L, N, sites;
     end
     # every preset is an exact carry automaton: an explicit tol or maxdim truncates it, the
     # value used as given; otherwise it stays exact
-    _truncate_exact!(mpo, tol, maxdim, Dcut)
+    _exact || _truncate_exact!(mpo, tol, maxdim, Dcut)
     # The model builders (HAAH, HSSH, …) create their own site indices internally,
     # so we extract the actual sites from the MPO rather than using the ones
     # created by get_Hamiltonian (which would be a different set).

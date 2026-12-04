@@ -785,13 +785,17 @@ function get_Hamiltonian(geometry::String, params;
     # other builder, and the scale maker, get the former default 15.
     md = (maxdim === nothing && !_is_exact_automaton(entry)) ? 15 : maxdim
     ms = something(maxdim, 15)
+    # The presets compressed by default, for another layout: built exact here, converted
+    # exactly and compressed in the layout below (a conversion of the compressed binary
+    # build keeps its truncation noise, about twice the bonds).
+    exact = target !== :binary && !native && entry.name in _COMPRESSED_PRESETS
     # With a scale method the builder gets a provisional scale, replaced below.
     H = native ?
         _build_sublattice_native(entry, params, L; scale = method === nothing ? scale : 1.0,
                                  tol, maxdim = md, ref_sites, kwargs...) :
         entry.build(params, L, projected ? nothing : 2^L, sites;
-                    scale = method === nothing ? scale : 1.0, tol, maxdim = md, ref_sites,
-                    kwargs...)
+                    scale = method === nothing ? scale : 1.0, tol, maxdim = exact ? nothing : md,
+                    ref_sites, (exact ? (; _exact = true) : (;))..., kwargs...)
     if method !== nothing
         _apply_scale_method!(H, entry, method, params, L; tol, maxdim = ms, kwargs...)
     elseif scale === nothing
@@ -807,8 +811,21 @@ function get_Hamiltonian(geometry::String, params;
     (target === :antimirror && entry.dim == 2 && H.Lx === nothing) &&
         throw(ArgumentError("get_Hamiltonian(\"$(entry.name)\"; layout = :$target): the builder " *
                             "records no Lx, so the axes are unknown; build with layout = :binary"))
-    return to_layout(H, target; maxdim)
+    exact || return to_layout(H, target; maxdim)
+    # one compression of the exact operator, at the cutoff the binary build ends at: the
+    # builder's default, or a looser `tol` (the binary build truncates at both in turn)
+    Lx = get(kwargs, :Lx, L ÷ 2)
+    D = 2.0^max(Lx, get(kwargs, :Ly, L - Lx))
+    cut = _default_mpo_cutoff(D)
+    tol === nothing || (cut = max(cut, _mpo_cutoff(tol, D, "get_Hamiltonian")))
+    Hl = to_layout(H, target)
+    ITensorMPS.truncate!(Hl.mpo; cutoff = cut, (maxdim === nothing ? (;) : (; maxdim))...)
+    return Hl
 end
+
+# The presets whose builders compress the exact automaton by default (the plane-wave fields
+# of HChern8 and HQC2Dsquare, lattice/presets.jl).
+const _COMPRESSED_PRESETS = ("chern8", "qc2dsquare")
 
 # The models built as exact carry automata (lattice/automata.jl): "chain_1d", the presets
 # and the multi-atom lattices (with "ssh_sublattice").
