@@ -170,6 +170,7 @@ _layout_fuses(H::TBHamiltonian) = (site_layout(H)::AntiMirrorLayout).fuse
 # H.mpo times M on the new factor f, on the extended register (sites, register and mpo of H
 # replaced; caches dropped).
 function _layout_extend!(H::TBHamiltonian, f::Symbol, M::AbstractMatrix)
+    _note_factor_site(H, f)
     W, sites, reg = _extend_factor(H.mpo, H.sites, getfield(H, :aux), f, M;
                                    fuse = _layout_fuses(H), nmid = _centre_offset(H))
     setfield!(H, :aux, reg)
@@ -293,6 +294,7 @@ function _layout_add_superconductivity!(H::TBHamiltonian, Δ; type::Symbol = :sw
     _no_position_keyword(position, "add_superconductivity!")
     has_aux(H, :nambu) && error("BdG already applied (H.nambu_s is set). Cannot apply twice.")
     cut = _mpo_cutoff(tol, 2 * _cutoff_dim(H), "add_superconductivity!")
+    _note_factor_site(H, :nambu)
     spinful = has_aux(H, :spin)
     bnd = _layout_boundary(boundary)
     if !spinful && type === :swave

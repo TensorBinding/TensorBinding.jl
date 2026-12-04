@@ -81,7 +81,11 @@ bugs without breaking the API.
   of the stacked builders, the two sectors of `exciton_hamiltonian(geometry, …)`,
   `tjunction_hamiltonian`). The manuscript scripts in `examples/manuscript_files/scripts/` set
   it to `:binary`, the order their published results were computed in.
-  `show` names the layout of a Hamiltonian only when it is not the one the default gives. The test harness takes `TB_LAYOUT=binary` or `auto` for the
+  `show` names the layout of a Hamiltonian only when it is not the one the default gives.
+  A spin or Nambu factor added to a Hamiltonian in the chain or anti-mirror layout warns
+  once per session that its site is not where the binary order of v0.2 put it (code that
+  reads `H.sites` by position would not notice), naming `aux_index`, `position_sites`,
+  `layout_matrix` and the switch; the warning is to go in 0.4. The test harness takes `TB_LAYOUT=binary` or `auto` for the
   default of a run; the golden runners (each with its own `LAYOUT` switch, `:binary` for the
   stored data) and the layout test files build their binary references at the binary
   default whatever it says. `BinaryLayout()` and `ChainLayout()` stand for `:binary` and

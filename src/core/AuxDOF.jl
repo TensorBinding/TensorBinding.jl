@@ -332,11 +332,30 @@ function _aux_position(H::TBHamiltonian, position::Union{Nothing,Symbol}, defaul
     return something(position, default)
 end
 
+# One warning per session when a spin or Nambu factor is added to a Hamiltonian in another
+# layout than the binary one (0.3.0, the user's decision of 4 Dec; to go in 0.4): its site
+# is not where the binary order of v0.2 put it, and code that reads `H.sites` by position
+# reads another site there, without an error.
+function _note_factor_site(H::TBHamiltonian, f::Symbol)
+    lay = getfield(H, :layout)
+    lay isa BinaryLayout && return nothing
+    where_ = lay isa ChainLayout ? "after the position bits" :
+             "at the centre of the chain, between the y and the x bits"
+    @warn "A $f factor added to a Hamiltonian in the $(_layout_name(lay)) layout sits " *
+          "$where_, not where the binary order of v0.2 put it. Code that reads H.sites by " *
+          "position now finds another site there, without an error (get_matrix(H.mpo, " *
+          "H.sites) returns the matrix in another order). Use aux_index(H, :$f), " *
+          "position_sites(H) and layout_matrix(H); TensorBinding._DEFAULT_LAYOUT[] = :binary " *
+          "keeps the v0.2 order. Shown once per session." maxlog = 1
+    return nothing
+end
+
 # add_spin! with a resolved cutoff `cut`: add_zeeman! and add_soc! resolve their own `tol`
 # (and warn about it once, under their own name) and pass it here. No-op when H is
 # already spinful.
 function _attach_spin!(H::TBHamiltonian, cut::Real; maxdim::Int, position::Symbol)
     !has_aux(H, :spin) || return H
+    _note_factor_site(H, :spin)
     spin_s = spin_index()
     if position === :pre
         H.mpo   = prepend_spin(H.mpo, spin_s, :Id)
@@ -559,6 +578,7 @@ function add_superconductivity!(H::TBHamiltonian, Δ;
 
     # ── BdG assembly ─────────────────────────────────────────────────────────
     nambu_s = nambu_index()
+    _note_factor_site(H, :nambu)
     if pos === :pre
         H_bdg = +(+(_nambu_normal_block(H.mpo, nambu_s, :pre; cutoff=cut),
                     prepend_nambu(H_pair,     nambu_s, :tp); cutoff=cut),

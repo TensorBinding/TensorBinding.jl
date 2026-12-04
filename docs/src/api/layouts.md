@@ -100,7 +100,10 @@ splits a fused site back into one site per factor.
   - `dim(H.spin_s)` becomes [`aux_dim`](@ref)`(H, :spin)`.
   - A fused factor has no site of its own: use the register primitives.
 - Code that indexes `H.sites` by position should use [`position_sites`](@ref) and
-  [`auxiliary_sites`](@ref).
+  [`auxiliary_sites`](@ref). Its factors sit elsewhere in another layout: a 1D chain
+  with spin is `[positions…, Spin]` in the chain layout, `[Spin, positions…]` in the binary
+  one, and nothing errors. Adding a spin or Nambu factor in another layout warns about it
+  once per session.
 - `get_matrix(H.mpo, H.sites)` becomes [`layout_matrix`](@ref)`(H)`, whose order (the cell
   label fastest, then the factors in canonical order) does not depend on the layout.
 - The converters `to_antimirror`, `from_antimirror` and `antimirror_*` are deprecated

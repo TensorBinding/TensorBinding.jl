@@ -180,6 +180,23 @@ end
         @test site_layout(r.ham) isa BinaryLayout && r.ham.aux_side === :pre
     end
 
+    # 0.3.0 (the user's decision of 4 Dec): a factor added in another layout sits elsewhere
+    # than in v0.2, and code reading H.sites by position would not notice; one warning per
+    # session says so (each @test_logs has its own logger, so it shows here every time)
+    @testset "a spin or Nambu factor added in another layout warns where it sits" begin
+        Hc = get_Hamiltonian("chain_1d", 1.0; L = 3, layout = :auto)
+        @test_logs (:warn, r"spin factor added to a Hamiltonian in the chain layout sits after the position bits") add_spin!(Hc)
+        @test_logs (:warn, r"nambu factor .* chain layout") match_mode = :any TB.add_superconductivity!(Hc, 0.2)
+        Ha = get_Hamiltonian("square_2d", 1.0; L = 4, Lx = 2, layout = :auto)
+        @test_logs (:warn, r"spin factor .* anti-mirror layout sits at the centre") add_spin!(Ha)
+        @test_logs (:warn, r"nambu factor") match_mode = :any TB.add_superconductivity!(Ha, 0.2)
+        Hz = get_Hamiltonian("chain_1d", 1.0; L = 3, layout = :auto)
+        @test_logs (:warn, r"spin factor") match_mode = :any TB.add_zeeman!(Hz, 0.1; direction = :z)
+        Hb = get_Hamiltonian("chain_1d", 1.0; L = 3, layout = :binary)
+        @test_logs add_spin!(Hb)                                     # binary: silent
+        @test_logs add_spin!(Hc)                                     # already spinful: silent
+    end
+
     @testset "the redirect of spinless s-wave pairing says so" begin
         H = get_Hamiltonian("square_2d", 1.0; L = 4, Lx = 2, layout = :auto)
         @test_logs (:info, r"forbidden for spinless fermions") match_mode = :any begin
