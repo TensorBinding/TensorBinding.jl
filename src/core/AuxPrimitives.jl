@@ -375,20 +375,38 @@ function layout_diagonal(H::TBHamiltonian, W::MPO)
 end
 
 """
-    layout_matrix(H, W = H.mpo) -> Matrix
+    layout_matrix(H, W = H.mpo; order = :label) -> Matrix
 
 The operator `W` (on the sites of `H`, in its layout; `H` itself by default) as a dense
-matrix in label order, the same in every layout: rows and columns indexed by
-`(n, a_1, …, a_m)`, the cell label `n = ix + iy·2^Lx` fastest, then the auxiliary factors
-of `H` in canonical order (nambu, spin, layer, sublattice), as in
-[`layout_diagonal`](@ref). With zero-based values the row is
-`1 + n + N·(a_1 + q_1·(a_2 + …))`, `N = 2^L`. It replaces `get_matrix(H.mpo, H.sites)`,
-which reads `H.sites` in their chain order: the label order only in the binary layout, and
-there with the factors wherever the mutators put them. Dense: `(2^L·Q)²` numbers.
+matrix, in an order that does not depend on the layout. It replaces
+`get_matrix(H.mpo, H.sites)`, which reads `H.sites` in their chain order: the label order
+only in the binary layout, and there with the factors wherever the mutators put them.
+
+- `order = :label`: rows and columns indexed by `(n, a_1, …, a_m)`, the cell label
+  `n = ix + iy·2^Lx` fastest, then the auxiliary factors of `H` in canonical order (nambu,
+  spin, layer, sublattice), as in [`layout_diagonal`](@ref). With zero-based values the row
+  is `1 + n + N·(a_1 + q_1·(a_2 + …))`, `N = 2^L`.
+- `order = :geometry`: the order of `H.geometry(i)` for a multi-atom lattice, the sublattice
+  fastest within a cell (`i − 1 = n_sub·n + s`), then the cell, then the other factors in
+  canonical order; without a sublattice factor the same as `:label`. Row `i` is then the
+  atom at `H.geometry(i)`, as for bond plots.
+
+Dense: `(2^L·Q)²` numbers.
 """
-function layout_matrix(H::TBHamiltonian, W::MPO = H.mpo)
+function layout_matrix(H::TBHamiltonian, W::MPO = H.mpo; order::Symbol = :label)
     _check_chain(W, H, "layout_matrix")
-    return _label_matrix(W, getfield(H, :aux), _position_bits(H))
+    order in (:label, :geometry) ||
+        throw(ArgumentError("layout_matrix: order is :label or :geometry, got :$order"))
+    M = _label_matrix(W, getfield(H, :aux), _position_bits(H))
+    reg = getfield(H, :aux)
+    factors = _reg_factors(reg)
+    i = findfirst(==(:sublattice), factors)
+    (order === :label || i === nothing) && return M
+    # the label axes (n, factors…) → (sublattice, n, the other factors), rows and columns
+    dims = (1 << H.L, (_reg_dim(reg, f) for f in factors)...)
+    p = [i + 1; 1; [k + 1 for k in eachindex(factors) if k != i]]
+    na = length(dims)
+    return reshape(permutedims(reshape(M, dims..., dims...), [p; p .+ na]), size(M))
 end
 
 """

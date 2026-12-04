@@ -52,7 +52,8 @@ bugs without breaking the API.
   `layout_state`, `layout_element`, `aux_expectation`, `layout_diagonal` and
   `layout_diagonal_mpo` (in cell labels and factor values), `layout_matrix` (an operator as a
   dense matrix in label order, the cell label fastest, then the factors in canonical order:
-  the same in every layout, the replacement of `get_matrix(H.mpo, H.sites)`), `aux_unfuse`,
+  the same in every layout, the replacement of `get_matrix(H.mpo, H.sites)`; `order = :geometry`
+  puts the rows in the order of `H.geometry(i)`, sublattice fastest, for bond plots), `aux_unfuse`,
   and `to_layout(W, H)` for a position-space term built in label order. In the binary layout every result is unchanged:
   the golden tests pass, and the tensors of 50 Hamiltonians, projections and probes are
   identical bit for bit to those of the previous commit. Test `test/layout_register.jl`.

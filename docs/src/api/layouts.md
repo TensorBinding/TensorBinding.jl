@@ -105,7 +105,9 @@ splits a fused site back into one site per factor.
   one, and nothing errors. Adding a spin or Nambu factor in another layout warns about it
   once per session.
 - `get_matrix(H.mpo, H.sites)` becomes [`layout_matrix`](@ref)`(H)`, whose order (the cell
-  label fastest, then the factors in canonical order) does not depend on the layout.
+  label fastest, then the factors in canonical order) does not depend on the layout. With
+  `order = :geometry` its rows follow `H.geometry(i)` (the sublattice fastest within a cell), the
+  order of a bond plot.
 - The converters `to_antimirror`, `from_antimirror` and `antimirror_*` are deprecated
   wrappers that keep their results: use [`to_layout`](@ref) and the `layout_*` readouts.
   `to_antimirror(H)` fuses the factors and returns a Hamiltonian that only the MPO algebra

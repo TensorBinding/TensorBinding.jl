@@ -675,6 +675,18 @@ end
     add_spin!(Hcb); add_zeeman!(Hcb, 0.2; direction = :z)
     @test TB.layout_matrix(Hc) ≈ TB.layout_matrix(Hcb) atol = 1e-12
     @test_throws ArgumentError TB.layout_matrix(Hb, Hc.mpo)
+    # order = :geometry: row i is the atom at H.geometry(i), sublattice fastest within a cell,
+    # the other factors slowest; the same in every layout
+    Pg = [bin(n, σ, s) for σ in 0:1 for n in 0:N-1 for s in 0:1]     # (s, n, spin), s fastest
+    @test TB.layout_matrix(Hb; order = :geometry) ≈ G[Pg, Pg] atol = 1e-12
+    for Hl in (TB.to_layout(Hb, :auto), TB.to_layout(Hb, TB.AntiMirrorLayout(Hb; fuse = true)))
+        @test TB.layout_matrix(Hl; order = :geometry) ≈ G[Pg, Pg] atol = 1e-12
+    end
+    @test TB.layout_matrix(Hc; order = :geometry) ≈ TB.layout_matrix(Hc) atol = 0   # no sublattice
+    Hk = get_Hamiltonian("kagome", 1.0; L = 2, layout = :auto)                       # n_sub = 3
+    Hkb = get_Hamiltonian("kagome", 1.0; L = 2, layout = :binary)
+    @test TB.layout_matrix(Hk; order = :geometry) ≈ TB.get_matrix(Hkb.mpo, Hkb.sites) atol = 1e-12
+    @test_throws ArgumentError TB.layout_matrix(Hb; order = :atoms)
 end
 
 end # testset
