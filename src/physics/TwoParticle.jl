@@ -81,8 +81,11 @@ function exciton_hamiltonian(geometry::String, params, Ufunc;
                               cutoff               = 1e-8,
                               maxdim               = 200,
                               kwargs...)
-    H_c = get_Hamiltonian(geometry, params; L=L, tol=tol, maxdim=maxdim, kwargs...)
-    H_v = get_Hamiltonian(geometry, params; L=L, tol=tol, maxdim=maxdim, kwargs...)
+    # the two-particle register is binary: both sectors are built so whatever the default
+    # layout (an explicit `layout` keyword is passed on, and refused below if not binary)
+    kw = merge((; layout = :binary), kwargs)
+    H_c = get_Hamiltonian(geometry, params; L=L, tol=tol, maxdim=maxdim, kw...)
+    H_v = get_Hamiltonian(geometry, params; L=L, tol=tol, maxdim=maxdim, kw...)
     return exciton_hamiltonian(H_c, H_v, Ufunc;
                                on_site             = on_site,
                                scale               = scale,
@@ -111,9 +114,11 @@ function exciton_hamiltonian(H_c::TBHamiltonian, H_v::TBHamiltonian, Ufunc;
     # Inherit single-sector geometry and Lx from H_c (physical positions are the same).
     # L = position qubits per sector; N = physical positions; sites = 2L interleaved
     # H_c's aux indices and one-body kernels do not describe the e-h register (U is in H_exc_mpo).
+    # (binary: an H_c in the chain layout would otherwise label the register so)
     return TBHamiltonian(H_c; sites=sites_eh, mpo=H_exc_mpo, scale=sc, center=0.0,
                          spin_s=nothing, nambu_s=nothing, layer_s=nothing,
-                         sublattice_s=nothing, interaction_mpo=nothing, fock_mpo=nothing)
+                         sublattice_s=nothing, interaction_mpo=nothing, fock_mpo=nothing,
+                         layout=BinaryLayout())
 end
 
 

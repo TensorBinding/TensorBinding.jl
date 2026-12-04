@@ -298,7 +298,7 @@ function _layout_add_superconductivity!(H::TBHamiltonian, Δ; type::Symbol = :sw
     if !spinful && type === :swave
         Δ isa Number || error("On-site (s-wave) pairing is forbidden for spinless fermions.  " *
                               "For spatially varying spinless pairing use type=:custom with a 2-arg Function Δ(i,j).")
-        ("On-site (s-wave) pairing is forbidden for spinless fermions " *
+        @info("On-site (s-wave) pairing is forbidden for spinless fermions " *
               "(Δ(i,i) = 0 by Fermi antisymmetry).  " *
               "Constructing nearest-neighbour p-wave instead.")
         type = :pwave

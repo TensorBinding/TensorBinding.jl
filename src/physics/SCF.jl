@@ -365,11 +365,12 @@ function _bdg_from_pairing(H0::TBHamiltonian, delta_mps::MPS;
     ITensorMPS.truncate!(Hbdg_mpo; maxdim=maxdim, cutoff=cutoff)
 
     # Copy the spinful H0_work, not H_up: it carries spin_s, Lx and the interaction kernels.
+    # (binary: the BdG sites are prepended, so an H0 in the chain layout is not kept as such)
     return TBHamiltonian(H0_work;
         sites=[nambu_s; spin_s; sites], mpo=Hbdg_mpo,
         scale=Float64(something(scale, H0.scale == 0.0 ? 0.0 : H0.scale)),
         center=Float64(center),
-        nambu_s=nambu_s, aux_side=:pre)
+        nambu_s=nambu_s, aux_side=:pre, layout=BinaryLayout())
 end
 
 """
@@ -490,11 +491,12 @@ function _triplet_equalspin_bdg(H0::TBHamiltonian, delta_up::MPS, delta_dn::MPS;
     ITensorMPS.truncate!(H; maxdim=maxdim, cutoff=cutoff)
 
     # Copy the spinful H0_work, not H_up: it carries spin_s, Lx and the interaction kernels.
+    # (binary: the BdG sites are prepended, so an H0 in the chain layout is not kept as such)
     return TBHamiltonian(H0_work;
         sites=[nambu_s; spin_s; sites], mpo=H,
         scale=Float64(something(scale, H0.scale == 0.0 ? 0.0 : H0.scale)),
         center=Float64(center),
-        nambu_s=nambu_s, aux_side=:pre)
+        nambu_s=nambu_s, aux_side=:pre, layout=BinaryLayout())
 end
 
 function _pwave_bond_profile(anom_mpo::MPO, sites, distance::Integer;

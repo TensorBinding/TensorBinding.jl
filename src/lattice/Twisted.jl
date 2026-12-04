@@ -92,7 +92,7 @@ function twisted_multilayer_hamiltonian(
     tol::Real       = 1e-6,
     cutoff::Real    = 1e-8,
     maxdim::Int     = 200,
-    layout          = :binary,
+    layout          = _default_layout(),
 )
     _builder_layout_target(layout, "twisted_multilayer_hamiltonian")   # fails before the build
     n_layers = length(angles_deg)
@@ -158,7 +158,7 @@ function twisted_bilayer_hamiltonian(
     tol::Real       = 1e-6,
     cutoff::Real    = 1e-8,
     maxdim::Int     = 200,
-    layout          = :binary,
+    layout          = _default_layout(),
 )
     return twisted_multilayer_hamiltonian(
         lattice, Lx, Ly, [0.0, Float64(θ_deg)];

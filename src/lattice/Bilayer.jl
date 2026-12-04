@@ -81,7 +81,9 @@ function _explicit_sublattice_monolayer(lattice::Symbol, Lx::Int, Ly::Int,
                                         maxdim::Int = 200)
     lattice === :honeycomb ||
         error("sublattice=true is currently implemented for :honeycomb multilayers only.")
-    H_mono = honeycomb_sublattice_hamiltonian(Lx, Ly, t; cutoff=cutoff, maxdim=maxdim)
+    # binary whatever the default layout: fix_sites below maps its sites by position
+    H_mono = honeycomb_sublattice_hamiltonian(Lx, Ly, t; cutoff=cutoff, maxdim=maxdim,
+                                              layout=:binary)
     fix_sites(H_mono.mpo, [pos_sites; sub_s])
     rs = honeycomb_sublattice_positions(Lx, Ly)
     geom = let m = rs
@@ -227,7 +229,7 @@ function bilayer_hamiltonian(
     sublattice::Bool = false,
     cutoff::Real     = 1e-8,
     maxdim::Int      = 200,
-    layout           = :binary,
+    layout           = _default_layout(),
 )
     _builder_layout_target(layout, "the layered lattice builder")   # fails before the build
     L = Lx + Ly
@@ -308,7 +310,7 @@ function multilayer_hamiltonian(
     sublattice::Bool = false,
     cutoff::Real     = 1e-8,
     maxdim::Int      = 200,
-    layout           = :binary,
+    layout           = _default_layout(),
 )
     _builder_layout_target(layout, "the layered lattice builder")   # fails before the build
     n_layers ≥ 2 || error("Need at least 2 layers; got $n_layers.")

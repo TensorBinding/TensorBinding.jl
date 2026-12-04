@@ -135,7 +135,7 @@ function kagome_hamiltonian(Lx::Integer, Ly::Integer, t::Number = 1.0;
                              t_BC::Number = t,
                              cutoff::Union{Nothing,Real} = nothing,
                              maxdim::Union{Nothing,Integer} = nothing,
-                             layout = :binary)
+                             layout = _default_layout())
     # intra-cell A-B, A-C, B-C (complex: ⟨A|H|B⟩ = t_AB, …); B(r) → A(r + (1, 0)) with
     # t_AB, C(r) → A(r + (0, 1)) with t_AC, C(r) → B(r + (−1, 1)) with t_BC
     scale = 4.5 * max(abs(t_AB), abs(t_AC), abs(t_BC))
@@ -184,7 +184,7 @@ function lieb_hamiltonian(Lx::Integer, Ly::Integer, t::Number = 1.0;
                            t_AC::Number = t,
                            cutoff::Union{Nothing,Real} = nothing,
                            maxdim::Union{Nothing,Integer} = nothing,
-                           layout = :binary)
+                           layout = _default_layout())
     # intra-cell A-B (t_AB) and A-C (t_AC); B(r) → A(r + (1, 0)), C(r) → A(r + (0, 1))
     scale = 2.5 * max(abs(t_AB), abs(t_AC))
     return _sublattice_automaton(Lx, Ly, 3, "Lieb", _aut_lieb_terms(t_AB, t_AC);
@@ -227,7 +227,7 @@ In the binary layout the sublattice factor (`aux_index(H, :sublattice)`) is the 
 function honeycomb_sublattice_hamiltonian(Lx::Integer, Ly::Integer, t::Number = 1.0;
                                            cutoff::Union{Nothing,Real} = nothing,
                                            maxdim::Union{Nothing,Integer} = nothing,
-                                           layout = :binary)
+                                           layout = _default_layout())
     # intra-cell A-B (complex t: ⟨A|H|B⟩ = t); B(r) → A(r + (1, 0)) and A(r + (0, 1)).
     # Honeycomb spectrum: Dirac bands at ±3t bandwidth.
     return _sublattice_automaton(Lx, Ly, 2, "Honeycomb", _aut_honeycomb_terms(t);
@@ -267,7 +267,7 @@ function honeycomb_nnn_hamiltonian(Lx::Integer, Ly::Integer,
                                    t::Number = 1.0, t2::Number = 0.0;
                                    cutoff::Union{Nothing,Real} = nothing,
                                    maxdim::Union{Nothing,Integer} = nothing,
-                                   layout = :binary)
+                                   layout = _default_layout())
     # the NN bonds of honeycomb_sublattice_hamiltonian, and the NNN bonds (1, 0), (0, 1),
     # (1, −1) with the sublattice operator I₂ (A→A and B→B with t2, conj(t2) back)
     return _sublattice_automaton(Lx, Ly, 2, "Honeycomb", _aut_honeycomb_nnn_terms(t, t2);
@@ -320,7 +320,7 @@ function dice_hamiltonian(Lx::Integer, Ly::Integer, t::Number = 1.0;
                            t_AC::Number = t,
                            cutoff::Union{Nothing,Real} = nothing,
                            maxdim::Union{Nothing,Integer} = nothing,
-                           layout = :binary)
+                           layout = _default_layout())
     # intra-cell A-B only (t_AB); B(r), C(r) → A(r + (1, 0)) and A(r + (0, 1)) with t_AB,
     # t_AC, and C(r) → A(r + (1, 1)) with t_AC
     scale = 4.5 * max(abs(t_AB), abs(t_AC))
@@ -367,7 +367,7 @@ when it is large enough to drop single bonds, see "Large systems" in
 function ssh_sublattice_hamiltonian(L::Integer, t::Number = 1.0, d::Number = 0.0;
                                     cutoff::Union{Nothing,Real} = nothing,
                                     maxdim::Union{Nothing,Integer} = nothing,
-                                    layout = :binary)
+                                    layout = _default_layout())
     _builder_layout_target(layout, "ssh_sublattice_hamiltonian") === :antimirror &&
         throw(ArgumentError("ssh_sublattice_hamiltonian: a chain has no anti-mirror layout; " *
                             "use layout = :auto or :chain"))

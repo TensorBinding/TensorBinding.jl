@@ -113,7 +113,8 @@ export chern_marker_gpu, get_bands_gpu, get_dos_stochastic_gpu,
 # core/Hamiltonian.jl        1D kinetic MPOs, the QTCI hopping builder hopping2MPO
 #                            → Utils, MPOTools
 # core/Register.jl          the site layout types (BinaryLayout, ChainLayout) and the auxiliary
-#                            register AuxRegister; the switch for reads of the v0.2 aux fields
+#                            register AuxRegister; the switches for the builders' default layout
+#                            (_DEFAULT_LAYOUT) and for reads of the v0.2 aux fields
 #                            → —
 # core/TBSystem.jl           TBHamiltonian, position spaces, get_Hamiltonian, add_hopping!/add_onsite!
 #                            → Utils, MPOTools, Hamiltonian, AuxDOF*, geometry*, ModelRegistry*,

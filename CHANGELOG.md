@@ -70,7 +70,15 @@ bugs without breaking the API.
   `twisted_multilayer_hamiltonian`) are converted at their own `cutoff` and `maxdim`, so
   their bond cap holds in the layout too. `get_Hamiltonian` converts its other models
   exactly, capped only at a `maxdim` given explicitly. `:auto` picks the chain layout for a
-  register with `Lx = 0`. `BinaryLayout()` and `ChainLayout()` stand for `:binary` and
+  register with `Lx = 0`, and is the best layout a model has: the projected position spaces
+  (`"fibonacci"`, `"metallic_mean"`, `"kbonacci"`) stay binary, a 2D model built without
+  `Lx` (`"haldane"`) gets the chain layout, where an explicit `:chain` or `:antimirror`
+  errors. The default of these `layout` keywords is read from an internal switch,
+  `TensorBinding._DEFAULT_LAYOUT[]` (`:binary`, or `:auto`; a keyword given wins), and the
+  internal builds that need the binary order ask for it (the explicit-sublattice monolayer
+  of the stacked builders, the two sectors of `exciton_hamiltonian(geometry, …)`,
+  `tjunction_hamiltonian`). `show` names the layout of a Hamiltonian only when it is not the
+  one the default gives. `BinaryLayout()` and `ChainLayout()` stand for `:binary` and
   `:chain`; a wrong `layout` fails before the build. The model mutators work in the
   anti-mirror layout: `add_onsite!`, `add_spin!` and `add_superconductivity!` (the new
   factor at the centre in canonical order, exactly; fused with the others only in a layout
@@ -84,7 +92,7 @@ bugs without breaking the API.
   (`⟨r|P|r + x̂⟩ = +Δ`). `boundary` takes `:open` or `:torus` (also `:periodic`, `:pbc`). The non-Hermitian
   directional hops (`nh_nonreciprocal_hopping_mpo`, `add_nh_nonreciprocal_hopping!`,
   `add_nh_skin_hopping!`) take `axis = :x` or `:y` there. Tests `test/layout_lattices.jl`,
-  `test/layout_mutators.jl`, `test/layout_builders.jl`.
+  `test/layout_mutators.jl`, `test/layout_builders.jl`, `test/layout_default.jl`.
 - **Spectral methods in the anti-mirror layout.** `get_ldos_spatial` (both modes, sublattice
   resolved or averaged, single sectors), `get_ldos_online`, `get_dos_stochastic` and
   `get_dos_trace` work on a Hamiltonian whose auxiliary factors sit at the centre, fused or not: the

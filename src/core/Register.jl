@@ -19,8 +19,9 @@
 # bit for bit (the golden tests build fixtures with a stray index, or one index in all
 # four fields).
 #
-# Contents: AbstractSiteLayout, BinaryLayout, ChainLayout; AuxRegister and its queries
-# (_reg_*); the switch _AUX_FIELD_READS for reads of the v0.2 field names.
+# Contents: AbstractSiteLayout, BinaryLayout, ChainLayout; the switch _DEFAULT_LAYOUT for
+# the layout of the builders; AuxRegister and its queries (_reg_*); the switch
+# _AUX_FIELD_READS for reads of the v0.2 field names.
 #
 # Main entry points (all internal; the public accessors has_aux, aux_dim, site_layout are
 # in core/TBSystem.jl): AuxRegister, _reg_own, _reg_slot, _reg_has, _reg_dim.
@@ -71,6 +72,21 @@ _binary_order_layout(::ChainLayout) = true
 _layout_name(::BinaryLayout) = "binary"
 _layout_name(::ChainLayout) = "chain"
 _layout_name(lay::AbstractSiteLayout) = string(nameof(typeof(lay)))
+
+# The layout of a Hamiltonian built without a `layout` keyword: the default of
+# get_Hamiltonian, the lattice builders, the stacked and the twisted builders, which read it
+# through _default_layout() (keyword defaults are evaluated at each call, so a change takes
+# effect at once and nothing is baked into the precompile cache). `:binary` (the order of
+# v0.2) or `:auto` (the layout that minimises operator bonds; see to_layout). Internal and
+# unexported, a switch for migrations and for the test harness (`TB_LAYOUT=auto`).
+const _DEFAULT_LAYOUT = Ref(:binary)
+
+function _default_layout()
+    v = _DEFAULT_LAYOUT[]
+    (v === :binary || v === :auto) ||
+        throw(ArgumentError("TensorBinding._DEFAULT_LAYOUT[] must be :binary or :auto, got $(repr(v))"))
+    return v
+end
 
 # ============================================================
 # 2. The auxiliary register

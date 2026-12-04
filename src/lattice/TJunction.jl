@@ -218,7 +218,7 @@ function tjunction_hamiltonian(L::Int, t::Number, t_j::Number;
                                 boundary::Symbol   = :open,
                                 cutoff::Union{Nothing,Real} = nothing,
                                 maxdim::Int        = 200)
-    H = get_Hamiltonian("chain_1d", t; L=L, boundary=boundary)
+    H = get_Hamiltonian("chain_1d", t; L=L, boundary=boundary, layout=:binary)
     add_tjunction!(H, t_j;
                    junction_site = junction_site,
                    coupling      = coupling,

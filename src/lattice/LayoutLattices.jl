@@ -234,11 +234,14 @@ const _NATIVE_LATTICE = Dict(:honeycomb_sublattice_hamiltonian => :honeycomb,
                              :kagome_hamiltonian => :kagome, :lieb_hamiltonian => :lieb,
                              :dice_hamiltonian => :dice)
 
-# The layout get_Hamiltonian builds in: :binary (the default in phase A), :auto (the chain
-# layout in 1D, the anti-mirror one in 2D, chosen from H.Lx after the build), :chain or
-# :antimirror.
+# The layout get_Hamiltonian builds in: :binary, :auto (the chain layout in 1D, the
+# anti-mirror one in 2D, chosen from H.Lx after the build), :chain or :antimirror. `:auto`
+# is the best layout the model has: the projected position spaces have only the binary one
+# (they keep it), a 2D model whose builder records no Lx ("haldane") gets the chain layout.
+# Only an explicit :chain or :antimirror errors where the model has no such layout.
 function _build_layout_target(entry, layout)
     (layout === :binary || layout isa BinaryLayout) && return :binary
+    (layout === :auto && entry.kind === :projected) && return :binary
     entry.kind === :projected &&
         throw(ArgumentError("the projected position spaces (\"$(entry.name)\") are built in the " *
                             "binary order only (layout = :binary)"))

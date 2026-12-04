@@ -684,8 +684,10 @@ Common keyword arguments
                 their own sites at the centre, x bits fine to coarse), `:chain` or `:antimirror`. The
                 multi-atom lattices are built in the anti-mirror layout directly (per-axis
                 shifts, no row-break masks, so no loss of the row breaks at large L); the other
-                geometries are converted from their binary build ([`to_layout`](@ref)). The
-                projected spaces take `:binary` only
+                geometries are converted from their binary build ([`to_layout`](@ref)).
+                `:auto` falls back where a model has no other layout: the projected spaces
+                stay binary, and a 2D model built without `Lx` (`"haldane"`) gets the chain
+                layout; an explicit `:chain` or `:antimirror` errors there instead
 - `ref_sites` : the `L` position qubits to build on (default `nothing`): they replace the
                 MPO's position site indices, so that Hamiltonians built with the
                 same `ref_sites` share `Index` objects; the multi-atom lattices keep
@@ -768,7 +770,7 @@ function get_Hamiltonian(geometry::String, params;
                          tol=nothing,
                          maxdim=nothing,
                          ref_sites::Union{Nothing,Vector{<:Index}}=nothing,
-                         layout=:binary,
+                         layout=_default_layout(),
                          kwargs...)
     entry  = _model_entry(geometry)   # the registry entry (core/ModelRegistry.jl)
     target = _build_layout_target(entry, layout)          # lattice/LayoutLattices.jl
@@ -800,8 +802,9 @@ function get_Hamiltonian(geometry::String, params;
     # explicitly (not the implicit 15 of the builders: the bonds of the anti-mirror order
     # differ from the binary ones, and an implicit cap would truncate the conversion).
     (target === :binary || native) && return H
-    # a 2D model whose builder records no Lx ("haldane") cannot be laid out by dimension
-    (entry.dim == 2 && H.Lx === nothing) &&
+    # a 2D model whose builder records no Lx ("haldane") has no anti-mirror layout (`:auto`
+    # gives it the chain layout, as to_layout does without Lx)
+    (target === :antimirror && entry.dim == 2 && H.Lx === nothing) &&
         throw(ArgumentError("get_Hamiltonian(\"$(entry.name)\"; layout = :$target): the builder " *
                             "records no Lx, so the axes are unknown; build with layout = :binary"))
     return to_layout(H, target; maxdim)
@@ -1609,7 +1612,21 @@ function Base.show(io::IO, H::TBHamiltonian)
     print(io, "TBHamiltonian | L=$(H.L), $N_str, $sc_str, " *
               "maxlinkdim=$(ITensorMPS.maxlinkdim(H.mpo)) | " *
               "geometry: $geom_str | $tn_str")
-    # the layout only when it is not the binary one, whose display is pinned by the goldens
+    # the layout only when it is not the default one (the binary display is pinned by the
+    # goldens)
+    _layout_is_default(H) || print(io, " | layout: $(_layout_label(H))")
+end
+
+# Whether H is in the layout a build at the default (_DEFAULT_LAYOUT, core/Register.jl)
+# gives it, so that `show` names the layout only otherwise. Under `:binary`: the binary
+# order. Under `:auto`: the binary order for a projected space or a two-particle register,
+# else what to_layout(H, :auto) gives, the chain layout in 1D and the anti-mirror one with
+# separate centre sites in 2D.
+function _layout_is_default(H::TBHamiltonian)
     lay = getfield(H, :layout)
-    lay isa BinaryLayout || print(io, " | layout: $(_layout_label(H))")
+    _default_layout() === :binary && return lay isa BinaryLayout
+    (!_is_binary_position_space(H) || _is_exciton_register(H)) && return lay isa BinaryLayout
+    getfield(H, :aux).fused === nothing || return false
+    twod = !(H.Lx === nothing || H.Lx < 1 || H.Lx >= H.L)
+    return twod ? lay isa AntiMirrorLayout : lay isa ChainLayout
 end

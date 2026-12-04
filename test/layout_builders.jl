@@ -48,7 +48,10 @@ end
 end
 
 @testset "projected spaces stay binary" begin
-    @test_throws ArgumentError get_Hamiltonian("fibonacci", (A = 1.0, B = 0.5); L = 5, layout = :auto)
+    # `:auto` keeps the binary order (the only one they have); an explicit layout errors
+    @test TB.site_layout(get_Hamiltonian("fibonacci", (A = 1.0, B = 0.5); L = 5, layout = :auto)) ===
+          TB.BinaryLayout()
+    @test_throws ArgumentError get_Hamiltonian("fibonacci", (A = 1.0, B = 0.5); L = 5, layout = :chain)
 end
 
 @testset "native lattices keep their row breaks at 2^10 × 2^10 cells" begin
@@ -91,10 +94,13 @@ end
 end
 
 @testset "get_Hamiltonian edge cases (review of A2)" begin
-    # a 2D builder without Lx ("haldane") cannot be laid out by dimension
+    # a 2D builder without Lx ("haldane") has no anti-mirror layout: `:auto` gives the chain
+    # layout (as to_layout without Lx), an explicit :antimirror errors
     rs = TB.honeycomb_positions(4)
+    @test TB.site_layout(get_Hamiltonian("haldane", (t2 = 0.1, phi = 0.3, M = 0.0);
+                                         L = 4, rs, layout = :auto)) === TB.ChainLayout()
     @test_throws ArgumentError get_Hamiltonian("haldane", (t2 = 0.1, phi = 0.3, M = 0.0);
-                                               L = 4, rs, layout = :auto)
+                                               L = 4, rs, layout = :antimirror)
     # Lx = L: one axis only; the native builder is skipped, the chain layout taken
     Hc = get_Hamiltonian("honeycomb", 1.0; L = 4, Lx = 4, layout = :auto)
     @test TB.site_layout(Hc) === TB.ChainLayout()

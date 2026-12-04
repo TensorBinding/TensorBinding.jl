@@ -29,7 +29,10 @@ lighter than one fused site of all the factors. Fusing remains available
 - `get_Hamiltonian(geometry, params; L, …, layout)` builds in a layout: `:binary` (the
   default), `:auto`, `:chain` or `:antimirror`. The multi-atom lattices (honeycomb, kagome,
   Lieb, dice) are built natively in the anti-mirror layout, as exact automata of their bond
-  lists; the other models are converted from their binary build.
+  lists; the other models are converted from their binary build. `:auto` is the best layout
+  a model has: the projected position spaces (`"fibonacci"`, `"metallic_mean"`,
+  `"kbonacci"`) stay binary, and a 2D model built without `Lx` (`"haldane"`) gets the chain
+  layout; an explicit `:chain` or `:antimirror` errors there.
 - The lattice builders take the same keyword (the flake and T-junction builders do not):
   the multi-atom builders (`kagome_hamiltonian`, `honeycomb_sublattice_hamiltonian`, …)
   build natively, with any amplitudes; `ssh_sublattice_hamiltonian` returns the chain
