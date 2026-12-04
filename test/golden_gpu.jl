@@ -142,6 +142,24 @@ case_seed(name) = 1000 + sum(Int, codeunits(name)) % 9000
 # a generator of the data of another layout sets it.
 const LAYOUT = Ref(:binary)
 
+# The data of the other layout (B0 step 6): `gpu_golden.jl` holds the :binary outputs,
+# `gpu_auto_golden.jl` the :auto ones. set_layout! switches LAYOUT
+# (no fixture is cached across cases here); with_layout(f, v) runs f at v and returns to :binary.
+function set_layout!(v::Symbol)
+    (v === :binary || v === :auto) || throw(ArgumentError("layout :binary or :auto, got :$v"))
+    LAYOUT[] = v
+    return v
+end
+function with_layout(f, v::Symbol)
+    set_layout!(v)
+    try
+        return f()
+    finally
+        set_layout!(:binary)
+    end
+end
+
+
 run_gpu(args...; kw...) = TB._with_default_layout(() -> _run_gpu_body(args...; kw...), LAYOUT[])
 
 function _run_gpu_body(c::Case)
@@ -1000,5 +1018,12 @@ if !isdefined(@__MODULE__, :GPU_GOLDEN_GENERATOR)
         end
         entries = include(joinpath(@__DIR__, "data", "gpu_golden.jl"))
         Base.invokelatest(GPUGoldenRunner.run_tests, entries; cuda_functional = cuda_functional)
+        # the data of the :auto layout (B0 step 6), checked at that layout
+        f_auto = joinpath(@__DIR__, "data", "gpu_auto_golden.jl")
+        isfile(f_auto) && GPUGoldenRunner.with_layout(:auto) do
+            @testset ":auto layout" begin
+                Base.invokelatest(GPUGoldenRunner.run_tests, include(f_auto); cuda_functional = cuda_functional)
+            end
+        end
     end
 end

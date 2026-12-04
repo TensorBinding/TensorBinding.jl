@@ -102,7 +102,15 @@ const RPA_GOLDEN_GENERATOR = true
 include(joinpath(@__DIR__, "..", "golden_rpa.jl"))   # loads RPAGoldenRunner only
 const R = RPAGoldenRunner
 
-const OUTFILE = joinpath(@__DIR__, "rpa_golden.jl")
+# TB_GOLDEN_LAYOUT=auto writes the data of the :auto site layout instead (B0 step 6),
+# rpa_auto_golden.jl, every case run with the builders' default at :auto. A case that throws
+# there is pinned as throwing whatever its exception type: its fixture may read the binary
+# order. The :binary data (the default) is generated as before.
+const GOLDEN_LAYOUT = Symbol(get(ENV, "TB_GOLDEN_LAYOUT", "binary"))
+R.set_layout!(GOLDEN_LAYOUT)
+
+
+const OUTFILE = joinpath(@__DIR__, GOLDEN_LAYOUT === :auto ? "rpa_auto_golden.jl" : "rpa_golden.jl")
 
 const CASES = Tuple{String,Symbol,Symbol,Tuple,NamedTuple}[]
 add!(name, fn, setup, args=(), kwargs=NamedTuple()) = push!(CASES, (name, fn, setup, args, kwargs))
@@ -412,6 +420,7 @@ function write_golden(path, entries)
         println(io, "#")
         println(io, "# Pinned outputs of src/physics/rpa/, checked by test/golden_rpa.jl.")
         println(io, "# Generated from $source")
+        GOLDEN_LAYOUT === :auto && println(io, "# In the :auto site layout (TB_GOLDEN_LAYOUT=auto: every case run with the builders' default at :auto).")
         println(io, "# with Julia $VERSION, ITensors $(pkgversion(ITensors)), ITensorMPS $(pkgversion(ITensorMPS)).")
         println(io, "# Regenerate only for an intentional behaviour change; see the generator's header.")
         println(io, "#")

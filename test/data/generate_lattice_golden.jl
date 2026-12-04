@@ -57,7 +57,15 @@ const LATTICE_GOLDEN_GENERATOR = true
 include(joinpath(@__DIR__, "..", "golden_lattice.jl"))   # loads LatticeGoldenRunner only
 const R = LatticeGoldenRunner
 
-const OUTFILE = isempty(ARGS) ? joinpath(@__DIR__, "lattice_golden.jl") : abspath(ARGS[1])
+# TB_GOLDEN_LAYOUT=auto writes the data of the :auto site layout instead (B0 step 6),
+# lattice_auto_golden.jl, every case run with the builders' default at :auto. A case that throws
+# there is pinned as throwing whatever its exception type: its fixture may read the binary
+# order. The :binary data (the default) is generated as before.
+const GOLDEN_LAYOUT = Symbol(get(ENV, "TB_GOLDEN_LAYOUT", "binary"))
+R.set_layout!(GOLDEN_LAYOUT)
+
+
+const OUTFILE = isempty(ARGS) ? joinpath(@__DIR__, GOLDEN_LAYOUT === :auto ? "lattice_auto_golden.jl" : "lattice_golden.jl") : abspath(ARGS[1])
 
 const CASES = Tuple{String,Symbol,NamedTuple}[]
 add!(name, builder, spec) = push!(CASES, (name, builder, spec))
@@ -532,7 +540,7 @@ function evaluate_all(cases)
         dt = time() - t
         dt > 2 && push!(notes, "slow ($(round(dt; digits=1)) s): $name")
         if err !== nothing
-            any(T -> err isa T, GENERATOR_BUGS) &&
+            GOLDEN_LAYOUT === :binary && any(T -> err isa T, GENERATOR_BUGS) &&
                 error("case $name: $(typeof(err)) looks like a generator bug: $(sprint(showerror, err))")
             push!(notes, "throws $(typeof(err)): $name -- $(first(sprint(showerror, err), 120))")
             push!(entries, (; name, builder, seed, throws = typeof(err), spec,
@@ -569,6 +577,7 @@ function write_golden(path, entries)
         println(io, "#")
         println(io, "# Pinned outputs of the lattice builders, checked by test/golden_lattice.jl.")
         println(io, "# Generated from $source")
+        GOLDEN_LAYOUT === :auto && println(io, "# In the :auto site layout (TB_GOLDEN_LAYOUT=auto: every case run with the builders' default at :auto).")
         println(io, "# with Julia $VERSION. Regenerate only for an intentional behaviour change;")
         println(io, "# see the generator's header.")
         println(io, "#")

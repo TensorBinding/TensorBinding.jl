@@ -186,6 +186,24 @@ the exception."
 # a generator of the data of another layout sets it.
 const LAYOUT = Ref(:binary)
 
+# The data of the other layout (B0 step 6): `scftopo_golden.jl` holds the :binary outputs,
+# `scftopo_auto_golden.jl` the :auto ones. set_layout! switches LAYOUT
+# (no fixture is cached across cases here); with_layout(f, v) runs f at v and returns to :binary.
+function set_layout!(v::Symbol)
+    (v === :binary || v === :auto) || throw(ArgumentError("layout :binary or :auto, got :$v"))
+    LAYOUT[] = v
+    return v
+end
+function with_layout(f, v::Symbol)
+    set_layout!(v)
+    try
+        return f()
+    finally
+        set_layout!(:binary)
+    end
+end
+
+
 run_case(args...; kw...) = TB._with_default_layout(() -> _run_case_body(args...; kw...), LAYOUT[])
 
 function _run_case_body(name::String, f::Function)
@@ -1253,4 +1271,12 @@ end # module ScftopoGolden
 
 if !isdefined(@__MODULE__, :SCFTOPO_GOLDEN_GENERATOR)
     ScftopoGolden.run_tests(include(joinpath(@__DIR__, "data", "scftopo_golden.jl")))
+    # the data of the :auto layout (B0 step 6), checked at that layout
+    let f = joinpath(@__DIR__, "data", "scftopo_auto_golden.jl")
+        isfile(f) && ScftopoGolden.with_layout(:auto) do
+            @testset ":auto layout" begin
+                ScftopoGolden.run_tests(include(f))
+            end
+        end
+    end
 end

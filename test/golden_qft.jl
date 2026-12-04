@@ -881,6 +881,25 @@ end
 # a generator of the data of another layout sets it.
 const LAYOUT = Ref(:binary)
 
+# The data of the other layout (B0 step 6): `qft_golden.jl` holds the :binary outputs,
+# `qft_auto_golden.jl` the :auto ones. set_layout! switches LAYOUT and drops the fixtures
+# cached under the previous one; with_layout(f, v) runs f at v and returns to :binary.
+function set_layout!(v::Symbol)
+    (v === :binary || v === :auto) || throw(ArgumentError("layout :binary or :auto, got :$v"))
+    LAYOUT[] = v
+    empty!(FIXTURES)
+    return v
+end
+function with_layout(f, v::Symbol)
+    set_layout!(v)
+    try
+        return f()
+    finally
+        set_layout!(:binary)
+    end
+end
+
+
 run_case(args...; kw...) = TB._with_default_layout(() -> _run_case_body(args...; kw...), LAYOUT[])
 
 """
@@ -1006,4 +1025,12 @@ end # module QFTGoldenRunner
 
 if !isdefined(@__MODULE__, :QFT_GOLDEN_GENERATOR)
     QFTGoldenRunner.run_tests(include(joinpath(@__DIR__, "data", "qft_golden.jl")))
+    # the data of the :auto layout (B0 step 6), checked at that layout
+    let f = joinpath(@__DIR__, "data", "qft_auto_golden.jl")
+        isfile(f) && QFTGoldenRunner.with_layout(:auto) do
+            @testset ":auto layout" begin
+                QFTGoldenRunner.run_tests(include(f))
+            end
+        end
+    end
 end

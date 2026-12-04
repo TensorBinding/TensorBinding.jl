@@ -48,7 +48,15 @@ const SCFTOPO_GOLDEN_GENERATOR = true
 include(joinpath(@__DIR__, "..", "golden_scftopo.jl"))   # loads ScftopoGolden only
 const G = ScftopoGolden
 
-const OUTFILE = joinpath(@__DIR__, "scftopo_golden.jl")
+# TB_GOLDEN_LAYOUT=auto writes the data of the :auto site layout instead (B0 step 6),
+# scftopo_auto_golden.jl, every case run with the builders' default at :auto. A case that throws
+# there is pinned as throwing whatever its exception type: its fixture may read the binary
+# order. The :binary data (the default) is generated as before.
+const GOLDEN_LAYOUT = Symbol(get(ENV, "TB_GOLDEN_LAYOUT", "binary"))
+G.set_layout!(GOLDEN_LAYOUT)
+
+
+const OUTFILE = joinpath(@__DIR__, GOLDEN_LAYOUT === :auto ? "scftopo_auto_golden.jl" : "scftopo_golden.jl")
 
 # The git tree hash of the working-tree src/, computed through a throwaway index.
 function src_info()
@@ -86,6 +94,7 @@ function write_golden(path, entries)
         println(io, "#")
         println(io, "# Pinned outputs of SCF/Supercond/Purification/Topology and the TBSystem mutators.")
         println(io, "# Generated from $source")
+        GOLDEN_LAYOUT === :auto && println(io, "# In the :auto site layout (TB_GOLDEN_LAYOUT=auto: every case run with the builders' default at :auto).")
         println(io, "# with Julia $VERSION. Regenerate only for an intentional behaviour change;")
         println(io, "# see the generator's header.")
         println(io, "#")

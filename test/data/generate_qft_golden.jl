@@ -41,7 +41,15 @@ const QFT_GOLDEN_GENERATOR = true
 include(joinpath(@__DIR__, "..", "golden_qft.jl"))   # loads QFTGoldenRunner only
 const RUNNER = QFTGoldenRunner
 
-const OUTFILE = isempty(ARGS) ? joinpath(@__DIR__, "qft_golden.jl") : abspath(ARGS[1])
+# TB_GOLDEN_LAYOUT=auto writes the data of the :auto site layout instead (B0 step 6),
+# qft_auto_golden.jl, every case run with the builders' default at :auto. A case that throws
+# there is pinned as throwing whatever its exception type: its fixture may read the binary
+# order. The :binary data (the default) is generated as before.
+const GOLDEN_LAYOUT = Symbol(get(ENV, "TB_GOLDEN_LAYOUT", "binary"))
+RUNNER.set_layout!(GOLDEN_LAYOUT)
+
+
+const OUTFILE = isempty(ARGS) ? joinpath(@__DIR__, GOLDEN_LAYOUT === :auto ? "qft_auto_golden.jl" : "qft_golden.jl") : abspath(ARGS[1])
 
 function evaluate(cases)
     names = [c.name for c in cases]
@@ -60,10 +68,10 @@ function evaluate(cases)
             (nothing, e)
         end
         if err === nothing
-            case.throws && error("case $(case.name) is declared `throws=true` but returned normally")
+            GOLDEN_LAYOUT === :binary && case.throws && error("case $(case.name) is declared `throws=true` but returned normally")
             push!(entries, (; name = case.name, throws = nothing, expected = value))
         else
-            case.throws || error("case $(case.name) threw $(typeof(err)): $(sprint(showerror, err))")
+            GOLDEN_LAYOUT === :auto || case.throws || error("case $(case.name) threw $(typeof(err)): $(sprint(showerror, err))")
             push!(entries, (; name = case.name, throws = typeof(err),
                             expected = (; message_prefix = RUNNER.message_prefix(err))))
         end
@@ -105,6 +113,7 @@ function write_golden(path, entries)
         println(io, "#")
         println(io, "# Pinned outputs of src/physics/qft/, checked by test/golden_qft.jl.")
         println(io, "# Generated from $source")
+        GOLDEN_LAYOUT === :auto && println(io, "# In the :auto site layout (TB_GOLDEN_LAYOUT=auto: every case run with the builders' default at :auto).")
         println(io, "# with Julia $VERSION. Regenerate only for an intentional behaviour change;")
         println(io, "# see the generator's header.")
         println(io, "#")

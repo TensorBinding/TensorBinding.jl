@@ -45,7 +45,15 @@ const KPM_GOLDEN_GENERATOR = true
 include(joinpath(@__DIR__, "..", "golden_kpm.jl"))   # loads KPMGoldenRunner only
 const R = KPMGoldenRunner
 
-const OUTFILE = isempty(ARGS) ? joinpath(@__DIR__, "kpm_golden.jl") : abspath(ARGS[1])
+# TB_GOLDEN_LAYOUT=auto writes the data of the :auto site layout instead (B0 step 6),
+# kpm_auto_golden.jl, every case run with the builders' default at :auto. A case that throws
+# there is pinned as throwing whatever its exception type: its fixture may read the binary
+# order. The :binary data (the default) is generated as before.
+const GOLDEN_LAYOUT = Symbol(get(ENV, "TB_GOLDEN_LAYOUT", "binary"))
+R.set_layout!(GOLDEN_LAYOUT)
+
+
+const OUTFILE = isempty(ARGS) ? joinpath(@__DIR__, GOLDEN_LAYOUT === :auto ? "kpm_auto_golden.jl" : "kpm_golden.jl") : abspath(ARGS[1])
 
 # An exception of one of these types means the case itself is malformed (a
 # misspelt keyword, a wrong argument type), not a behaviour worth pinning.
@@ -74,7 +82,7 @@ function evaluate(cases)
             push!(entries, (; name = case.name, throws = nothing, expected = got.value))
         else
             err = got.err
-            any(T -> err isa T, GENERATOR_BUGS) && !(case.name in PINNED_BUGLIKE_THROWS) &&
+            GOLDEN_LAYOUT === :binary && any(T -> err isa T, GENERATOR_BUGS) && !(case.name in PINNED_BUGLIKE_THROWS) &&
                 error("case $(case.name) throws $(typeof(err)); fix the case:\n" *
                       sprint(showerror, err))
             push!(notes, "throws $(typeof(err)): $(case.name) -- " *
@@ -112,6 +120,7 @@ function write_golden(path, entries)
         println(io, "#")
         println(io, "# Pinned outputs of the KPM solver, checked by test/golden_kpm.jl.")
         println(io, "# Generated from $source")
+        GOLDEN_LAYOUT === :auto && println(io, "# In the :auto site layout (TB_GOLDEN_LAYOUT=auto: every case run with the builders' default at :auto).")
         println(io, "# with Julia $VERSION. Regenerate only for an intentional behaviour change;")
         println(io, "# see the generator's header.")
         println(io, "#")

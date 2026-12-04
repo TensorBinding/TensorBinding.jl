@@ -90,7 +90,9 @@ bugs without breaking the API.
   stored data), the layout test files and the regression tests written for the binary order
   (`H.sites` read by position, `position = :pre`, the 1D constructions on a 2D register,
   exact log output) run at the binary default whatever it says; under `TB_LAYOUT=auto` the
-  whole suite passes. `add_hopping!` on a layered Hamiltonian without a geometry gives the
+  whole suite passes. The golden data of the `:auto` layout sit beside the binary
+  data (`test/data/*_auto_golden.jl`, written by the generators with `TB_GOLDEN_LAYOUT=auto`,
+  each case run at that layout); every golden suite checks both. `add_hopping!` on a layered Hamiltonian without a geometry gives the
   binary path's error in the anti-mirror layout too (it asked for keywords `add_hopping!`
   does not take). `BinaryLayout()` and `ChainLayout()` stand for `:binary` and
   `:chain`; a wrong `layout` fails before the build. The presets whose builders compress the

@@ -52,7 +52,15 @@ const GPU_GOLDEN_GENERATOR = true
 include(joinpath(@__DIR__, "..", "golden_gpu.jl"))   # loads GPUGoldenRunner only
 const R = GPUGoldenRunner
 
-const OUTFILE = joinpath(@__DIR__, "gpu_golden.jl")
+# TB_GOLDEN_LAYOUT=auto writes the data of the :auto site layout instead (B0 step 6),
+# gpu_auto_golden.jl, every case run with the builders' default at :auto. A case that throws
+# there is pinned as throwing whatever its exception type: its fixture may read the binary
+# order. The :binary data (the default) is generated as before.
+const GOLDEN_LAYOUT = Symbol(get(ENV, "TB_GOLDEN_LAYOUT", "binary"))
+R.set_layout!(GOLDEN_LAYOUT)
+
+
+const OUTFILE = joinpath(@__DIR__, GOLDEN_LAYOUT === :auto ? "gpu_auto_golden.jl" : "gpu_golden.jl")
 
 # `--only name1,name2,…`: rerun these cases, keep the stored entries of the others.
 # (`--only=name1,…` works too.) Any other argument is an error, so that a mistyped option
@@ -75,7 +83,8 @@ function evaluate(c)
     t0 = time()
     gpu = R.run_gpu(c)
     t_gpu = time() - t0
-    if c.throws
+    # under :auto a case declared to throw may not (its binary-order precondition is gone)
+    if c.throws && GOLDEN_LAYOUT === :binary
         gpu.exception === :none && error("case $(c.name) is marked `throws` but did not throw")
     end
     again = R.run_gpu(c)
@@ -127,6 +136,7 @@ function write_golden(path, entries; header = nothing)
             println(io, "# CUDA.jl ", pkgversion(CUDA), " on ", dev, ": ", join(sort!(collect(ONLY)), ", "), ".")
         end
         println(io, "# Regenerate only for an intentional behaviour change; see the generator's header.")
+        GOLDEN_LAYOUT === :auto && println(io, "# In the :auto site layout (TB_GOLDEN_LAYOUT=auto: every case run with the builders' default at :auto).")
         println(io, "#")
         println(io, "# Each entry is (name, gpu, cpu): `gpu` is the GPU output of the case of that")
         println(io, "# name in GPUGoldenRunner.CASES, `cpu` the output of its CPU counterpart")

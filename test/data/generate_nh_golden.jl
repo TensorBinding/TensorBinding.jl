@@ -47,7 +47,15 @@ using TensorBinding, ITensors, ITensorMPS
 const NH_GOLDEN_GENERATOR = true
 include(joinpath(@__DIR__, "..", "golden_nh.jl"))   # loads module NHGolden only
 
-const OUTFILE = isempty(ARGS) ? NHGolden.DATA_FILE : abspath(ARGS[1])
+# TB_GOLDEN_LAYOUT=auto writes the data of the :auto site layout instead (B0 step 6),
+# nh_auto_golden.jl, every case run with the builders' default at :auto. A case that throws
+# there is pinned as throwing whatever its exception type: its fixture may read the binary
+# order. The :binary data (the default) is generated as before.
+const GOLDEN_LAYOUT = Symbol(get(ENV, "TB_GOLDEN_LAYOUT", "binary"))
+NHGolden.set_layout!(GOLDEN_LAYOUT)
+
+
+const OUTFILE = isempty(ARGS) ? (GOLDEN_LAYOUT === :auto ? joinpath(dirname(NHGolden.DATA_FILE), "nh_auto_golden.jl") : NHGolden.DATA_FILE) : abspath(ARGS[1])
 
 # ── Literal writer ────────────────────────────────────────────────────────────
 
@@ -110,6 +118,7 @@ function generate()
     println(io, "# Do not edit by hand: regenerate (see the generator header).")
     println(io, "# Julia $(VERSION), ITensors $(pkgversion(ITensors)), ITensorMPS $(pkgversion(ITensorMPS)).")
     println(io, "# ", provenance())
+    GOLDEN_LAYOUT === :auto && println(io, "# In the :auto site layout (TB_GOLDEN_LAYOUT=auto: every case run with the builders' default at :auto).")
     println(io, "# $(length(records)) cases.")
     println(io)
     println(io, "NH_GOLDEN = Pair{String,NamedTuple}[]")
