@@ -19,6 +19,21 @@ if get(ENV, "TB_AUX_READS", "") == "throw"
     @info "TB_AUX_READS=throw: internal reads of the v0.2 auxiliary fields throw"
 end
 
+# TB_LAYOUT=binary|auto: the default layout of the builders for this run
+# (TensorBinding._DEFAULT_LAYOUT; unset: the package default). The layout tests below and the
+# golden runners build their binary references at the binary default whatever it says.
+if haskey(ENV, "TB_LAYOUT")
+    let v = Symbol(ENV["TB_LAYOUT"])
+        v in (:binary, :auto) || error("TB_LAYOUT must be binary or auto, got $(ENV["TB_LAYOUT"])")
+        TensorBinding._DEFAULT_LAYOUT[] = v
+        @info "TB_LAYOUT=$v: the default layout of the builders"
+    end
+end
+
+# A layout test file, run at the binary default: its builds without a `layout` keyword are
+# the binary references it compares the layouts with.
+_binary_include(f) = TensorBinding._with_default_layout(() -> include(f), :binary)
+
 @testset "TensorBinding.jl" begin
 
     # shared setup — built once, reused across testsets
@@ -117,19 +132,19 @@ include("fibonacci.jl")
 include("fibonacci_sampling.jl")
 
 # The anti-mirror bit order of 2D registers (position_spaces/BitOrder.jl).
-include("antimirror_layout.jl")
-include("layout_register.jl")
-include("layout_lattices.jl")
-include("layout_mutators.jl")
-include("layout_builders.jl")
-include("layout_default.jl")
-include("layout_spectral.jl")
-include("layout_topology.jl")
-include("layout_bare_helpers.jl")
-include("layout_scf.jl")
-include("layout_nh.jl")
-include("layout_rpa.jl")
-include("layout_gpu.jl")
+_binary_include("antimirror_layout.jl")
+_binary_include("layout_register.jl")
+_binary_include("layout_lattices.jl")
+_binary_include("layout_mutators.jl")
+_binary_include("layout_builders.jl")
+_binary_include("layout_default.jl")
+_binary_include("layout_spectral.jl")
+_binary_include("layout_topology.jl")
+_binary_include("layout_bare_helpers.jl")
+_binary_include("layout_scf.jl")
+_binary_include("layout_nh.jl")
+_binary_include("layout_rpa.jl")
+_binary_include("layout_gpu.jl")
 include("metallic_mean.jl")
 include("kbonacci.jl")
 include("kpm_moment_columns.jl")

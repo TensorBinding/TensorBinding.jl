@@ -406,6 +406,13 @@ const VERBOSE_FORWARDING_FNS = (:get_rpa_susceptibility, :get_rpa_susceptibility
                                 :get_magnon_susceptibility_wynn)
 const BUBBLE_PROGRESS = "Polarization bubble:"
 
+# Every case runs at this runner's default layout LAYOUT[]: :binary for the stored data,
+# whatever the default of the run (TB_LAYOUT in the test harness, or the package's own);
+# a generator of the data of another layout sets it.
+const LAYOUT = Ref(:binary)
+
+run_case(args...; kw...) = TB._with_default_layout(() -> _run_case_body(args...; kw...), LAYOUT[])
+
 """
     run_case(fn, setup, seed, args, kwargs) -> NamedTuple
 
@@ -414,7 +421,7 @@ and return a record of its output. Standard output (progress prints of the
 KPM/DMRG helpers) is discarded; for the drivers in VERBOSE_FORWARDING_FNS it is
 first searched for get_bubble_mpo's progress lines (`bubble_progress_printed`).
 """
-function run_case(fn::Symbol, setup::Symbol, seed::Int,
+function _run_case_body(fn::Symbol, setup::Symbol, seed::Int,
                   @nospecialize(args::Tuple), @nospecialize(kwargs::NamedTuple))
     Random.seed!(seed)
     Random.seed!(ITensors.index_id_rng(), seed)

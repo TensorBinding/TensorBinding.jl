@@ -181,7 +181,14 @@ case_seed(name) = foldl((h, c) -> (31 * h + Int(c)) % 2_147_483_647, codeunits(n
 
 "Run one case: seed the global RNG, silence stdout and log records, record the value or
 the exception."
-function run_case(name::String, f::Function)
+# Every case runs at this runner's default layout LAYOUT[]: :binary for the stored data,
+# whatever the default of the run (TB_LAYOUT in the test harness, or the package's own);
+# a generator of the data of another layout sets it.
+const LAYOUT = Ref(:binary)
+
+run_case(args...; kw...) = TB._with_default_layout(() -> _run_case_body(args...; kw...), LAYOUT[])
+
+function _run_case_body(name::String, f::Function)
     Random.seed!(case_seed(name))
     try
         value = redirect_stdout(devnull) do

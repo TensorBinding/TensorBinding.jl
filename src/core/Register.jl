@@ -88,6 +88,21 @@ function _default_layout()
     return v
 end
 
+# f() with the default layout set to v (:binary or :auto), the previous value restored
+# afterwards, also on an error. The golden runners and the layout tests build their binary
+# references with it, whatever the default of the run (TB_LAYOUT in the test harness).
+function _with_default_layout(f, v::Symbol)
+    (v === :binary || v === :auto) ||
+        throw(ArgumentError("the default layout is :binary or :auto, got $(repr(v))"))
+    old = _DEFAULT_LAYOUT[]
+    _DEFAULT_LAYOUT[] = v
+    try
+        return f()
+    finally
+        _DEFAULT_LAYOUT[] = old
+    end
+end
+
 # ============================================================
 # 2. The auxiliary register
 # ============================================================

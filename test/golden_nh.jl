@@ -205,7 +205,14 @@ case_seed(name::AbstractString) =
 is_available(c::Case) = c.requires === nothing || isdefined(TensorBinding, c.requires)
 
 """Run one case with its seed, discarding what it prints (DMRG progress lines)."""
-function run_case(c::Case)
+# Every case runs at this runner's default layout LAYOUT[]: :binary for the stored data,
+# whatever the default of the run (TB_LAYOUT in the test harness, or the package's own);
+# a generator of the data of another layout sets it.
+const LAYOUT = Ref(:binary)
+
+run_case(args...; kw...) = TB._with_default_layout(() -> _run_case_body(args...; kw...), LAYOUT[])
+
+function _run_case_body(c::Case)
     Random.seed!(case_seed(c.name))
     return redirect_stdout(devnull) do
         c.run()

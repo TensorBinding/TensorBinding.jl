@@ -1237,6 +1237,13 @@ function message_prefix(err)
     return String(first(first(split(msg, '\n')), MESSAGE_PREFIX_CHARS))
 end
 
+# Every case runs at this runner's default layout LAYOUT[]: :binary for the stored data,
+# whatever the default of the run (TB_LAYOUT in the test harness, or the package's own);
+# a generator of the data of another layout sets it.
+const LAYOUT = Ref(:binary)
+
+run_case(args...; kw...) = TB._with_default_layout(() -> _run_case_body(args...; kw...), LAYOUT[])
+
 """
     run_case(case) -> (; value, err)
 
@@ -1244,7 +1251,7 @@ Run one case on freshly seeded global RNG with stdout silenced (the Chebyshev
 loops and the aux auto-enable print progress lines). Exactly one of `value`
 and `err` is `nothing`.
 """
-function run_case(case::Case)
+function _run_case_body(case::Case)
     build_models!()
     Random.seed!(CASE_SEED)
     try

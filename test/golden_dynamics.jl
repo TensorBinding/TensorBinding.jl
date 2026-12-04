@@ -986,13 +986,20 @@ end
 # Running and comparing
 # ═════════════════════════════════════════════════════════════════════════════
 
+# Every case runs at this runner's default layout LAYOUT[]: :binary for the stored data,
+# whatever the default of the run (TB_LAYOUT in the test harness, or the package's own);
+# a generator of the data of another layout sets it.
+const LAYOUT = Ref(:binary)
+
+run_case(args...; kw...) = TB._with_default_layout(() -> _run_case_body(args...; kw...), LAYOUT[])
+
 """
     run_case(case) -> (value, err)
 
 Seed the global RNG with `case.seed` and run the case with stdout silenced.
 Returns `(value, nothing)` or `(nothing, exception)`.
 """
-function run_case(case::Case)
+function _run_case_body(case::Case)
     Random.seed!(case.seed)
     try
         return (quiet(case.f), nothing)

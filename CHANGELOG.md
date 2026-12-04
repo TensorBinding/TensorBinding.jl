@@ -78,7 +78,10 @@ bugs without breaking the API.
   internal builds that need the binary order ask for it (the explicit-sublattice monolayer
   of the stacked builders, the two sectors of `exciton_hamiltonian(geometry, …)`,
   `tjunction_hamiltonian`). `show` names the layout of a Hamiltonian only when it is not the
-  one the default gives. `BinaryLayout()` and `ChainLayout()` stand for `:binary` and
+  one the default gives. The test harness takes `TB_LAYOUT=binary` or `auto` for the
+  default of a run; the golden runners (each with its own `LAYOUT` switch, `:binary` for the
+  stored data) and the layout test files build their binary references at the binary
+  default whatever it says. `BinaryLayout()` and `ChainLayout()` stand for `:binary` and
   `:chain`; a wrong `layout` fails before the build. The model mutators work in the
   anti-mirror layout: `add_onsite!`, `add_spin!` and `add_superconductivity!` (the new
   factor at the centre in canonical order, exactly; fused with the others only in a layout

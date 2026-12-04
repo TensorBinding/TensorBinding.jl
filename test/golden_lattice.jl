@@ -584,6 +584,13 @@ const BUILDERS = Dict{Symbol,Function}(
     :resolve_layer_selection => case_resolve_layer_selection,
 )
 
+# Every case runs at this runner's default layout LAYOUT[]: :binary for the stored data,
+# whatever the default of the run (TB_LAYOUT in the test harness, or the package's own);
+# a generator of the data of another layout sets it.
+const LAYOUT = Ref(:binary)
+
+run_case(args...; kw...) = TB._with_default_layout(() -> _run_case_body(args...; kw...), LAYOUT[])
+
 """
     run_case(builder, spec) -> NamedTuple
 
@@ -591,7 +598,7 @@ Build the inputs described by `spec`, call the lattice function(s) of
 `builder` (see BUILDERS) and return every output as a record of comparable
 fields.
 """
-function run_case(builder::Symbol, @nospecialize(spec::NamedTuple))
+function _run_case_body(builder::Symbol, @nospecialize(spec::NamedTuple))
     haskey(BUILDERS, builder) || error("LatticeGoldenRunner: unknown builder :$builder")
     return BUILDERS[builder](spec)
 end

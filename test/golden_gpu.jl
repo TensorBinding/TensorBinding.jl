@@ -137,7 +137,14 @@ end
 
 case_seed(name) = 1000 + sum(Int, codeunits(name)) % 9000
 
-function run_gpu(c::Case)
+# Every case runs at this runner's default layout LAYOUT[]: :binary for the stored data,
+# whatever the default of the run (TB_LAYOUT in the test harness, or the package's own);
+# a generator of the data of another layout sets it.
+const LAYOUT = Ref(:binary)
+
+run_gpu(args...; kw...) = TB._with_default_layout(() -> _run_gpu_body(args...; kw...), LAYOUT[])
+
+function _run_gpu_body(c::Case)
     Random.seed!(case_seed(c.name))
     inp = c.setup()
     if c.throws
@@ -151,7 +158,9 @@ function run_gpu(c::Case)
     return c.gpu(inp)
 end
 
-function run_cpu(c::Case)
+run_cpu(args...; kw...) = TB._with_default_layout(() -> _run_cpu_body(args...; kw...), LAYOUT[])
+
+function _run_cpu_body(c::Case)
     c.cpu === nothing && return nothing
     Random.seed!(case_seed(c.name))
     return c.cpu(c.setup())
