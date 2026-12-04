@@ -152,6 +152,7 @@ include("gpu_mps_ldos.jl")
 include("krylov_minres.jl")
 include("linsolve_residual.jl")
 include("correction_vector.jl")
+include("bugfix_cv_gpu.jl")
 include("rpa_column.jl")
 
 # Regression tests for the bugs found in the 2026-09 code audit
