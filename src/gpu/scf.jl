@@ -308,10 +308,8 @@ function get_scf_magnetization_gpu(res;
     sites = res.H_up.sites
     lay = res.H_up isa TBHamiltonian && _in_layout(res.H_up)
     if lay
-        # the anti-mirror layout: point sampling of a position-only spin block, the cells
-        # read with layout states (block sampling reads the binary bit order)
-        reduce === :block &&
-            _require_binary_site_order(res.H_up, "get_scf_magnetization_gpu(reduce = :block)")
+        # the anti-mirror layout: a position-only spin block, the cells read with layout
+        # states (point sampling) or by the label bits of its sites (block sampling)
         _layout_position_only(res.H_up, "get_scf_magnetization_gpu")
         Lx = something(Lx, res.H_up.Lx)
     end
@@ -323,7 +321,7 @@ function get_scf_magnetization_gpu(res;
     up_diag_gpu = density_profile_from_dm_gpu(up_mpo, sites)
     dn_diag_gpu = density_profile_from_dm_gpu(dn_mpo, sites)
 
-    n_up, n_dn = if lay
+    n_up, n_dn = if lay && reduce !== :block
         up_c, dn_c = _to_cpu_mps(up_diag_gpu), _to_cpu_mps(dn_diag_gpu)
         cell(ψ, x) = real(inner(_layout_position_state(res.H_up, x - 1), ψ))
         Float64[sum(cell(up_c, x) for x in grp) / length(grp) for grp in groups],
@@ -334,12 +332,13 @@ function get_scf_magnetization_gpu(res;
         nbx = 2^plan.a
         nby = 2^plan.b
         norm = Float64(plan.stride_x * plan.stride_y)
+        bits = lay ? _layout_label_bits(res.H_up) : nothing
         up_vals = Float64[
-            _eval_block_mps_gpu(up_diag_gpu, ixp, iyp, plan.a, plan.b, Lx_eff, Ly_eff) / norm
+            _eval_block_mps_gpu(up_diag_gpu, ixp, iyp, plan.a, plan.b, Lx_eff, Ly_eff; bits) / norm
             for iyp in 0:(nby - 1) for ixp in 0:(nbx - 1)
         ]
         dn_vals = Float64[
-            _eval_block_mps_gpu(dn_diag_gpu, ixp, iyp, plan.a, plan.b, Lx_eff, Ly_eff) / norm
+            _eval_block_mps_gpu(dn_diag_gpu, ixp, iyp, plan.a, plan.b, Lx_eff, Ly_eff; bits) / norm
             for iyp in 0:(nby - 1) for ixp in 0:(nbx - 1)
         ]
         up_vals, dn_vals

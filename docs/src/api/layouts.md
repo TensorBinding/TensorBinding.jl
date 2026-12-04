@@ -69,7 +69,8 @@ Whatever the layout, a cell is labelled by `n = ix + iy·2^Lx` and the values of
 auxiliary factors. [`layout_state`](@ref) builds the basis state of a label,
 [`layout_element`](@ref) reads a matrix element between two labels, and
 [`layout_diagonal`](@ref) / [`layout_diagonal_mpo`](@ref) read and build diagonal
-operators as arrays indexed by label. [`layout_kspace_vector`](@ref) and
+operators as arrays indexed by label; [`layout_matrix`](@ref) gives an operator as a dense
+matrix in label order. [`layout_kspace_vector`](@ref) and
 [`layout_kspace_diagonal`](@ref) read the momentum-space results of the per-axis QFT.
 [`position_sites`](@ref) gives the position sites in label order (the binary frame), and
 [`auxiliary_sites`](@ref) the auxiliary ones.
@@ -100,6 +101,8 @@ splits a fused site back into one site per factor.
   - A fused factor has no site of its own: use the register primitives.
 - Code that indexes `H.sites` by position should use [`position_sites`](@ref) and
   [`auxiliary_sites`](@ref).
+- `get_matrix(H.mpo, H.sites)` becomes [`layout_matrix`](@ref)`(H)`, whose order (the cell
+  label fastest, then the factors in canonical order) does not depend on the layout.
 - The converters `to_antimirror`, `from_antimirror` and `antimirror_*` are deprecated
   wrappers that keep their results: use [`to_layout`](@ref) and the `layout_*` readouts.
   `to_antimirror(H)` fuses the factors and returns a Hamiltonian that only the MPO algebra

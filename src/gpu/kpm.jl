@@ -188,10 +188,8 @@ function get_ldos_spatial_gpu(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
                                dtype::Union{Nothing,Type{<:Number}} = nothing)
 
     # the anti-mirror layout (phase A3): register blocks and layout probes, as on the CPU;
-    # block sampling reads the binary bit order and is refused there, as on the CPU
+    # block sampling reads the label bits of the layout's sites, as on the CPU
     _in_layout(H) || _require_binary_position_space(H, "get_ldos_spatial_gpu")
-    _in_layout(H) && reduce === :block &&
-        _require_binary_site_order(H, "get_ldos_spatial_gpu(reduce = :block)")
 
     _check_gpu("get_ldos_spatial_gpu")
     gpu_type = _gpu_type("get_ldos_spatial_gpu", type, dtype)   # warned below, before the recursion
@@ -224,6 +222,8 @@ function get_ldos_spatial_gpu(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
     block_a  = plan.a
     block_b  = plan.b
     nbx      = 2^block_a    # coarse pixels along x (block mode)
+    # the label bit of each position site, in a layout (the binary order reads them by place)
+    block_bits = is_block && _in_layout(H) ? _layout_label_bits(H) : nothing
 
     _ensure_scale!(H)
     # ── Aux projection: flags auto-enabled, indices detected ─────────────────
@@ -262,8 +262,8 @@ function get_ldos_spatial_gpu(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
     #   reduce=:block  → integrate over each coarse block by tracing the within-
     #                    block bits (_eval_block_mps_gpu). Both return (u, value)
     #                    where u is the 1-indexed output pixel (column unit).
-    # in the layout: the position states of the sampled cells, uploaded once
-    lay_psi = _in_layout(H) ?
+    # in the layout, point sampling: the position states of the sampled cells, uploaded once
+    lay_psi = _in_layout(H) && !is_block ?
         Dict(x => _to_gpu(_layout_position_state(H, x - 1), gpu_type) for x in unique(vcat(groups...))) :
         nothing
     function spatial_vals_gpu(diag_mps)
@@ -272,7 +272,8 @@ function get_ldos_spatial_gpu(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
                     for (ig, grp) in enumerate(groups)]
         elseif is_block
             return [(ixp + iyp * nbx + 1,
-                     _eval_block_mps_gpu(diag_mps, ixp, iyp, block_a, block_b, Lx_uc, Ly_uc))
+                     _eval_block_mps_gpu(diag_mps, ixp, iyp, block_a, block_b, Lx_uc, Ly_uc;
+                                         bits = block_bits))
                     for iyp in 0:(2^block_b - 1) for ixp in 0:(nbx - 1)]
         else
             return [(ig, sum(_eval_mps_bigendian_gpu(diag_mps, x - 1) for x in grp) / length(grp))

@@ -66,7 +66,7 @@ function _require_label_sites(sites, api::AbstractString)
                                 "a Hamiltonian in the anti-mirror layout. Build on " *
                                 "position_sites(H) (the label order) and bring the result " *
                                 "over with to_layout(W, H), or use the layout tools " *
-                                "(layout_state, layout_diagonal, aux_embed)."))
+                                "(layout_state, layout_diagonal, layout_matrix, aux_embed)."))
     end
     return nothing
 end
@@ -468,21 +468,30 @@ _on_host(x, T) = x
 # `to_device(·, eltype(A))` (the GPU passes `_to_gpu`; the CPU default `_on_host`
 # leaves them); `value` maps the contracted scalar to the result (`real`, or
 # `ComplexF64` for complex amplitudes).
+#
+# `bits` reads the sites in another order: the label bit of each site (Index id => bit p
+# of n = ix + iy·2^Lx, 0 the least significant; `_layout_label_bits(H)`), for the site
+# layouts, whose position sites come in another order. By default site i carries
+# bit L − i (the binary order), the same vectors as before.
 function _eval_block_mps(A::MPS, ixp::Int, iyp::Int,
                          a::Int, b::Int, Lx::Int, Ly::Int;
-                         to_device = _on_host, value = real)
+                         to_device = _on_host, value = real, bits = nothing)
     s   = siteinds(A)
     ElT = eltype(A[1])
     L   = Lx + Ly
     acc = to_device(ITensor(one(ElT)), ElT)
     for i in 1:L
         v_arr = zeros(ElT, dim(s[i]))
-        if i <= b                       # keep: iy block bit (b - i)
-            v_arr[((iyp >> (b - i)) & 1) + 1] = one(real(ElT))
-        elseif i <= Ly                  # sum: iy within-block bit
-            v_arr .= one(real(ElT))
-        elseif i <= Ly + a              # keep: ix block bit (a - (i - Ly))
-            v_arr[((ixp >> (a - (i - Ly))) & 1) + 1] = one(real(ElT))
+        p = bits === nothing ? L - i : bits[ITensors.id(s[i])]   # the label bit of site i
+        if p >= Lx                      # an iy bit, k = p − Lx
+            k = p - Lx
+            if k >= Ly - b              # keep: iy block bit k − (Ly − b)
+                v_arr[((iyp >> (k - (Ly - b))) & 1) + 1] = one(real(ElT))
+            else                        # sum: iy within-block bit
+                v_arr .= one(real(ElT))
+            end
+        elseif p >= Lx - a              # keep: ix block bit p − (Lx − a)
+            v_arr[((ixp >> (p - (Lx - a))) & 1) + 1] = one(real(ElT))
         else                            # sum: ix within-block bit
             v_arr .= one(real(ElT))
         end

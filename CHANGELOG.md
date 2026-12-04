@@ -29,8 +29,8 @@ bugs without breaking the API.
 - **Site layouts and the auxiliary register** (`core/Register.jl`, `core/AuxPrimitives.jl`;
   a new docs page, Site Layouts, with migration notes; the functions are exported, the types
   are not: `to_layout`, `site_layout`, `layout_state`, `layout_element`, `layout_diagonal`,
-  `layout_diagonal_mpo`, `layout_kspace_diagonal`, `layout_kspace_vector`, `position_sites`,
-  `auxiliary_sites`, `axis_shift_mpo`, `has_aux`, `aux_dim`, `aux_index`, the `aux_*`
+  `layout_diagonal_mpo`, `layout_kspace_diagonal`, `layout_kspace_vector`, `layout_matrix`,
+  `position_sites`, `auxiliary_sites`, `axis_shift_mpo`, `has_aux`, `aux_dim`, `aux_index`, the `aux_*`
   primitives and `aux_unfuse`).
   A `TBHamiltonian` records its site order in a new field `layout` (`site_layout(H)`:
   `BinaryLayout()`, the order of v0.2, unless converted) and its
@@ -50,8 +50,10 @@ bugs without breaking the API.
   `aux_embed` (an operator on factors, alone or times a position-space term), `aux_block`,
   `aux_blocks` and `aux_trace` (blocks, sectors and partial traces), `aux_state`,
   `layout_state`, `layout_element`, `aux_expectation`, `layout_diagonal` and
-  `layout_diagonal_mpo` (in cell labels and factor values), `aux_unfuse`, and `to_layout(W, H)` for
-  a position-space term built in label order. In the binary layout every result is unchanged:
+  `layout_diagonal_mpo` (in cell labels and factor values), `layout_matrix` (an operator as a
+  dense matrix in label order, the cell label fastest, then the factors in canonical order:
+  the same in every layout, the replacement of `get_matrix(H.mpo, H.sites)`), `aux_unfuse`,
+  and `to_layout(W, H)` for a position-space term built in label order. In the binary layout every result is unchanged:
   the golden tests pass, and the tensors of 50 Hamiltonians, projections and probes are
   identical bit for bit to those of the previous commit. Test `test/layout_register.jl`.
 - **Building in a site layout** (`lattice/LayoutLattices.jl`, `core/LayoutMutators.jl`,
@@ -115,7 +117,9 @@ bugs without breaking the API.
   Test `test/layout_spectral.jl`. Also the purification readouts `get_ldos_drho`
   and `get_dos_drho` (the result on the sites of `H`; `layout_diagonal` reads it in label
   order) and `mask_hamiltonian` (the masks built in label order and converted, one per
-  sublattice; test `test/layout_builders.jl`).
+  sublattice; test `test/layout_builders.jl`). The block readout of `get_ldos_spatial`
+  (`reduce = :block`) reads each site by its label bit (`_eval_block_mps`, `bits`), so it
+  works in a layout too, with the binary result.
 - **The layout tag.** The position sites of a Hamiltonian in the anti-mirror layout are its
   binary sites with the tag `"antimirror"` added (the same ids), so an object of the layout
   and one of the binary order share no site index, and `to_layout(…, :binary)` gives the
@@ -169,8 +173,9 @@ bugs without breaking the API.
   `get_dos_stochastic_gpu`, `get_bands_gpu` (the CPU layout kernel with GPU operators and
   probes: true 2D momenta), `chern_marker_gpu`, `scf_magnetic_hubbard_gpu` with
   `get_scf_magnetization_gpu` (point sampling) and the stochastic NH DOS (probes drawn in
-  the binary order) take a Hamiltonian in the layout. Block sampling stays binary-only, as
-  on the CPU. Test `test/layout_gpu.jl` (skipped without CUDA).
+  the binary order) take a Hamiltonian in the layout. Block sampling (`reduce = :block` of
+  `get_ldos_spatial_gpu` and `get_scf_magnetization_gpu`) reads the label bits of the
+  layout's sites, as on the CPU. Test `test/layout_gpu.jl` (skipped without CUDA).
 - **Non-Hermitian terms and KPM in the anti-mirror layout.** `add_nh_onsite!`,
   `loss_profile_mpo` (both spaces; `:full` reads the binary label of every site, as before:
   a factor added in the layout sits in that label where the binary mutator puts it, so

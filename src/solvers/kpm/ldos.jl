@@ -299,9 +299,9 @@ function get_ldos_spatial(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
                            proj_layer        = nothing,
                            sublat_proj::Bool = false,   # kept for backward compat; auto-on with a sublattice factor
                            proj_sl           = nothing)
-    # the block readout reads the binary bits; auxiliary sites are read in the binary order
-    # or through the register primitives of a layout (solvers/kpm/layout_kpm.jl)
-    (reduce === :block || (length(H.sites) != H.L && !_in_layout(H))) &&
+    # auxiliary sites are read in the binary order or through the register primitives of a
+    # layout (solvers/kpm/layout_kpm.jl); the block readout reads the label bits of either
+    !_in_layout(H) && (reduce === :block || length(H.sites) != H.L) &&
         _require_binary_site_order(H, "get_ldos_spatial")
 
     ordering in (:physical, :conumber) ||
@@ -357,6 +357,8 @@ function get_ldos_spatial(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
     block_a  = plan.a
     block_b  = plan.b
     nbx      = 2^block_a
+    # the label bit of each position site, in a layout (the binary order reads them by place)
+    block_bits = is_block && _in_layout(H) ? _layout_label_bits(H) : nothing
 
     _ensure_scale!(H)
     # Every aux DOF present on H is projected (the flags are switched on here).
@@ -474,7 +476,8 @@ function get_ldos_spatial(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
         function spatial_vals_cpu(diag_n)
             if is_block
                 return [(ixp + iyp * nbx + 1,
-                         _eval_block_mps(diag_n, ixp, iyp, block_a, block_b, Lx_uc, Ly_uc))
+                         _eval_block_mps(diag_n, ixp, iyp, block_a, block_b, Lx_uc, Ly_uc;
+                                         bits = block_bits))
                         for iyp in 0:(2^block_b - 1) for ixp in 0:(nbx - 1)]
             else
                 return [(ig, sum(real(inner(psi_dict[x], diag_n)) for x in grp) / length(grp))

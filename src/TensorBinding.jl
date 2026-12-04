@@ -71,8 +71,8 @@ export fibonacci_ldos_sampling_plan, kspace_sampling_plan, spatial_sampling_plan
 # Site layouts (core/Register.jl, core/AuxPrimitives.jl, position_spaces/BitOrder.jl, …):
 # conversion, label-order readouts and the auxiliary-factor primitives
 export to_layout, site_layout, layout_state, layout_element, layout_diagonal,
-       layout_diagonal_mpo, layout_kspace_diagonal, layout_kspace_vector, position_sites,
-       auxiliary_sites, axis_shift_mpo, has_aux, aux_dim, aux_index, aux_operator, aux_embed, aux_block,
+       layout_diagonal_mpo, layout_kspace_diagonal, layout_kspace_vector, layout_matrix,
+       position_sites, auxiliary_sites, axis_shift_mpo, has_aux, aux_dim, aux_index, aux_operator, aux_embed, aux_block,
        aux_blocks, aux_trace, aux_state, aux_expectation, aux_unfuse
 # (The deprecated antimirror_* converters of position_spaces/BitOrder.jl are not exported:
 # they were never in a release, and their one user calls them qualified.)

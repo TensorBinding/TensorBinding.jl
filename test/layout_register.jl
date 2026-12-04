@@ -649,6 +649,34 @@ end
     @test TB._antimirror_diagonal(lay, TB._antimirror_diagonal_mpo(lay, real.(D))) ≈ real.(D) atol = 1e-12
 end
 
+@testset "layout_matrix: the dense operator in label order, the same in every layout" begin
+    Hb = get_Hamiltonian("honeycomb", 1.0; L = 4, Lx = 2, layout = :binary)
+    TB.add_onsite!(Hb, i -> 0.05 * i)
+    add_zeeman!(Hb, 0.3; direction = :x)               # spin (:pre) × sublattice (:post)
+    N = 2^Hb.L
+    Mb = TB.layout_matrix(Hb)
+    # get_matrix reads Hb.sites big-endian, each site by its role (a factor or a label bit)
+    G = TB.get_matrix(Hb.mpo, Hb.sites)
+    sp, sl, pbits = TB.aux_index(Hb, :spin), TB.aux_index(Hb, :sublattice), TB._position_bits(Hb)
+    bin(n, σ, s) = 1 + foldl((k, x) -> k * dim(x) + (x == sp ? σ : x == sl ? s : (n >> pbits[x]) & 1),
+                             Hb.sites; init = 0)
+    # layout_matrix: (n, spin, sublattice), n fastest
+    idx = [(n, σ, s) for s in 0:1 for σ in 0:1 for n in 0:N-1]
+    P = [bin(t...) for t in idx]
+    @test Mb ≈ G[P, P] atol = 1e-12
+    # every layout gives the same matrix, and W defaults to H itself
+    for Hl in (TB.to_layout(Hb, :auto), TB.to_layout(Hb, TB.AntiMirrorLayout(Hb; fuse = true)))
+        @test TB.layout_matrix(Hl) ≈ Mb atol = 1e-12
+        @test TB.layout_matrix(Hl, Hl.mpo) ≈ Mb atol = 1e-12
+    end
+    Hc = get_Hamiltonian("chain_1d", 1.0; L = 3, layout = :auto)
+    add_spin!(Hc); add_zeeman!(Hc, 0.2; direction = :z)
+    Hcb = get_Hamiltonian("chain_1d", 1.0; L = 3, layout = :binary)
+    add_spin!(Hcb); add_zeeman!(Hcb, 0.2; direction = :z)
+    @test TB.layout_matrix(Hc) ≈ TB.layout_matrix(Hcb) atol = 1e-12
+    @test_throws ArgumentError TB.layout_matrix(Hb, Hc.mpo)
+end
+
 end # testset
 
 end # module LayoutRegisterTests

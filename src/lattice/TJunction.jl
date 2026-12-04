@@ -46,8 +46,12 @@ tjunction_index() = Index(3, "TJunction")
 
 # A T-junction Hamiltonian (add_tjunction!, tjunction_hamiltonian,
 # tjunction_lattice_hamiltonian): chains drawn in 2D, whose position register is not a
-# row-major 2^Lx × 2^Ly grid, so grid, window, box and block LDOS maps do not apply.
-_is_tjunction(H) = has_aux(H, :sublattice) && hastags(_aux_index(H, :sublattice), "TJunction")
+# row-major 2^Lx × 2^Ly grid, so grid, window, box and block LDOS maps do not apply. Its
+# junction index is a site of its own (a fused factor has none: not a T-junction).
+function _is_tjunction(H)
+    s = _reg_own(getfield(H, :aux), :sublattice)
+    return s !== nothing && hastags(s, "TJunction")
+end
 
 
 # ============================================================

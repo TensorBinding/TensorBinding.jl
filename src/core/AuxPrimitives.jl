@@ -55,6 +55,12 @@ function _position_bits(H::TBHamiltonian)
     return _position_bits(site_layout(H), H)
 end
 
+# The same map keyed by Index id (a layout's position sites carry its tag, the frame's do
+# not), for the readouts that walk an MPS of the position sites in chain order
+# (_eval_block_mps, core/Utils.jl).
+_layout_label_bits(H::TBHamiltonian) =
+    Dict{UInt64, Int}(ITensors.id(s) => p for (s, p) in _position_bits(H))
+
 # Binary and chain layouts: the position sites, in chain order, are the bits of n from the
 # most significant down (in 2D the y bits, then the x bits).
 function _position_bits(::Union{BinaryLayout, ChainLayout}, H::TBHamiltonian)
@@ -366,6 +372,23 @@ site and orbital.
 function layout_diagonal(H::TBHamiltonian, W::MPO)
     _check_chain(W, H, "layout_diagonal")
     return _label_diagonal(W, getfield(H, :aux), _position_bits(H))
+end
+
+"""
+    layout_matrix(H, W = H.mpo) -> Matrix
+
+The operator `W` (on the sites of `H`, in its layout; `H` itself by default) as a dense
+matrix in label order, the same in every layout: rows and columns indexed by
+`(n, a_1, …, a_m)`, the cell label `n = ix + iy·2^Lx` fastest, then the auxiliary factors
+of `H` in canonical order (nambu, spin, layer, sublattice), as in
+[`layout_diagonal`](@ref). With zero-based values the row is
+`1 + n + N·(a_1 + q_1·(a_2 + …))`, `N = 2^L`. It replaces `get_matrix(H.mpo, H.sites)`,
+which reads `H.sites` in their chain order: the label order only in the binary layout, and
+there with the factors wherever the mutators put them. Dense: `(2^L·Q)²` numbers.
+"""
+function layout_matrix(H::TBHamiltonian, W::MPO = H.mpo)
+    _check_chain(W, H, "layout_matrix")
+    return _label_matrix(W, getfield(H, :aux), _position_bits(H))
 end
 
 """

@@ -78,8 +78,8 @@ _cu_eltype(::Type{ComplexF64}) = ComplexF32
 _cu_eltype(::Type{T}) where {T} = T
 _to_gpu_vec(x, ::Type{T}) where {T} = _to_gpu(x, _cu_eltype(T))
 
-_eval_block_mps_gpu(A::MPS, ixp::Int, iyp::Int, a::Int, b::Int, Lx::Int, Ly::Int) =
-    _eval_block_mps(A, ixp, iyp, a, b, Lx, Ly; to_device=_to_gpu_vec)
+_eval_block_mps_gpu(A::MPS, ixp::Int, iyp::Int, a::Int, b::Int, Lx::Int, Ly::Int; bits = nothing) =
+    _eval_block_mps(A, ixp, iyp, a, b, Lx, Ly; to_device=_to_gpu_vec, bits)
 
 function _eval_block_mps_1d_gpu(A::MPS, ixp::Int, a::Int, L::Int)
     length(A) == L || error("_eval_block_mps_1d_gpu: MPS has $(length(A)) sites but L=$L.")

@@ -34,6 +34,11 @@ using TensorBinding: get_Hamiltonian, add_zeeman!, add_onsite!, add_nh_onsite!
             @test TB.get_ldos_spatial_gpu(Hl, 12, ω; g...) ≈ want atol = 1e-9
             want = TB.get_ldos_spatial(Hl, 12, ω; mode = :mpo, proj_s = 1, cutoff = 1e-14, maxdim = 600)
             @test TB.get_ldos_spatial_gpu(Hl, 12, ω; proj_s = 1, g...) ≈ want atol = 1e-9
+            # the block readout: the coarse blocks by the label bits of the layout's sites
+            want = TB.get_ldos_spatial(Hb, 12, ω; mode = :mpo, reduce = :block, num_x = 2,
+                                       num_y = 2, cutoff = 1e-14, maxdim = 600)
+            @test TB.get_ldos_spatial_gpu(Hl, 12, ω; reduce = :block, num_x = 2, num_y = 2, g...) ≈
+                  want atol = 1e-9
         end
 
         @testset "get_dos_stochastic_gpu (same probes)" begin
@@ -92,6 +97,10 @@ using TensorBinding: get_Hamiltonian, add_zeeman!, add_onsite!, add_nh_onsite!
             @test prof(rl.H_up, rl.rho_up) ≈ prof(rb.H_up, rb.rho_up) atol = 1e-5
             mb = TB.get_scf_magnetization_gpu(rb; x_groups = [[1], [6], [11]])
             ml = TB.get_scf_magnetization_gpu(rl; x_groups = [[1], [6], [11]])
+            @test ml.values ≈ mb.values atol = 1e-5
+            # block sampling, by the label bits in the layout
+            mb = TB.get_scf_magnetization_gpu(rb; reduce = :block, num_x = 2, num_y = 2)
+            ml = TB.get_scf_magnetization_gpu(rl; reduce = :block, num_x = 2, num_y = 2)
             @test ml.values ≈ mb.values atol = 1e-5
         end
 

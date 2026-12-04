@@ -53,6 +53,23 @@ end
     @test get_dos_stochastic(Hl, 12, ω; N_sample = 6, spin_proj = true, KW...) ≈
           get_dos_stochastic(Hb, 12, ω; N_sample = 6, spin_proj = true, KW...) atol = 1e-9
     @test get_dos_trace(Hl, 12, ω; KW...) ≈ get_dos_trace(Hb, 12, ω; KW...) atol = 1e-9
+    # the block readout: each coarse block read by the label bits of the layout's sites
+    @test get_ldos_spatial(Hl, 12, ω; mode = :mpo, reduce = :block, num_x = 2, num_y = 2, KW...) ≈
+          get_ldos_spatial(Hb, 12, ω; mode = :mpo, reduce = :block, num_x = 2, num_y = 2, KW...) atol = 1e-9
+end
+
+@testset "block readout on a rectangular register (Lx ≠ Ly), with and without a factor" begin
+    for spin in (false, true)
+        Hb = get_Hamiltonian("square_2d", 1.0; L = 5, Lx = 3)          # 8 × 4 cells
+        TB.add_onsite!(Hb, i -> 0.1 * i)                                # no symmetry left
+        spin && add_zeeman!(Hb, 0.3; direction = :x)
+        Hb.scale, Hb.center = 5.0, 0.0
+        Hl = TB.to_layout(Hb, :auto)
+        for (nx, ny) in ((4, 2), (2, 4), (8, 1))
+            kw = (; mode = :mpo, reduce = :block, num_x = nx, num_y = ny, KW...)
+            @test get_ldos_spatial(Hl, 12, ω; kw...) ≈ get_ldos_spatial(Hb, 12, ω; kw...) atol = 1e-9
+        end
+    end
 end
 
 @testset "purification readouts get_ldos_drho / get_dos_drho" begin
