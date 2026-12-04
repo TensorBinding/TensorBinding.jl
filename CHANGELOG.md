@@ -87,8 +87,12 @@ bugs without breaking the API.
   reads `H.sites` by position would not notice), naming `aux_index`, `position_sites`,
   `layout_matrix` and the switch; the warning is to go in 0.4. The test harness takes `TB_LAYOUT=binary` or `auto` for the
   default of a run; the golden runners (each with its own `LAYOUT` switch, `:binary` for the
-  stored data) and the layout test files build their binary references at the binary
-  default whatever it says. `BinaryLayout()` and `ChainLayout()` stand for `:binary` and
+  stored data), the layout test files and the regression tests written for the binary order
+  (`H.sites` read by position, `position = :pre`, the 1D constructions on a 2D register,
+  exact log output) run at the binary default whatever it says; under `TB_LAYOUT=auto` the
+  whole suite passes. `add_hopping!` on a layered Hamiltonian without a geometry gives the
+  binary path's error in the anti-mirror layout too (it asked for keywords `add_hopping!`
+  does not take). `BinaryLayout()` and `ChainLayout()` stand for `:binary` and
   `:chain`; a wrong `layout` fails before the build. The presets whose builders compress the
   exact automaton (`"chern8"`, `"qc2dsquare"`: plane-wave fields) are built exact for
   another layout, converted exactly and compressed there once, at the cutoff the binary

@@ -30,8 +30,11 @@ if haskey(ENV, "TB_LAYOUT")
     end
 end
 
-# A layout test file, run at the binary default: its builds without a `layout` keyword are
-# the binary references it compares the layouts with.
+# A file run at the binary default whatever TB_LAYOUT says: the layout tests, whose builds
+# without a `layout` keyword are the binary references they compare the layouts with, and the
+# regression tests written for the binary order (they read H.sites by position, pass
+# `position = :pre`, test the 1D constructions on a 2D register or the 0.1 aliases, or pin
+# exact log output). The layout tests check the same physics in the other layouts.
 _binary_include(f) = TensorBinding._with_default_layout(() -> include(f), :binary)
 
 @testset "TensorBinding.jl" begin
@@ -157,18 +160,18 @@ include("rpa_column.jl")
 
 # Regression tests for the bugs found in the 2026-09 code audit
 # (docs/dev/REORGANISATION_TODO.md, "Bugs").
-include("bugfix_tbsystem.jl")
-include("bugfix_rpa.jl")
-include("bugfix_scfnh.jl")
+_binary_include("bugfix_tbsystem.jl")
+_binary_include("bugfix_rpa.jl")
+_binary_include("bugfix_scfnh.jl")
 include("bugfix_topology.jl")
 include("bugfix_gpu.jl")
 include("bugfix_pivots.jl")
 include("bugfix_truncate.jl")
-include("bugfix_rpamag.jl")
+_binary_include("bugfix_rpamag.jl")
 include("bugfix_haldanescale.jl")
-include("bugfix_layeredlx.jl")
+_binary_include("bugfix_layeredlx.jl")
 include("bugfix_tbsystem3.jl")
-include("bugfix_rpacheb2d.jl")
+_binary_include("bugfix_rpacheb2d.jl")
 include("bugfix_gpu3.jl")
 include("bugfix_tdvp.jl")
 include("bugfix_haldane_textbook.jl")
@@ -177,30 +180,30 @@ include("bugfix_kpm4.jl")
 include("bugfix_rpa4.jl")
 include("bugfix_rpa5.jl")
 include("bugfix_rpa6.jl")
-include("bugfix_aux4.jl")
+_binary_include("bugfix_aux4.jl")
 include("bugfix_scftopo4.jl")
-include("bugfix_aux5.jl")
+_binary_include("bugfix_aux5.jl")
 include("bugfix_exciton_nh4.jl")
-include("bugfix_lattice4.jl")
+_binary_include("bugfix_lattice4.jl")
 include("bugfix_density_cache.jl")
 include("bugfix_cache_safety.jl")
-include("bugfix_soc_boundary.jl")
-include("bugfix_linear_index_2d_warn.jl")
-include("bugfix_bdg_hole_block.jl")
+_binary_include("bugfix_soc_boundary.jl")
+_binary_include("bugfix_linear_index_2d_warn.jl")
+_binary_include("bugfix_bdg_hole_block.jl")
 include("bugfix_build_K.jl")
-include("bugfix_qtci_profiles.jl")
-include("bugfix_large_L_cutoffs.jl")
-include("bugfix_onsite_aux.jl")
+_binary_include("bugfix_qtci_profiles.jl")
+_binary_include("bugfix_large_L_cutoffs.jl")
+_binary_include("bugfix_onsite_aux.jl")
 include("bugfix_green_krylov_start.jl")
 include("bugfix_green_krylov_size.jl")
 include("bugfix_rpa_dyson_residual.jl")
 
 # The lattice builders as exact carry automata (src/lattice/automata.jl).
-include("automata.jl")
-include("bugfix_add_hopping_exact.jl")
+_binary_include("automata.jl")
+_binary_include("bugfix_add_hopping_exact.jl")
 
 # The 0.1 names and keywords renamed in 0.2: deprecated aliases with a one-time warning.
-include("deprecations.jl")
+_binary_include("deprecations.jl")
 
 # The keyword TBHamiltonian constructor (the positional overloads are gone).
 include("tbhamiltonian_ctor.jl")

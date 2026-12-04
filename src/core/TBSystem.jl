@@ -1158,6 +1158,14 @@ function add_hopping!(H::TBHamiltonian, f;
         # keywords belong to add_hopping_2D!'s f(dx, dy, from, to)
         (isnothing(sublat) && isnothing(sublat_from) && isnothing(sublat_to)) ||
             error("add_hopping! sublat keywords are not supported for 2D Hamiltonians; use add_hopping_2D! directly.")
+        # as in the binary order below: add_hopping_2D! would ask for lattice=/geometry=
+        # keywords that add_hopping! lacks
+        (has_aux(H, :layer) && H.geometry === nothing &&
+         !has_aux(H, :spin) && !has_aux(H, :nambu)) &&
+            error("add_hopping! cannot be used on a layered Hamiltonian without a geometry " *
+                  "(the plain and twisted layered builders leave H.geometry unset). Call " *
+                  "add_hopping_2D!(H, f; Lx=H.Lx, Ly=H.L - H.Lx, nn, layer, " *
+                  "lattice=:square/:triangular/:honeycomb or geometry=...) instead.")
         bnd = something(bc === nothing ? nothing : Symbol(bc), boundary)
         bnd = bnd in (:periodic, :pbc, :torus) ? :torus : bnd in (:open, :obc) ? :open :
               throw(ArgumentError("boundary must be :open or :periodic, got :$bnd"))
