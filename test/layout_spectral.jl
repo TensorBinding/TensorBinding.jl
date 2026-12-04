@@ -130,7 +130,8 @@ end
 end
 
 @testset "2D momentum diagonal: per-axis QFT on a torus" begin
-    for (Lx, Ly) in ((3, 2), (2, 3))
+    # axes of one bit too (QuanticsTCI's QFT builder fails for one bit; the 2-point DFT then)
+    for (Lx, Ly) in ((3, 2), (2, 3), (1, 1), (1, 3), (3, 1), (2, 1))
         Hs = get_Hamiltonian("square_2d", 1.0; L = Lx + Ly, Lx, layout = :auto)
         tx, ty, sx, sy = 0.7, 0.4, 0.3, -0.15
         Sx = TB.axis_shift_mpo(Hs, 1, 0; boundary = :torus)

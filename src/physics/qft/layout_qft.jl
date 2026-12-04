@@ -22,15 +22,25 @@
 # Depends on: Utils (fix_sites), TBSystem, AuxPrimitives (aux_embed, _label_diagonal),
 # BitOrder (AntiMirrorLayout), LayoutLattices (_join_blocks).
 
+# The QFT of one axis of R bits on `sites` (the package's: quanticsfouriermpo reversed).
+# QuanticsTCI's builder fails for a single bit (an axis of 2 cells), whose transform is the
+# 2-point DFT (−1)^(k·x)/√2, the same for either sign.
+function _axis_qft_mpo(R::Integer, sign::Real, sites::AbstractVector{<:Index})
+    if R == 1
+        s = only(sites)
+        return MPO([ITensor(ComplexF64[1 1; 1 -1] ./ sqrt(2.0), s', s)])
+    end
+    return fix_sites(MPO(TCI.reverse(QuanticsTCI.quanticsfouriermpo(R; sign, normalize = true))),
+                     sites)
+end
+
 # The per-axis QFT of the position sites of H (anti-mirror layout), on the whole register.
 function _layout_qft_mpo(H::TBHamiltonian; sign::Real)
     lay = site_layout(H)
     lay isa AntiMirrorLayout ||
         throw(ArgumentError("the per-axis QFT needs the anti-mirror layout"))
-    Fy = fix_sites(MPO(TCI.reverse(QuanticsTCI.quanticsfouriermpo(lay.Ly; sign, normalize = true))),
-                   lay.ysites)
-    Fx = fix_sites(MPO(TCI.reverse(QuanticsTCI.quanticsfouriermpo(lay.Lx; sign, normalize = true))),
-                   reverse(lay.xsites))
+    Fy = _axis_qft_mpo(lay.Ly, sign, lay.ysites)
+    Fx = _axis_qft_mpo(lay.Lx, sign, reverse(lay.xsites))
     ty = ITensor[Fy[i] for i in eachindex(Fy)]
     tx = reverse(ITensor[Fx[i] for i in eachindex(Fx)])
     return aux_embed(MPO(_join_blocks(ty, tx)), H)

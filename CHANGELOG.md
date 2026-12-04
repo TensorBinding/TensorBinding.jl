@@ -122,7 +122,8 @@ bugs without breaking the API.
   `get_bands` uses it there: A(k, ω) at the true (k_x, k_y) of each k-group label
   `(k_y << Lx) | k_x`, with `H.Lx` (the binary sampling plan takes `L ÷ 2`), k-paths
   included (`D` must be 2 there). `get_qpi` likewise: in the layout its map is `|QFT_y ⊗ QFT_x δA|²` at the true
-  `k = k_x + k_y·2^Lx` (the impurity and window built in label order and converted).
+  `k = k_x + k_y·2^Lx` (the impurity and window built in label order and converted). An axis
+  of one bit (2 cells) gets the 2-point DFT, where QuanticsTCI's QFT builder fails.
   Test `test/layout_spectral.jl`. Also the purification readouts `get_ldos_drho`
   and `get_dos_drho` (the result on the sites of `H`; `layout_diagonal` reads it in label
   order) and `mask_hamiltonian` (the masks built in label order and converted, one per
