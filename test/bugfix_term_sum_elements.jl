@@ -125,6 +125,23 @@ block(H, A, x, y, dx, dy, Nx) = [el(H, lin(x, y, Nx), a, lin(x + dx, y + dy, Nx)
             end
         end
     end
+
+    # A given tol is judged on the whole site space (it was the longer side in 2D): at L = 8,
+    # Lx = 4, tol = 0.003 lies above 0.3/2^8 and below 0.3/2^4, so each adder warns (a
+    # regression to D along the longer side in one of them would not).
+    @testset "a given tol warns on the whole site space ($lay)" for lay in (:auto, :binary)
+        w = (:warn, r"whole site space")
+        mk() = get_Hamiltonian("square_2d", 1.0; L = 8, Lx = 4, scale = 12.0, layout = lay)
+        t = 0.003
+        @test_logs w match_mode = :any TB.add_onsite!(mk(), 0.1; tol = t)
+        @test_logs w match_mode = :any TB.add_hopping!(mk(), 0.2; nn = 2, tol = t)
+        @test_logs w match_mode = :any TB.add_zeeman!(mk(), 0.1; tol = t)
+        # (in the anti-mirror layout add_spin! extends H exactly: its cutoff is unused there)
+        lay === :binary && @test_logs w match_mode = :any TB.add_spin!(mk(); cutoff = t)
+        @test_logs w match_mode = :any (H = mk(); TB.add_spin!(H); TB.add_superconductivity!(H, 0.1; tol = t))
+        @test_logs w match_mode = :any TB.add_nh_onsite!(mk(), 0.1im; tol = t)
+        @test_logs min_level = Logging.Warn TB.add_onsite!(mk(), 0.1; tol = 1e-12)   # a safe tol: silent
+    end
 end
 
 end # module TermSumElementTests

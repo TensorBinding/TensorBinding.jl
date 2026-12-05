@@ -139,16 +139,16 @@ end
 function shift_hopping_mpo(hopping::MPO, sites, q::Integer;
                            cyclic::Bool=false,
                            maxdim::Int=typemax(Int),
-                           cutoff::Real=min(1e-12, _default_mpo_cutoff(2.0^length(sites))),
+                           cutoff::Real=_sum_cutoff(2.0^length(sites)),
                            apply_kwargs=NamedTuple())
     K, Kdag = shift_pair_mpos(sites, q; cyclic=cyclic)
     apkw = isempty(apply_kwargs) ?
         (maxdim == typemax(Int) ? (; cutoff=cutoff) : (; cutoff=cutoff, maxdim=maxdim)) :
         apply_kwargs
-    return +(apply(hopping, K; apkw...),
-             apply(Kdag, dag(hopping); apkw...);
-             cutoff=cutoff,
-             (maxdim == typemax(Int) ? NamedTuple() : (; maxdim=maxdim))...)
+    # the two halves summed exactly and truncated once (core/MPOTools.jl §7; until 0.3 the
+    # density-matrix `+` at min(1e-12, 0.1/D), whose eps/w floor left 3e-10 at L = 40)
+    return _sum_terms(apply(hopping, K; apkw...), apply(Kdag, dag(hopping); apkw...);
+                      cutoff, maxdim = maxdim == typemax(Int) ? nothing : maxdim)
 end
 
 

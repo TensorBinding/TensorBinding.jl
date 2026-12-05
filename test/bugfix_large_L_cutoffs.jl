@@ -57,7 +57,6 @@ _wrap(H)   = _el(H, 0, 2^H.L - 1)                     # zero on an open chain
     # the whole site space, so since 0.3 an explicit 1e-8 warns at L = 26 in 2D too (it was
     # judged against the longer side, 2^13)
     @test_logs (:warn, r"single matrix element") get_Hamiltonian("square_2d", 1.0; L, Lx=13, tol=1e-8)
-    @test TensorBinding._cutoff_dim(get_Hamiltonian("square_2d", 1.0; L=8, Lx=3)) == 2.0^5
 
     # kinetic_1d_nn's own sum: 1e-12 cut one direction of the bond at L = 39, both at 40.
     # At L = 40 (‖H‖ ≈ 1.5e6) the kept bond carries rounding noise of ~5e-9 here and

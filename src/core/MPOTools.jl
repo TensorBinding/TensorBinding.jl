@@ -333,9 +333,9 @@ end
 # `_default_mpo_cutoff(D)`: 1e-8, as before, up to D = 2^23, and 0.1/D above, which keeps
 # a single element a while |a|² ≥ ‖H‖²/(10D), i.e. every hop of a uniform chain, but not a
 # bond that is weak next to the rest of its rows (on-site terms beyond ~4t, a 3x stronger
-# bond): that needs a cutoff that knows |a|, which a relative default cannot. In 2D a long
-# carry repeats along a whole row or column, so 2D callers pass D along the longer side
-# (_cutoff_dim in core/TBSystem.jl), which keeps 1e-8 there at every usual size.
+# bond): that needs a cutoff that knows |a|, which a relative default cannot. (Up to 0.2 the
+# 2D callers passed D along the longer side, _cutoff_dim; since 0.3 the term sums use the
+# rule below on the whole site space, and _cutoff_dim is gone.)
 
 _default_mpo_cutoff(D::Real) = min(1e-8, 0.1 / Float64(D))
 

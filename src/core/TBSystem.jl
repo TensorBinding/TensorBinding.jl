@@ -1509,18 +1509,6 @@ function _pos_sites(H::TBHamiltonian)
     return filter(s -> s ∉ aux_set, H.sites)
 end
 
-# The dimension that the size-aware cutoff of a term added to H scales with
-# (_mpo_cutoff): the dimension of its site space in 1D; in 2D (H.Lx set, below H.L) that
-# divided by the number of sites along the shorter side, because a carry along x repeats
-# along every row and one along y along every column, so the weakest carry class weighs
-# 1/max(Nx, Ny) of what a 1D carry would. 2D results then keep 1e-8 until the longer side
-# reaches 2^23 sites, with no warning at the usual sizes.
-function _cutoff_dim(H)
-    D = _site_space_dim(H.sites)
-    (H.Lx === nothing || H.Lx >= H.L) && return D
-    return D / 2.0^min(H.Lx, H.L - H.Lx)
-end
-
 # A term built by shifts of the linear position index n = ix + iy·2^Lx (a 1D construction)
 # on a 2D Hamiltonian (H.Lx set, below H.L): a shift by `d` bonds each row end to the
 # next row start unless d is a multiple of 2^Lx (whole rows, i.e. pure y bonds), and it

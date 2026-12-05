@@ -20,14 +20,14 @@
 # ============================================================
 
 """
-    monolayer_hamiltonian(lattice, Lx, Ly, sites; t=1.0, cutoff=1e-8) -> MPO
+    monolayer_hamiltonian(lattice, Lx, Ly, sites; t=1.0, cutoff=max(1e-12/2^(Lx+Ly), 1e-26)) -> MPO
 
 NN tight-binding Hamiltonian MPO on `L = Lx+Ly` qubit `sites` for
 `lattice ∈ {:square, :triangular, :honeycomb}` with uniform hopping `t`.
 Delegates to `build_hamiltonian` and replaces internal site indices with `sites`.
 """
 function monolayer_hamiltonian(lattice::Symbol, Lx::Int, Ly::Int, sites;
-                               t::Number = 1.0, cutoff::Real = 1e-8)
+                               t::Number = 1.0, cutoff::Real = _sum_cutoff(2.0^(Lx + Ly)))
     _require_label_sites(sites, "monolayer_hamiltonian")
     model = lattice === :square     ? "square_2d"     :
             lattice === :triangular ? "triangular_2d" :
@@ -74,7 +74,11 @@ which is Hermitian: V_{lk}(i,j) = conj(V_{kl}(j,i)), i.e. V_{lk} = V_{kl}†, fo
 - `t_inter`  : interlayer hopping amplitude
 - `α_decay`  : exponential decay constant for interlayer hopping
 - `tol`      : QTCI tolerance passed to `hopping2MPO`
-- `cutoff`   : MPO truncation cutoff used throughout assembly
+- `cutoff`   : the cutoff of the final truncation (the layers and their couplings are summed
+               exactly and truncated once), also for the monolayer and the conversion to a
+               layout. The default `1e-8` is not the size-aware rule of the term sums: the
+               QTCI couplings (`tol`) limit the accuracy, and a tighter cutoff mostly keeps
+               their noise (χ 34 → 153 at 2^5 × 2^5 for no gain on the square bilayer)
 - `maxdim`   : maximum bond dimension of the final MPO
 - `layout`   : the site layout of the result, `:auto` (the default since 0.3), `:binary`,
                `:antimirror` or `:chain`, converted with [`to_layout`](@ref) at `cutoff` and
@@ -99,6 +103,11 @@ function twisted_multilayer_hamiltonian(
     n_layers = length(angles_deg)
     n_layers ≥ 2 || error("Need at least 2 layers; got $n_layers.")
     L = Lx + Ly;  N = 2^L
+    # The parts are summed exactly and the whole truncated once at `cutoff` (core/MPOTools.jl
+    # §7). The default stays the fixed 1e-8, not the rule of the term sums: the QTCI couplings
+    # (at `tol`) limit the accuracy, and under the rule they keep their noise (χ 34 → 153 at
+    # 2^5 × 2^5 for the square bilayer, with the same 2.6e-3 error on the couplings).
+    cut = cutoff
 
     # Site spaces: one dim-n_layers layer site + L position qubits
     layer_s   = Index(n_layers, "Layer")
@@ -112,9 +121,8 @@ function twisted_multilayer_hamiltonian(
     # ── Intralayer: Σ_k P_k ⊗ H_mono  ────────────────────────────
     # All layers share the same geometry; twist only affects interlayer terms.
     H_mono   = monolayer_hamiltonian(lattice, Lx, Ly, pos_sites;
-                                     t = t_intra, cutoff = cutoff)
-    H_intra  = sum_mpos((prepend_layer_projector(H_mono, layer_s, k) for k in 1:n_layers);
-                        cutoff=cutoff)
+                                     t = t_intra, cutoff = cut)
+    H_intra  = _dsum((prepend_layer_projector(H_mono, layer_s, k) for k in 1:n_layers)...)
 
     # ── Interlayer: Σ_{k<l} (|k⟩⟨l|⊗V_{kl} + |l⟩⟨k|⊗V_{lk})  ──
     H_inter = nothing
@@ -129,17 +137,17 @@ function twisted_multilayer_hamiltonian(
         Vkl_mpo = hopping2MPO(V_kl, N, pos_sites; tol=tol, type=T_V)
         Vlk_mpo = hopping2MPO(V_lk, N, pos_sites; tol=tol, type=T_V)
 
-        term = +(prepend_layer_hopping(Vkl_mpo, layer_s, k, l),
-                 prepend_layer_hopping(Vlk_mpo, layer_s, l, k); cutoff=cutoff)
-        H_inter = H_inter === nothing ? term : +(H_inter, term; cutoff=cutoff)
+        term = _dsum(prepend_layer_hopping(Vkl_mpo, layer_s, k, l),
+                     prepend_layer_hopping(Vlk_mpo, layer_s, l, k))
+        # the layer pairs accumulate by exact sums, each truncated at the rule (bounded bonds)
+        H_inter = H_inter === nothing ? term : _sum_terms(H_inter, term; cutoff = cut)
     end
 
     # ── Assembly ──────────────────────────────────────────────────
-    H_total = +(H_intra, H_inter; cutoff=cutoff)
-    ITensorMPS.truncate!(H_total; maxdim=maxdim, cutoff=cutoff)
+    H_total = _sum_terms(H_intra, H_inter; cutoff = cut, maxdim)
     # scale left at 0.0 → lazy DMRG estimation on first KPM_Tn call
     H = TBHamiltonian(; L, N=2^L, sites=ext_sites, mpo=H_total, layer_s, Lx)
-    return _builder_layout(H, layout, "twisted_multilayer_hamiltonian"; cutoff, maxdim)
+    return _builder_layout(H, layout, "twisted_multilayer_hamiltonian"; cutoff = cut, maxdim)
 end
 
 

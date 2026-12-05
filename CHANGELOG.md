@@ -425,11 +425,8 @@ Each old spelling warns once per name and session (a `@warn`; under
     (`get_Hamiltonian("square_2d", …; L = 26, tol = 1e-8)` warns and stays exact). Internal
     callers that pass their own cutoff warn from about 2^24–2^25 states in 2D too: the SCF
     loops' `add_spin!(…; cutoff)` and the hermitization of the non-Hermitian KPM.
-  - The builders' own truncations (`"custom"`, `"haldane"`, the QTCI tolerances of the terms,
-    `kineticNNN`/`shift_hopping_mpo` behind `add_hopping!(H, f(n))` and `pairingNNN` behind the
-    binary 1D p-wave, which still sum their two halves with the density-matrix `+`, the
-    stacked and twisted builders' fixed cutoffs, the projected spaces) and the mean-field
-    sums of the SCF loops keep their defaults in this commit.
+  - The builders' own sums, the SCF Hamiltonians and the fixed-cutoff builders: the next
+    entry.
   - Test `test/bugfix_term_sum_elements.jl` (single elements at 2^20 × 2^20, 4 × 2^34,
     2^34 × 4 and on 2^22–2^40-site chains, both layouts).
   - **Golden data regenerated**, each case spliced into the stored file with every other
@@ -456,6 +453,52 @@ Each old spelling warns once per name and session (a `@warn`; under
       `scf/scf_swave_superconducting/pairing_only_sp2`, and `scf/get_scf/swave_hubbard`,
       `scf/scf_swave_hubbard/direct` (binary) or `scf/swave_profiles` (`:auto`).
     - The qft, gpu and dynamics data, and every other case, pass unchanged.
+- **The builders' sums, the SCF Hamiltonians and the fixed-cutoff builders follow the same
+  rule** (the second step of the entry above; Fable review findings, the user's scope).
+  - **Builders that sum two halves** sum them exactly at the rule: `kineticNNN` and
+    `shift_hopping_mpo` (behind `add_hopping!(H, f(n))`), `pairingNNN` (the binary 1D
+    p-wave), `intrachain_hopping`, `interchain_hopping_square` (ITensors' default `+`, no
+    cutoff, up to 0.2) and `masked_shift_hopping` (fixed 1e-8 or 1e-12). The density-matrix
+    `+` left an eps/w floor: 3e-10 at L = 40, 4e-6 for the binary p-wave on 2^34 × 4. Their
+    bonds come out minimal (`intrachain_hopping` and the 2D NN/NNN kinetics at 2 × 2^1:
+    χ 2 instead of 4).
+  - **The SCF loops** (`scf_meanfield`, `scf_magnetic_hubbard`, the s-wave and p-wave BdG
+    loops, both layouts) assemble their mean-field Hamiltonians as exact sums truncated once
+    at the rule or the solver's `cutoff`, whichever is tighter: a weak Hartree correction
+    was dropped before (an on-site element 1e-5 off in the `cdw_local_mcweeny_complement`
+    golden case), and the Hamiltonians' bonds are one lower. The pair-distance kernels sum
+    exactly at their own cutoff; densities are mixed at the solver's `cutoff` as before. The
+    internal spin extension no longer passes the solver's `cutoff` to `add_spin!` (no
+    spurious warning at large sizes).
+  - **`bilayer_hamiltonian`, `multilayer_hamiltonian` and `tjunction_lattice_hamiltonian`**
+    default to `cutoff = nothing`, the rule on their whole site space (a fixed 1e-8 up to
+    0.2; a given value is used as given): exact parts, one truncation, the same bond
+    dimensions, elements to 1e-14 (1e-13 before). `monolayer_hamiltonian` defaults to the
+    rule.
+  - **Kept:** the twisted builders' `cutoff = 1e-8` (they sum exactly at it now): their QTCI
+    couplings (`tol`) limit the accuracy, and the rule kept their noise (χ 34 → 153 at
+    2^5 × 2^5 for the square bilayer, with the same 2.6e-3 error on the couplings). The
+    projected spaces' cutoffs (`1e-12` in their builders, `1e-8` through `get_Hamiltonian`;
+    their large-L behaviour is unchecked), at which they now sum exactly. The QTCI
+    tolerances and the final truncation of `hopping2MPO` and of the `"custom"`/`"haldane"`
+    builds (a numerically compressed term keeps its builder's accuracy).
+  - `_cutoff_dim` (D along the longer side) is gone.
+  - Test `test/bugfix_term_sum_elements.jl`: a given `tol` warns on the whole site space,
+    adder by adder, in both layouts (L = 8, Lx = 4, `tol = 0.003`).
+  - **Golden data regenerated** (spliced as above): lattice (binary) the six
+    `intrachain_hopping_Lx2_Ly1_*`/`kineticintra2DNN*_Lx2_Ly1_*` cases (minimal bonds, values
+    unchanged); dynamics `utils_shift_hopping_mpo` (its `maxdim = 2` field caps a χ-4
+    operator: another rank-2 approximation, 1.41 from the exact one instead of 1.45);
+    scftopo the SCF cases `scf/swave_profiles`, `scf/get_scf/{cdw_local_sp2,
+    cdw_local_mcweeny_complement, cdw_local_kpm_chebyshev, cdw_dense_qtci_purification,
+    cdw_distance_scalar, cdw_distance_terms, cdw_spectral_bounds_Nel3, cdw_stop_on_increase,
+    cdw_initial_density_and_hartree, cdw_stored_interaction, magnetic_spinless_mcweeny,
+    magnetic_kpm_fermi, swave_hubbard, swave_hole_complement_mu_seed, pwave_eta_initial_dn}`,
+    `scf/scf_meanfield/fock_builder`, `scf/scf_swave_superconducting/pairing_only_sp2`,
+    `scf/scf_swave_hubbard/direct` (one bond lower; values at rounding, 1e-12 to 1e-9, but
+    for the Hartree correction above). The `:auto` data: the same cases, but for
+    `scf/get_scf/swave_hubbard`, `scf/scf_swave_superconducting/pairing_only_sp2` and
+    `scf/scf_swave_hubbard/direct` (binary only).
 - **The default layout** (`:auto`; see **Upgrading from 0.2**). At the default the
   operators are those of the binary order in another site order (native builds equal to
   them to 1e-14, or conversions exact up to the swap cutoff, 1e-16 in relative weight and

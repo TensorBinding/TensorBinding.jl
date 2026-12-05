@@ -281,6 +281,6 @@ function kineticNNN(L, sites, hopping::MPO, nn::Integer;
     bc === nothing || (boundary = Symbol(bc))
     return shift_hopping_mpo(hopping, sites, nn;
                              cyclic=_tb_periodic_boundary(boundary),
-                             cutoff=min(1e-12, _default_mpo_cutoff(2.0^L)),   # as kinetic_1d_nn
+                             cutoff=_sum_cutoff(2.0^L),   # the rule of the term sums (MPOTools §7)
                              apply_kwargs=apply_kwargs)
 end

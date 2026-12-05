@@ -326,8 +326,9 @@ function kbonacci_hamiltonian(
     else
         onsite * P, apply(word, K; cutoff=cutoff, maxdim=maxdim)
     end
-    hopping = +(TK, shift_adjoint_mpo(TK); cutoff=cutoff, maxdim=maxdim)
-    Hraw = +(V, hopping; cutoff=cutoff, maxdim=maxdim)
+    # the potential, the hop and its adjoint summed exactly and truncated once (core/
+    # MPOTools.jl §7), at the space's own cutoff
+    Hraw = _sum_terms(V, TK, shift_adjoint_mpo(TK); cutoff, maxdim)
     mpo = apply(P, apply(Hraw, P; cutoff=cutoff, maxdim=maxdim);
                 cutoff=cutoff, maxdim=maxdim)
     ITensorMPS.truncate!(mpo; cutoff=cutoff, maxdim=maxdim)

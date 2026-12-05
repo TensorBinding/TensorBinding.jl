@@ -224,8 +224,7 @@ function pair_distance_interaction_mpo(L::Int, sites, distance::Integer, weight=
 
     term_fwd = apply(K_fwd, D; maxdim=maxdim, cutoff=cutoff)
     term_bwd = apply(D, K_bwd; maxdim=maxdim, cutoff=cutoff)
-    op = +(term_fwd, term_bwd; maxdim=maxdim, cutoff=cutoff)
-    ITensorMPS.truncate!(op; maxdim=maxdim, cutoff=cutoff)
+    op = _sum_terms(term_fwd, term_bwd; cutoff, maxdim)      # exact, truncated once
     return op
 end
 
@@ -241,7 +240,7 @@ function pair_distance_interaction_mpo(L::Int, sites, terms::AbstractVector;
         op = pair_distance_interaction_mpo(L, sites, d, weight;
                                                type=type, tol=tol,
                                                maxdim=maxdim, cutoff=cutoff)
-        acc = acc === nothing ? op : +(acc, op; maxdim=maxdim, cutoff=cutoff)
+        acc = acc === nothing ? op : _sum_terms(acc, op; cutoff, maxdim)
     end
     ITensorMPS.truncate!(acc; maxdim=maxdim, cutoff=cutoff)
     return acc
@@ -346,23 +345,24 @@ function _bdg_from_pairing(H0::TBHamiltonian, delta_mps::MPS;
     H0_work = H0
     if !has_aux(H0_work, :spin)
         H0_work = deepcopy(H0)
-        add_spin!(H0_work; cutoff=cutoff, maxdim=maxdim)
+        add_spin!(H0_work; maxdim=maxdim)
     end
 
     H_up, H_dn = _split_spin_channels(H0_work)
     sites = H_up.sites
     Id = MPO(sites, "Id")
-    Hkin_up = +(H_up.mpo, (-mu) * Id; maxdim=maxdim, cutoff=cutoff)
-    Hkin_dn = +(H_dn.mpo, (-mu) * Id; maxdim=maxdim, cutoff=cutoff)
-    hartree_up === nothing || (Hkin_up = +(Hkin_up, hartree_up; maxdim=maxdim, cutoff=cutoff))
-    hartree_dn === nothing || (Hkin_dn = +(Hkin_dn, hartree_dn; maxdim=maxdim, cutoff=cutoff))
+    # H − μ and its mean-field terms summed exactly, the BdG Hamiltonian truncated once at the
+    # rule of the term sums or the solver's cutoff, whichever is tighter (core/MPOTools.jl §7)
+    hcut = min(cutoff, _sum_cutoff(4 * _site_space_dim(sites)))
+    Hkin_up = _dsum(H_up.mpo, (-mu) * Id, (hartree_up === nothing ? () : (hartree_up,))...)
+    Hkin_dn = _dsum(H_dn.mpo, (-mu) * Id, (hartree_dn === nothing ? () : (hartree_dn,))...)
 
     H_pair = mps_to_diagonal_mpo(delta_mps, sites)
     spin_s = _aux_index(H0_work, :spin)
     nambu_s = nambu_index()
     Hbdg_mpo = bdg_spin_hamiltonian(Hkin_up, Hkin_dn, H_pair, spin_s, nambu_s;
-                                    cutoff=cutoff)
-    ITensorMPS.truncate!(Hbdg_mpo; maxdim=maxdim, cutoff=cutoff)
+                                    cutoff=hcut)
+    ITensorMPS.truncate!(Hbdg_mpo; maxdim=maxdim, cutoff=hcut)
 
     # Copy the spinful H0_work, not H_up: it carries spin_s, Lx and the interaction kernels.
     # (binary: the BdG sites are prepended, so an H0 in the chain layout is not kept as such)
@@ -459,14 +459,17 @@ function _triplet_equalspin_bdg(H0::TBHamiltonian, delta_up::MPS, delta_dn::MPS;
     H0_work = H0
     if !has_aux(H0_work, :spin)
         H0_work = deepcopy(H0)
-        add_spin!(H0_work; cutoff=cutoff, maxdim=maxdim)
+        add_spin!(H0_work; maxdim=maxdim)
     end
 
     H_up, H_dn = _split_spin_channels(H0_work)
     sites = H_up.sites
     Id = MPO(sites, "Id")
-    Hkin_up = +(H_up.mpo, (-mu) * Id; maxdim=maxdim, cutoff=cutoff)
-    Hkin_dn = +(H_dn.mpo, (-mu) * Id; maxdim=maxdim, cutoff=cutoff)
+    # H − μ and its mean-field terms summed exactly, the BdG Hamiltonian truncated once at the
+    # rule of the term sums or the solver's cutoff, whichever is tighter (core/MPOTools.jl §7)
+    hcut = min(cutoff, _sum_cutoff(4 * _site_space_dim(sites)))
+    Hkin_up = _dsum(H_up.mpo, (-mu) * Id)
+    Hkin_dn = _dsum(H_dn.mpo, (-mu) * Id)
 
     P_up = _pwave_bond_mpo(delta_up, sites, distance;
                                maxdim=maxdim, cutoff=cutoff)
@@ -479,16 +482,12 @@ function _triplet_equalspin_bdg(H0::TBHamiltonian, delta_up::MPS, delta_dn::MPS;
     nambu_s = nambu_index()
     # particle block Hkin, hole block −Hkin* (τ_z ⊗ Hkin for a real Hkin, as up to v0.2.0
     # for every Hkin; see _nambu_normal_block)
-    H = +(_nambu_normal_block(prepend_spin(Hkin_up, spin_s, :Pup), nambu_s, :pre; cutoff=cutoff),
-          _nambu_normal_block(prepend_spin(Hkin_dn, spin_s, :Pdn), nambu_s, :pre; cutoff=cutoff);
-          cutoff=cutoff)
-    H_tp = +(prepend_spin(P_up, spin_s, :Pup),
-             prepend_spin(P_dn, spin_s, :Pdn); cutoff=cutoff)
-    H_tm = +(prepend_spin(P_up_adj, spin_s, :Pup),
-             prepend_spin(P_dn_adj, spin_s, :Pdn); cutoff=cutoff)
-    H = +(+(H, prepend_nambu(H_tp, nambu_s, :tp); cutoff=cutoff),
-            prepend_nambu(H_tm, nambu_s, :tm); cutoff=cutoff)
-    ITensorMPS.truncate!(H; maxdim=maxdim, cutoff=cutoff)
+    H_tp = _dsum(prepend_spin(P_up, spin_s, :Pup), prepend_spin(P_dn, spin_s, :Pdn))
+    H_tm = _dsum(prepend_spin(P_up_adj, spin_s, :Pup), prepend_spin(P_dn_adj, spin_s, :Pdn))
+    H = _sum_terms(_nambu_normal_block(prepend_spin(Hkin_up, spin_s, :Pup), nambu_s, :pre),
+                   _nambu_normal_block(prepend_spin(Hkin_dn, spin_s, :Pdn), nambu_s, :pre),
+                   prepend_nambu(H_tp, nambu_s, :tp), prepend_nambu(H_tm, nambu_s, :tm);
+                   cutoff = hcut, maxdim)
 
     # Copy the spinful H0_work, not H_up: it carries spin_s, Lx and the interaction kernels.
     # (binary: the BdG sites are prepended, so an H0 in the chain layout is not kept as such)
@@ -602,9 +601,10 @@ function scf_meanfield(H0::TBHamiltonian, hartree_builder;
     best_state = nothing
 
     for iter in 1:max_scf_iter
-        Hmf_mpo = +(H0.mpo, hartree_mpo; maxdim=maxdim, cutoff=cutoff)
-        fock_mpo === nothing ||
-            (Hmf_mpo = +(Hmf_mpo, fock_mpo; maxdim=maxdim, cutoff=cutoff))
+        # the exact sum, truncated once at the rule of the term sums or the solver's cutoff,
+        # whichever is tighter (core/MPOTools.jl §7)
+        Hmf_mpo = _sum_terms(H0.mpo, hartree_mpo, (fock_mpo === nothing ? () : (fock_mpo,))...;
+                             cutoff = min(cutoff, _sum_cutoff(_site_space_dim(H0.sites))), maxdim)
         Hmf = _copy_with_mpo(H0, Hmf_mpo;
                                  scale=something(scale, 0.0), center=0.0)
         _set_purification_scale!(Hmf, density_method;
@@ -734,9 +734,10 @@ function scf_magnetic_hubbard(H0::TBHamiltonian, U::Union{Number, MPO};
             _local_hartree_from_density(rho_up, sites, U, background;
                                         maxdim=maxdim, cutoff=cutoff)
 
-        Hup = _copy_with_mpo(H0_up, +(H0_up.mpo, V_up; maxdim=maxdim, cutoff=cutoff);
+        hcut = min(cutoff, _sum_cutoff(_site_space_dim(H0_up.sites)))   # MPOTools §7
+        Hup = _copy_with_mpo(H0_up, _sum_terms(H0_up.mpo, V_up; cutoff = hcut, maxdim);
                                  scale=something(scale, 0.0), center=0.0)
-        Hdn = _copy_with_mpo(H0_dn, +(H0_dn.mpo, V_dn; maxdim=maxdim, cutoff=cutoff);
+        Hdn = _copy_with_mpo(H0_dn, _sum_terms(H0_dn.mpo, V_dn; cutoff = hcut, maxdim);
                                  scale=something(scale, 0.0), center=0.0)
         _set_purification_scale!(Hup, density_method;
                                     scale=scale,
@@ -862,7 +863,7 @@ function scf_swave_superconducting(H0::TBHamiltonian, g::Number;
                                    purif_tol::Real = 1e-6,
                                    verbose::Bool = true)
     _in_layout(H0) || _require_binary_site_order(H0, "scf_swave_superconducting")
-    H_base_up, _ = _split_spin_channels(!has_aux(H0, :spin) ? (Htmp = deepcopy(H0); add_spin!(Htmp; cutoff=cutoff, maxdim=maxdim); Htmp) : H0)
+    H_base_up, _ = _split_spin_channels(!has_aux(H0, :spin) ? (Htmp = deepcopy(H0); add_spin!(Htmp; maxdim=maxdim); Htmp) : H0)
     sites = H_base_up.sites
     delta = _in_layout(H0) ?
         _layout_pairing_profile_mps(initial_delta, H_base_up; type=ComplexF64, tol=cutoff) :
@@ -1062,7 +1063,7 @@ function scf_pwave_equalspin(H0::TBHamiltonian, V::Number;
                                 "(dx, dy) is for the anti-mirror layout"))
         _warn_linear_index_2d(H0, "scf_pwave_equalspin", distance)
     end
-    H_base_up, _ = _split_spin_channels(!has_aux(H0, :spin) ? (Htmp = deepcopy(H0); add_spin!(Htmp; cutoff=cutoff, maxdim=maxdim); Htmp) : H0)
+    H_base_up, _ = _split_spin_channels(!has_aux(H0, :spin) ? (Htmp = deepcopy(H0); add_spin!(Htmp; maxdim=maxdim); Htmp) : H0)
     sites = H_base_up.sites
     if _in_layout(H0)
         # the bonds act on the position sites: a position-only spin block
@@ -1258,9 +1259,9 @@ function _layout_pair_interaction_mpo(H::TBHamiltonian, terms; type = Float64,
                                            type, tol), H) :
             throw(ArgumentError("a pair weight is a Number, a Function of the cell label or an MPO"))
         S = axis_shift_mpo(H, d...; boundary = :open)
-        op = +(apply(S, D; maxdim, cutoff), apply(D, shift_adjoint_mpo(S); maxdim, cutoff);
-               maxdim, cutoff)
-        acc = acc === nothing ? op : +(acc, op; maxdim, cutoff)
+        op = _sum_terms(apply(S, D; maxdim, cutoff), apply(D, shift_adjoint_mpo(S); maxdim, cutoff);
+                        cutoff, maxdim)
+        acc = acc === nothing ? op : _sum_terms(acc, op; cutoff, maxdim)
     end
     ITensorMPS.truncate!(acc; maxdim, cutoff)
     return acc
@@ -1279,15 +1280,16 @@ function _layout_bdg(H0::TBHamiltonian, pair_terms; mu::Real, hartree_up = nothi
     H0_work = H0
     if !has_aux(H0_work, :spin)
         H0_work = deepcopy(H0)
-        add_spin!(H0_work; cutoff = cutoff, maxdim = maxdim)
+        add_spin!(H0_work; maxdim = maxdim)
     end
     H_up, H_dn = _split_spin_channels(H0_work)
     sites, reg = H_up.sites, getfield(H_up, :aux)
     Id = MPO(sites, "Id")
-    Hkin_up = +(H_up.mpo, (-mu) * Id; maxdim, cutoff)
-    Hkin_dn = +(H_dn.mpo, (-mu) * Id; maxdim, cutoff)
-    hartree_up === nothing || (Hkin_up = +(Hkin_up, hartree_up; maxdim, cutoff))
-    hartree_dn === nothing || (Hkin_dn = +(Hkin_dn, hartree_dn; maxdim, cutoff))
+    # H − μ and its mean-field terms summed exactly, the BdG Hamiltonian truncated once at the
+    # rule of the term sums or the solver's cutoff, whichever is tighter (core/MPOTools.jl §7)
+    hcut = min(cutoff, _sum_cutoff(4 * _site_space_dim(sites)))
+    Hkin_up = _dsum(H_up.mpo, (-mu) * Id, (hartree_up === nothing ? () : (hartree_up,))...)
+    Hkin_dn = _dsum(H_dn.mpo, (-mu) * Id, (hartree_dn === nothing ? () : (hartree_dn,))...)
 
     kw = (; fuse = _layout_fuses(H0_work), nmid = _centre_offset(H0_work))
     I2 = Matrix{Float64}(I, 2, 2)
@@ -1296,14 +1298,13 @@ function _layout_bdg(H0::TBHamiltonian, pair_terms; mu::Real, hartree_up = nothi
     spin(W, M) = first(_extend_factor(W, sites, reg, :spin, M; kw...))
     nambu(W, M) = first(_extend_factor(W, s1, r1, :nambu, M; kw...))
     normal(W) = _mpo_is_real(W) ? nambu(W, Float64[1 0; 0 -1]) :
-                +(nambu(W, Float64[1 0; 0 0]), nambu((-1) * dag(W), Float64[0 0; 0 1]); cutoff)
-    H = +(normal(spin(Hkin_up, Float64[1 0; 0 0])), normal(spin(Hkin_dn, Float64[0 0; 0 1]));
-          cutoff)
+                _dsum(nambu(W, Float64[1 0; 0 0]), nambu((-1) * dag(W), Float64[0 0; 0 1]))
     terms = [spin(W, M) for (W, M) in pair_terms(H_up)]
-    P = length(terms) == 1 ? only(terms) : foldl((a, b) -> +(a, b; cutoff), terms)
-    H = +(+(H, nambu(P, Float64[0 1; 0 0]); cutoff),                    # τ_+ ⊗ P
-          nambu(swapprime(dag(P), 0, 1), Float64[0 0; 1 0]); cutoff)    # τ_− ⊗ P†
-    ITensorMPS.truncate!(H; maxdim, cutoff)
+    P = _dsum(terms...)
+    H = _sum_terms(normal(spin(Hkin_up, Float64[1 0; 0 0])), normal(spin(Hkin_dn, Float64[0 0; 0 1])),
+                   nambu(P, Float64[0 1; 0 0]),                       # τ_+ ⊗ P
+                   nambu(swapprime(dag(P), 0, 1), Float64[0 0; 1 0]); # τ_− ⊗ P†
+                   cutoff = hcut, maxdim)
     return TBHamiltonian(H0_work; sites = s2, mpo = H, aux = r2,
                          scale = Float64(something(scale, H0.scale == 0.0 ? 0.0 : H0.scale)),
                          center = Float64(center))

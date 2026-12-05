@@ -242,7 +242,7 @@ end
 """
     tjunction_lattice_hamiltonian(Lx, Ly, L, t, t_j, t_inter;
                                    junction_site=0, coupling=nothing,
-                                   boundary=:open, cutoff=1e-8, maxdim=200)
+                                   boundary=:open, cutoff=nothing, maxdim=200)
         -> TBHamiltonian
 
 Build a triangular lattice of T/Y-junctions with `2^Lx × 2^Ly` unit cells,
@@ -275,7 +275,9 @@ where each unit cell is a T-junction with three arms of `2^L` sites.
 - `junction_site` : 0-indexed junction position within each arm (default `0`)
 - `coupling`      : custom 3×3 coupling matrix (overrides `t_j` default)
 - `boundary`      : `:open` or `:periodic` for intra-arm hopping
-- `cutoff`, `maxdim` : MPO truncation parameters
+- `cutoff`, `maxdim` : MPO truncation parameters: the parts are summed exactly and truncated
+                      once, by default at `max(1e-12/D, 1e-26)`, D = 3·2^(Lx+Ly+L) (core/
+                      MPOTools.jl §7; `1e-8` up to 0.2)
 
 In the binary layout the sublattice factor (dim 3, `aux_index(H, :sublattice)`) holds the
 TJunction index, the last site (`H.aux_side = :post`).
@@ -296,12 +298,15 @@ function tjunction_lattice_hamiltonian(Lx::Int, Ly::Int, L::Int,
                                         junction_site::Int = 0,
                                         coupling           = nothing,
                                         boundary::Symbol   = :open,
-                                        cutoff::Real       = 1e-8,
+                                        cutoff::Union{Nothing,Real} = nothing,
                                         maxdim::Int        = 200)
     Nx     = 2^Lx
     Llat   = Lx + Ly
     Nchain = 2^L
     Nlat   = 2^Llat
+    # the rule of the term sums on the whole site space (core/MPOTools.jl §7), or a given
+    # cutoff (used as given, also for the products)
+    cut = _term_cutoff(cutoff, 3 * 2.0^(Llat + L), "tjunction_lattice_hamiltonian"; keyword = "cutoff")
 
     # site indices: [iy_bits(Ly)..., ix_bits(Lx)..., chain(L)..., tj_s]
     lat_sites   = siteinds("Qubit", Llat)
@@ -311,7 +316,7 @@ function tjunction_lattice_hamiltonian(Lx::Int, Ly::Int, L::Int,
 
     I2   = Float64[1 0; 0 1]
     I3   = Matrix{Float64}(I, 3, 3)
-    apkw = (; cutoff=cutoff, maxdim=maxdim)
+    apkw = (; cutoff=cut, maxdim=maxdim)
 
     # extend MPO on chain_sites to [lat_sites..., chain_sites] via prepend
     extend_chain(m) = (for ls in reverse(lat_sites); m = prepend_op(m, ls, I2); end; m)
@@ -352,7 +357,7 @@ function tjunction_lattice_hamiltonian(Lx::Int, Ly::Int, L::Int,
         KPb = apply(extend_lat(Kb), P_end_lc; apkw...)
         H_f = t_inter        * postpend_op(KPf, tj_s, arm_dst, arm_src)
         H_b = conj(t_inter)  * postpend_op(KPb, tj_s, arm_src, arm_dst)
-        return +(H_f, H_b; cutoff=cutoff)
+        return _dsum(H_f, H_b)
     end
 
     # ── 4. Assembly ───────────────────────────────────────────────────────────
@@ -360,11 +365,10 @@ function tjunction_lattice_hamiltonian(Lx::Int, Ly::Int, L::Int,
     #   x-shift    (-1)   : arm 3 (210°) [src] → arm 1 (330°) [dst at ix-1]
     #   y-shift    (+Nx)  : arm 2 (90°)  [src] → arm 3 (210°) [dst at iy+1]
     #   diagonal (+Nx-1)  : arm 2 (90°)  [src] → arm 1 (330°) [dst at ix-1,iy+1]
-    H_total = sum_mpos((H_chain_ext, H_junc_ext,
+    H_total = _sum_terms((H_chain_ext, H_junc_ext,
                         inter_hop(K1, D1, 1, 3),
                         inter_hop(K2, D2, 3, 2),
-                        inter_hop(K3, D3, 1, 2)); cutoff=cutoff)
-    ITensorMPS.truncate!(H_total; maxdim=maxdim, cutoff=cutoff)
+                        inter_hop(K3, D3, 1, 2))...; cutoff = cut, maxdim)
 
     # ── 5. Geometry ───────────────────────────────────────────────────────────
     # ITensors column-major ordering (tj_s fastest, then chain LSB, ..., lat LSB, ...):
