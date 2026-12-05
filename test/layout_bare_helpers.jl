@@ -108,6 +108,28 @@ end
           TB._label_matrix(Zb, TB.loss_profile_mpo(Zb, f)) atol = 1e-12
 end
 
+# qtt_mpo and Exciton_Hamiltonian read their sites as label bits: on the layout's sites they
+# returned the x bits reversed (a diagonal 0, 0.2, 0.1, 0.3, … by label), with no error.
+@testset "qtt_mpo and Exciton_Hamiltonian refuse the layout's sites" begin
+    Sb = get_Hamiltonian("square_2d", 1.0; L = 4, Lx = 2, layout = :binary)
+    Sl = get_Hamiltonian("square_2d", 1.0; L = 4, Lx = 2, layout = :auto)
+    f = x -> 0.1 * x
+    @test_throws ArgumentError TB.qtt_mpo(4, 0:15, Sl.sites, f)
+    V = TB.qtt_mpo(4, 0:15, TB.position_sites(Sl), f)        # the binary frame works
+    @test TB._label_matrix(Sl, TB.to_layout(V, Sl)) ≈ Diagonal(f.(0:15)) atol = 1e-7
+    U = x -> 1.0 + 0.5 * x
+    @test_throws ArgumentError TB.Exciton_Hamiltonian(Sl, Sl, U)
+    @test_throws ArgumentError TB.Exciton_Hamiltonian(Sb, Sl, U; on_site = f)
+    # binary sectors and 1D chain-layout sectors (the binary order) are taken as before
+    # (two sectors built separately: the register interleaves their sites)
+    Sv = get_Hamiltonian("square_2d", 1.0; L = 4, Lx = 2, layout = :binary)
+    @test TB.Exciton_Hamiltonian(Sb, Sv, U) isa MPO
+    Cc = get_Hamiltonian("chain_1d", 1.0; L = 3, layout = :auto)
+    Cv = get_Hamiltonian("chain_1d", 1.0; L = 3, layout = :auto)
+    @test TB.site_layout(Cc) isa TB.ChainLayout
+    @test TB.Exciton_Hamiltonian(Cc, Cv, U; on_site = f) isa MPO
+end
+
 end # testset
 
 end # module LayoutBareHelperTests

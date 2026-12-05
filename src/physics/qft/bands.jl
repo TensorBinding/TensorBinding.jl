@@ -517,11 +517,14 @@ result is the spectral density per unit rescaled energy `(ω − H.center)/H.sca
 `1/π`, so each momentum state integrates to `1/π`; multiply by `π/H.scale` for physical
 units.
 
-!!! warning "2D bands"
-    In 2D (`D = 2`) the momenta are not those of a 2D Fourier transform: one QFT runs over
-    the linear index `n = ix + iy·2^Lx`, which mixes kx and ky (see the low-level method).
-    The `kpath` labels are therefore not the high-symmetry points they name. 1D is not
-    affected.
+!!! warning "2D bands in the binary order"
+    On a 2D Hamiltonian in the binary order (`layout = :binary`) the momenta are not those
+    of a 2D Fourier transform: one QFT runs over the linear index `n = ix + iy·2^Lx`, which
+    mixes kx and ky (see the low-level method), and the `kpath` labels are not the
+    high-symmetry points they name. In the anti-mirror layout, the default of the 2D
+    builders since 0.3, the transform is `QFT_y ⊗ QFT_x` and the momenta are the true
+    `(k_x, k_y)` (`D` must be 2 there, and the mask projection `sublattice = true` is
+    refused). 1D is not affected.
 """
 function get_bands(H::TBHamiltonian, Ncheb::Int, D::Int, ω_phys_vals;
                           kpath             = nothing,

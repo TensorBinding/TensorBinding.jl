@@ -165,9 +165,9 @@ H_v = get_Hamiltonian("chain_1d", t; L=L)
 H_exc = Exciton_Hamiltonian(H_c, H_v, x -> U;
                              on_site = x -> -V0 * exp(-((x - N/2)^2) / (2σ^2)))
 
-# 2D square lattice
-H_c = get_Hamiltonian("square_2d", t; L=Lx+Ly, Lx=Lx, Ly=Ly)
-H_v = get_Hamiltonian("square_2d", t; L=Lx+Ly, Lx=Lx, Ly=Ly)
+# 2D square lattice: the sectors in the binary order (the two-particle register is binary)
+H_c = get_Hamiltonian("square_2d", t; L=Lx+Ly, Lx=Lx, Ly=Ly, layout=:binary)
+H_v = get_Hamiltonian("square_2d", t; L=Lx+Ly, Lx=Lx, Ly=Ly, layout=:binary)
 H_exc = Exciton_Hamiltonian(H_c, H_v, Ufunc; on_site = x -> dot_potential(x))
 ```
 """
@@ -179,6 +179,10 @@ function Exciton_Hamiltonian(H_c::TBHamiltonian, H_v::TBHamiltonian, Ufunc;
                               cutoff               = 1e-8,
                               maxdim               = 200)
     @assert H_c.L == H_v.L "Electron and hole sectors must have the same system size"
+    # the interaction and the confinement are built on the sectors' sites read as label
+    # bits: a layout that permutes them is refused (every binary-order input as before)
+    _require_binary_site_order(H_c, "Exciton_Hamiltonian")
+    _require_binary_site_order(H_v, "Exciton_Hamiltonian")
 
     mpo_c = H_c.mpo
     mpo_v = H_v.mpo

@@ -631,12 +631,12 @@ is the sum of the results for the two spin sectors
 - `qft_tol`     : truncation tolerance inside `conjugate_by_qft`. Default `1e-9`.
 - `qft_maxdim`  : max bond dimension inside `conjugate_by_qft`. Default `100`.
 
-!!! warning "2D momenta"
-    The diagonal is taken after one QFT over the linear index `n = ix + iy·2^Lx`, as in
-    [`get_bands`](@ref), so on a 2D lattice it is not `χ₀(kx, ky, ω)`: kx and ky are mixed,
-    with a shear. The same holds for `get_bubble_diag_cheb2d_svd` and
-    `get_bubble_diag_cheb2d_tucker`. 1D is not affected. In the anti-mirror layout
-    (`to_layout(H, :auto)`) the transform is `QFT_y ⊗ QFT_x`: the diagonal is
+!!! warning "2D momenta in the binary order"
+    On a 2D lattice in the binary order the diagonal is taken after one QFT over the linear
+    index `n = ix + iy·2^Lx`, as in [`get_bands`](@ref), so it is not `χ₀(kx, ky, ω)`: kx
+    and ky are mixed, with a shear. The same holds for `get_bubble_diag_cheb2d_svd` and
+    `get_bubble_diag_cheb2d_tucker`. 1D is not affected. In the anti-mirror layout (the
+    default of the 2D builders since 0.3, or `to_layout(H, :auto)`) the transform is `QFT_y ⊗ QFT_x`: the diagonal is
     `χ₀(kx, ky, ω)`, read densely at `k = kx + ky·2^Lx` with `layout_kspace_vector(H1, ψ)`.
 """
 function get_bubble_diag_cheb2d(H1::TBHamiltonian, H2::TBHamiltonian,

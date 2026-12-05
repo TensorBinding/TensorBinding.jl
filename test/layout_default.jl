@@ -74,7 +74,9 @@ end
     ]
 
     @testset "get_Hamiltonian(\"$g\"; $(Base.structdiff(kw, (; rs = 0))))" for (g, p, kw, lay, tol) in cases
-        seedall(7); Hk = get_Hamiltonian(g, p; kw..., layout = :binary)
+        # an explicit `layout = :binary` wins over the :auto default (the multi-atom lattices
+        # ignored it after the flip: _build_sublattice called its builder at the default)
+        seedall(7); Hk = with_default(() -> get_Hamiltonian(g, p; kw..., layout = :binary), :auto)
         seedall(7); Hb = with_default(() -> get_Hamiltonian(g, p; kw...), :binary)
         # the binary default is the explicit binary build, bit for bit
         @test site_layout(Hb) isa BinaryLayout
@@ -89,6 +91,18 @@ end
         else
             @test relerr(labmat(Ha), labmat(Hb)) <= tol
         end
+    end
+
+    # The same with ref_sites, which the projected spaces reject: the explicit binary build at
+    # the :auto default is the binary build on those sites.
+    @testset "layout = :binary with ref_sites at the :auto default: $g" for (g, p, kw, lay, tol) in cases
+        g in ("fibonacci", "metallic_mean", "kbonacci") && continue
+        rs = siteinds("Qubit", kw.L)
+        seedall(7); Hk = with_default(() -> get_Hamiltonian(g, p; kw..., layout = :binary, ref_sites = rs), :auto)
+        seedall(7); Hb = with_default(() -> get_Hamiltonian(g, p; kw..., ref_sites = rs), :binary)
+        @test site_layout(Hk) isa BinaryLayout
+        @test Hk.sites == Hb.sites && same_mpo(Hk.mpo, Hb.mpo)
+        @test all(s -> s in Hk.sites, rs)
     end
 
     # The presets whose builders compress the exact automaton (plane-wave fields): in another
@@ -112,6 +126,17 @@ end
         seedall(9); Ht = get_Hamiltonian(g, p; L, Lx, layout = :auto, tol = 1e-4)
         @test maxlinkdim(Ht.mpo) <= maxlinkdim(Ha.mpo)
         @test relerr(labmat(Ht), Me) <= 1e-1
+        # a `cutoff` in the params is the builder's, in the layout too (it was overwritten by
+        # the default there): a looser one compresses further, `nothing` keeps it exact
+        pn = p isa NamedTuple ? p : (; t = p)
+        seedall(9); Hbc = get_Hamiltonian(g, merge(pn, (; cutoff = 1e-4)); L, Lx, layout = :binary)
+        seedall(9); Hac = get_Hamiltonian(g, merge(pn, (; cutoff = 1e-4)); L, Lx, layout = :auto)
+        @test maxlinkdim(Hac.mpo) < maxlinkdim(Ha.mpo)
+        @test relerr(labmat(Hac), Me) <= 2 * relerr(labmat(Hbc), Me) + 1e-12
+        @test relerr(labmat(Hac), Me) > 10 * ea            # not the default compression
+        seedall(9); Han = get_Hamiltonian(g, merge(pn, (; cutoff = nothing)); L, Lx, layout = :auto)
+        @test relerr(labmat(Han), Me) <= 1e-12
+        @test maxlinkdim(Han.mpo) >= maxlinkdim(Ha.mpo)
     end
 
     @testset "explicit layouts still error where a model has none" begin

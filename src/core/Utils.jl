@@ -1601,6 +1601,7 @@ See also `get_diagonal_mpo` (also in core/Utils.jl) for a simpler 1-based-index 
 function qtt_mpo(L, xvals, sites, func;
                  tol_quantics::Real    = 1e-8,
                  maxbonddim_quantics::Int = 50)
+    _require_label_sites(sites, "qtt_mpo")
     qtt = QuanticsTCI.quanticscrossinterpolate(ComplexF64, func, xvals;
               tolerance=tol_quantics, maxbonddim=maxbonddim_quantics)[1]
     tt  = TCI.tensortrain(qtt.tci)

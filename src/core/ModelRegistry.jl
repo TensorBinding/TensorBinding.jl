@@ -232,8 +232,10 @@ function _build_sublattice(entry::ModelEntry, params, L;
     cut  = tol === nothing ? nothing :
            _mpo_cutoff(tol, entry.n_sub * 2.0^max(Lx, Ly), "get_Hamiltonian")   # 2D: the longer side (_cutoff_dim)
 
+    # the binary build whatever the default layout (get_Hamiltonian builds the other
+    # layouts through _build_sublattice_native or to_layout)
     H  = getfield(@__MODULE__, entry.builder)(Lx, Ly, args...; cutoff=cut,
-                                               maxdim=maxdim)
+                                               maxdim=maxdim, layout=:binary)
     rs = getfield(@__MODULE__, entry.positions)(Lx, Ly)
     H.geometry = let m = rs; i -> m[i, :]; end
 

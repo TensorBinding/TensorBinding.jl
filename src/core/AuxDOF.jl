@@ -289,13 +289,16 @@ end
 # ============================================================
 
 """
-    add_spin!(H; cutoff=nothing, maxdim=200, position=:pre) -> H
+    add_spin!(H; cutoff=nothing, maxdim=200, position=nothing) -> H
 
 Extend `H` to a spin-½ degenerate system by adding a spin-½ index in front of
 (`position=:pre`) or behind (`position=:post`) the existing sites.
 The resulting Hamiltonian is `I_spin ⊗ H` (both spin sectors identical).
-In the chain layout (`site_layout(H) == ChainLayout()`) the auxiliary sites follow the
-position bits: `position` defaults to `:post` there, and `:pre` is an error.
+`position = nothing` is `:pre` in the binary order, as in v0.2. In the chain layout
+(`site_layout(H) == ChainLayout()`, the default of 1D builds since 0.3) the auxiliary
+sites follow the position bits: `position` defaults to `:post` there, and `:pre` is an
+error. In the anti-mirror layout the spin site goes to the centre of the chain, and any
+`position` is an error.
 
 `cutoff` is the relative cutoff of the final truncation, by default `min(1e-8, 0.1/D)`, D
 the dimension of the new site space (`1e-8` up to D = 2^23; see "Large systems" in

@@ -118,12 +118,13 @@ qpi   = get_qpi(H, 80, ωlist; V=2.0, window_fraction=0.8)
 [`get_ldos_from_mun`](@ref)): per unit rescaled energy `(ω − H.center)/H.scale` and
 times `1/π`; multiply by `π/H.scale` for physical units.
 
-!!! warning "2D maps"
-    As in [`get_bands`](@ref), the momenta come from one QFT over the linear index
-    `n = ix + iy·2^Lx`, not from a QFT along x times one along y, so the reshape above does
-    not give a `(kx, ky)` map: a modulation along x shows up along y, with a shear, and for
-    `Lx ≠ Ly` the map is scrambled. 1D is not affected. In the anti-mirror layout
-    (`to_layout(H, :auto)`, or `layout = :auto` at the build) the transform is
+!!! warning "2D maps in the binary order"
+    As in [`get_bands`](@ref): on a 2D Hamiltonian in the binary order the momenta come
+    from one QFT over the linear index `n = ix + iy·2^Lx`, not from a QFT along x times one
+    along y, so the reshape above does not give a `(kx, ky)` map: a modulation along x
+    shows up along y, with a shear, and for `Lx ≠ Ly` the map is scrambled. 1D is not
+    affected. In the anti-mirror layout (the default of the 2D builders since 0.3, or
+    `to_layout(H, :auto)`) the transform is
     `QFT_y ⊗ QFT_x`: column `k + 1` is the true momentum `k = k_x + k_y·2^Lx`, and
     `reshape(qpi[1, :], 2^Lx, 2^Ly)` is the `(k_x, k_y)` map.
 """

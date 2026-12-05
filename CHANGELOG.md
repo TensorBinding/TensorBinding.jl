@@ -56,17 +56,23 @@ bonds small, and the auxiliary factors live in a register. This is a breaking re
     multi-atom lattices) and on a Hamiltonian without a geometry.
   - Spinless `add_superconductivity!` needs `pairing = :px`, `:py` or `:px_ipy`.
   - The non-Hermitian directional hops need `axis = :x` or `:y`.
-  - `add_interaction!` and `get_scf` with `interaction = :distance`, and the p-wave SCF,
-    take a displacement `distance = (dx, dy)`; an integer distance along the linear index
-    is refused.
+  - `get_scf` with `interaction = :distance`, and the p-wave SCF, take a displacement
+    `distance = (dx, dy)`; an integer distance along the linear index is refused.
 - **Other errors at the 2D default:** `exciton_hamiltonian(H_c, H_v, U)` on sectors in the
   anti-mirror layout (build them with `layout = :binary`); a term built on `ref_sites`
   added to `H.mpo` (the layout's sites are tagged twins of `ref_sites`; the error comes
   from ITensorMPS); `TBHamiltonian(H; sites = …)` without `aux` or `layout`;
   `chern_marker` with a spin, Nambu or layer factor (in the binary order a sublattice plus
-  a spin factor gives a `DimensionMismatch`).
+  a spin factor gives a `DimensionMismatch`); the mask projection `sublattice = true` of
+  `get_bands` and `get_bands_gpu`, for 2D models without a sublattice factor (`"hex_2d"`,
+  the stacked honeycomb builders without `sublattice = true`: build with `layout =
+  :binary`); `Exciton_Hamiltonian` and `qtt_mpo` on the sites of such a Hamiltonian. A few
+  functions need a position-only Hamiltonian in the anti-mirror layout (listed on the Site
+  Layouts page).
 - **`show`** names the layout only where it is not the default one: a default build prints
-  as in 0.2, and a binary build ends in `| layout: binary`.
+  as in 0.2, and a Hamiltonian in the binary order ends in `| layout: binary`, including
+  those that have no other layout (the T-junction builders, the BdG Hamiltonian of
+  `get_scf(…, :swave)`, a `TBHamiltonian(; …)` built by hand).
 - **The 0.1 names are gone** (see **Removed**).
 
 ### Added
@@ -163,7 +169,8 @@ bonds small, and the auxiliary factors live in a register. This is a breaking re
   `:chain`; a wrong `layout` fails before the build. The presets whose builders compress the
   exact automaton (`"chern8"`, `"qc2dsquare"`: plane-wave fields) are built exact for
   another layout, converted exactly and compressed there once, at the cutoff the binary
-  build ends at (the builder's default, or a looser `tol`): a conversion of the compressed
+  build ends at (the builder's default or a `cutoff` given in `params`, `nothing` keeping
+  it exact, or a looser `tol`): a conversion of the compressed
   binary build kept its truncation noise, about twice the bonds at 2^10 × 2^10. The model
   mutators work in the anti-mirror layout: `add_onsite!`, `add_spin!` and
   `add_superconductivity!` (the new
@@ -206,7 +213,8 @@ bonds small, and the auxiliary factors live in a register. This is a breaking re
   `get_mpo`, `get_diagonal_mpo`, `shift_mpo`, `shift_pair_mpos`, `binary_to_MPS`,
   `eval_mps`, `basis_amplitude`, `compute_basis_overlaps`, `get_matrix`, `hopping2MPO`,
   `pairing2MPO`, `pairingNNN`, `bond_current_x`, `matrix_checker`, `mpsexciton`,
-  `qtci_matrix_to_MPO`, `monolayer_hamiltonian`, `initial_guess_Neel_up`/`_dn`, the low-level
+  `qtci_matrix_to_MPO`, `qtt_mpo`, `monolayer_hamiltonian`, `initial_guess_Neel_up`/`_dn`,
+  `Exciton_Hamiltonian` (its sectors' sites), the low-level
   `get_bands`, the GPU trajectories `get_nh_density_trajectory_gpu` and
   `get_state_amplitude_trajectory_gpu`) refuse tagged sites with an `ArgumentError` naming
   that route, instead of reading the layout's x bits backwards. So do `ref_sites` of a
@@ -366,9 +374,13 @@ Each old spelling warns once per name and session (a `@warn`; under
 ### Changed results
 
 - **The default layout** (`:auto`; see **Upgrading from 0.2**). At the default the
-  operators are those of the binary order in another site order (exact conversions, or
-  native builds equal to them to 1e-14), and results read by label agree up to truncation.
-  These move:
+  operators are those of the binary order in another site order (native builds equal to
+  them to 1e-14, or conversions exact up to the swap cutoff, 1e-16 in relative weight),
+  and results read by label agree up to truncation. These move:
+  - **Terms below the swap cutoff:** a converted model loses a term whose relative weight
+    is below 1e-16, which the binary build keeps: `"chernhex"` with `t2 = 1e-8` at 16×16
+    loses its NNN term (`t2 = 1e-7` survives). The multi-atom lattices, built natively,
+    are not converted.
   - **2D momenta:** `get_bands`, `get_qpi`, `get_bands_gpu`, `get_scf_bands_gpu`, the χ(q)
     of `get_rpa_susceptibility_wynn` and the k-space diagonals of the cheb2d bubbles use
     the per-axis transform `QFT_y ⊗ QFT_x` at the true `(k_x, k_y)`; the binary order
@@ -378,11 +390,13 @@ Each old spelling warns once per name and session (a `@warn`; under
     wraps each axis into a torus, where the binary path ignores the keyword and stays open
     (0.13 relative). The Rashba term is 2D and open by default (0.16 relative; see
     **Upgrading from 0.2**).
-  - **The lazily estimated KPM window:** with `scale = 0` (the state after any mutator)
-    DMRG estimates the spectral bounds, and its result depends on the site order at the
-    1e-3 level (honeycomb 32×32: 3.4583 against 3.4541 in the binary order; a spinful
-    chain at L = 10: 2.3618 against 2.3612). KPM outputs are per unit rescaled energy, so
-    every KPM result of such a Hamiltonian moves at that level, in 1D too. A given `scale`
+  - **The lazily estimated KPM window:** with `scale = 0` (the state after any mutator,
+    and of every stacked or twisted build) DMRG estimates the spectral bounds, and its
+    result depends on the site order at the 1e-3 level (honeycomb 32×32: 3.4583 against
+    3.4541 in the binary order; a spinful chain at L = 10: 2.3618 against 2.3612). KPM
+    outputs are per unit rescaled energy, so every KPM result of such a Hamiltonian moves
+    at that level, in 1D too. `scale = :dmrg` at the build moves likewise (kagome 8×8:
+    3.25294 against 3.25286), `scale = :small` by a few ulp. A given number for `scale`
     gives the same window in every layout.
   - **Stochastic probes:** `get_dos_stochastic` on a spinful 1D chain draws its probes in
     the chain order, another draw for the same seed (0.08 at 4 samples). The 2D layout path

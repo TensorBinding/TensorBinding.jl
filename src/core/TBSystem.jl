@@ -815,13 +815,17 @@ function get_Hamiltonian(geometry::String, params;
                             "records no Lx, so the axes are unknown; build with layout = :binary"))
     exact || return to_layout(H, target; maxdim)
     # one compression of the exact operator, at the cutoff the binary build ends at: the
-    # builder's default, or a looser `tol` (the binary build truncates at both in turn)
+    # builder's `cutoff` (a value in `params` or `mparams` as given, `nothing` exact; else
+    # the size-aware default), or a looser `tol` (the binary build truncates at both in turn)
     Lx = get(kwargs, :Lx, L ÷ 2)
     D = 2.0^max(Lx, get(kwargs, :Ly, L - Lx))
-    cut = _default_mpo_cutoff(D)
-    tol === nothing || (cut = max(cut, _mpo_cutoff(tol, D, "get_Hamiltonian")))
+    pp = _preset_params(entry.name, params, kwargs)
+    cut = haskey(pp, :cutoff) ? pp[:cutoff] : _default_mpo_cutoff(D)
+    tol === nothing ||
+        (cut = max(something(cut, 0.0), _mpo_cutoff(tol, D, "get_Hamiltonian")))
     Hl = to_layout(H, target)
-    ITensorMPS.truncate!(Hl.mpo; cutoff = cut, (maxdim === nothing ? (;) : (; maxdim))...)
+    trunc = (cut === nothing ? (;) : (; cutoff = cut), maxdim === nothing ? (;) : (; maxdim))
+    isempty(merge(trunc...)) || ITensorMPS.truncate!(Hl.mpo; merge(trunc...)...)
     return Hl
 end
 
