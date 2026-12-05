@@ -299,8 +299,8 @@ function metallic_mean_hamiltonian(
 
     sites = siteinds("Qudit", L; dim=m + 1)
     # the rule of the term sums on the ambient site space (core/MPOTools.jl §7), or a given
-    # cutoff (used as given): a fixed relative cutoff on these 2^L-dimensional spaces lost the
-    # deep-carry bonds at large L (Fibonacci through get_Hamiltonian, 1e-8: from L = 27)
+    # cutoff (used as given): a fixed relative cutoff on these (m+1)^L-dimensional spaces lost
+    # the deep-carry bonds at large L (m = 2 through get_Hamiltonian, 1e-8: from L = 20)
     cutoff = _term_cutoff(cutoff, _site_space_dim(sites), "metallic_mean_hamiltonian"; keyword = "cutoff")
     word_mps = _metallic_mean_automaton_mps(m, sites; A, B)
     valid_mps = _metallic_mean_automaton_mps(m, sites; A=1.0, B=1.0)

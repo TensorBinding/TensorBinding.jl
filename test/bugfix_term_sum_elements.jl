@@ -178,14 +178,18 @@ block(H, A, x, y, dx, dy, Nx) = [el(H, lin(x, y, Nx), a, lin(x + dx, y + dy, Nx)
     end
 
     # The projected spaces keep their deep-carry bonds and their wrap (through get_Hamiltonian
-    # the fixed 1e-8 lost them from L = 27; the on-site model's wrap was non-Hermitian from 24).
-    @testset "a Fibonacci chain at L = 30 keeps its deepest bond and its wrap" begin
-        H = get_Hamiltonian("fibonacci", (A = 1.0, B = 0.6); L = 30)
+    # the fixed 1e-8 lost them: Fibonacci from L = 27, its on-site model's wrap non-Hermitian
+    # from 24; the metallic mean m = 2 from L = 20; the Tribonacci chain from L = 26).
+    @testset "a projected chain keeps its deepest bond and its wrap ($g, L = $L)" for (g, p, L, kw) in (
+            ("fibonacci", (A = 1.0, B = 0.6), 30, (;)),
+            ("metallic_mean", (A = 1.0, B = 0.6), 26, (; m = 2)),
+            ("kbonacci", (A = 1.0, B = 0.6, C = 0.8), 42, (; k = 3)))
+        H = get_Hamiltonian(g, p; L, kw...)
         sp = H.position_space
         ψ(n) = TB.physical_site_state(sp, H, n + 1)                 # the 0-based physical site n
         pel(m, n) = inner(ψ(m)', H.mpo, ψ(n))
         firstdigit(p) = argmax(vec(sum(abs, Array(p[1], siteind(p, 1), linkind(p, 1)); dims = 2)))
-        lo, hi = 1, H.N                                              # the first site with a leading 1
+        lo, hi = 1, H.N                                              # the first site with a leading digit
         while lo < hi
             mid = (lo + hi) ÷ 2
             firstdigit(ψ(mid - 1)) > 1 ? (hi = mid) : (lo = mid + 1)
@@ -193,7 +197,7 @@ block(H, A, x, y, dx, dy, Nx) = [el(H, lin(x, y, Nx), a, lin(x + dx, y + dy, Nx)
         w, N = lo - 1, H.N
         for (m, n) in ((w, w - 1), (0, N - 1))
             x = pel(m, n)
-            @test abs(x) > 0.5                                       # A = 1 or B = 0.6
+            @test abs(x) > 0.5                                       # one of the hops, all ≥ 0.6
             @test x ≈ conj(pel(n, m)) atol = 1e-9
         end
     end
@@ -206,6 +210,51 @@ block(H, A, x, y, dx, dy, Nx) = [el(H, lin(x, y, Nx), a, lin(x + dx, y + dy, Nx)
         m = 2^(L - 1)
         @test real(inner(TB.binary_to_MPS(m, L, s)', K, TB.binary_to_MPS(m - 1, L, s))) ≈ 1.0 rtol = 1e-9
         @test real(inner(TB.binary_to_MPS(m - 1, L, s)', K, TB.binary_to_MPS(m, L, s))) ≈ 1.0 rtol = 1e-9
+    end
+
+    # The loops build their kernels at the tighter of the solver's cutoff and the rule: at the
+    # solver's 1e-8 the bonds across the middle survive at L = 28, without a warning.
+    @testset "the loops' kernels at the solver's cutoff, L = 28" begin
+        L = 28; s = siteinds("Qubit", L); m = 2^(L - 1)
+        bits(n) = [((n >> (L - i)) & 1) + 1 for i in 1:L]
+        function mel(W, sites, r, c)
+            T = ITensor(1.0)
+            for i in eachindex(sites); T *= W[i] * onehot(sites[i]' => r[i]) * onehot(sites[i] => c[i]); end
+            return scalar(T)
+        end
+        # the binary Hartree builder
+        V = (@test_logs min_level = Logging.Warn TB.pair_distance_hartree_builder(L, s, [1 => 1.0, 3 => 0.5]; cutoff = 1e-8)).interaction_op
+        @test real(mel(V, s, bits(m), bits(m - 1))) ≈ 1.0 rtol = 1e-9
+        @test real(mel(V, s, bits(m - 2), bits(m + 1))) ≈ 0.5 rtol = 1e-9
+        # the binary triplet BdG: p-wave pairing 0.2 across the middle, sites (Nambu, spin, x)
+        H0 = get_Hamiltonian("chain_1d", 1.0; L, layout = :binary)
+        du = TB._pairing_profile_mps(0.2, L, H0.sites); dd = TB._pairing_profile_mps(0.1, L, H0.sites)
+        Hb = @test_logs min_level = Logging.Warn TB._triplet_equalspin_bdg(H0, du, dd; distance = 1, cutoff = 1e-8)
+        @test mel(Hb.mpo, Hb.sites, [1; 1; bits(m - 1)], [2; 1; bits(m)]) ≈ 0.2 atol = 1e-9
+        @test mel(Hb.mpo, Hb.sites, [1; 1; bits(m)], [2; 1; bits(m - 1)]) ≈ -0.2 atol = 1e-9
+        # the anti-mirror CDW builder on 2^27 × 2
+        Ha = get_Hamiltonian("square_2d", 1.0; L, Lx = L - 1, layout = :antimirror)
+        b = @test_logs min_level = Logging.Warn TB._make_cdw_builder(Ha, 1.0; interaction = :distance,
+                background = 0.5, distance = (1, 0), maxdim = 100, cutoff = 1e-8, tol = 1e-8)
+        mx = 2^(L - 2)
+        @test real(TB.layout_element(Ha, b.op, (mx,), (mx - 1,))) ≈ 1.0 rtol = 1e-9
+    end
+
+    # The twisted builders' `cutoff` reaches the couplings (up to 0.2 hopping2MPO truncated
+    # them at its own cutoff whatever the builder's said).
+    @testset "a twisted cutoff reaches the couplings" begin
+        Lx = Ly = 4; N = 2^(Lx + Ly); ti, al = 0.3, 1 / 16
+        r1 = TB.lattice_positions(:square, Lx, Ly; angle_deg = 0.0)
+        r2 = TB.lattice_positions(:square, Lx, Ly; angle_deg = 5.0)
+        V = [ti * exp(-al * norm(r1[i, :] - r2[j, :])) for i in 1:N, j in 1:N]
+        function err(; kw...)
+            A = TB._mpo_dense_matrix(TB.twisted_bilayer_hamiltonian(:square, Lx, Ly, 5.0; layout = :binary, kw...).mpo)
+            b = A[1:N, (N + 1):2N]
+            return min(maximum(abs, b - V), maximum(abs, b - V'))
+        end
+        e8, e12 = err(), err(; cutoff = 1e-12)
+        @test e12 < e8 / 10
+        @test e12 < 1e-4
     end
 end
 

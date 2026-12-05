@@ -279,8 +279,9 @@ bonds small, and the auxiliary factors live in a register. This is a breaking re
 - **`hopping2MPO(…; cutoff)`**: the cutoff of the final truncation of the QTCI train
   (default `nothing`, the size-aware `min(1e-8, 0.1/N)` as before). That truncation, not
   `tol`, usually limits a dense `f`: the twisted-bilayer coupling at `tol = 1e-6` is 1.5e-6
-  accurate before it and 2e-3 after it. The twisted builders pass their `cutoff` to it when
-  it is tighter (see **Changed results**).
+  accurate before it and 2e-3 after it. A given value is used as given and warns above
+  `0.3/N`. The twisted builders pass their `cutoff` to it when it is tighter (see
+  **Changed results**).
 
 ### Changed
 
@@ -489,8 +490,9 @@ Each old spelling warns once per name and session (a `@warn`; under
     0.2; a given value is used as given): exact parts, one truncation, the same bond
     dimensions, elements to 1e-14 (1e-13 before). The weak junction of
     `tjunction_lattice_hamiltonian` survives: at `t_j = 0.02` on 2^4 cells of 2^16 sites its
-    couplings came out at 1e-20 (three decoupled arms). `monolayer_hamiltonian` and
-    `interlayer_mpo` default to `cutoff = nothing`, the rule (`1e-8` up to 0.2).
+    couplings came out at 1e-20 (three decoupled arms). `interlayer_mpo` defaults to
+    `cutoff = nothing`, the rule, and `monolayer_hamiltonian` to `cutoff = nothing`, the
+    exact automaton untruncated (both `1e-8` up to 0.2).
   - **The projected position spaces** (`fibonacci_hamiltonian`, `metallic_mean_hamiltonian`,
     `kbonacci_hamiltonian`) default to `cutoff = nothing`, the rule on their ambient site
     space, for their sums, products and final truncation, and `get_Hamiltonian` passes its
@@ -500,16 +502,19 @@ Each old spelling warns once per name and session (a `@warn`; under
     non-Hermitian from L = 24; the builders' `1e-12` lost them from L = 37–40, the
     metallic-mean chains from L = 20 (`get_Hamiltonian`) and 26 (builder), the k-bonacci
     chains from L = 26–30 and 42. Now exact (checked to L = 60, 26 and 42) at the same bond
-    dimensions, and Hermitian to 1e-14 (6e-6 before).
+    dimensions, and Hermitian to 1e-14 (6e-6 before) (k-bonacci through `get_Hamiltonian`:
+    k ≤ 4).
   - **The twisted builders** keep `cutoff = 1e-8` and sum exactly at it. Their accuracy is
     set by the truncation of the couplings inside `hopping2MPO` (1.5e-6 at `tol = 1e-6`
     before it, 2e-3 after it), which ignored the builders' `tol` and `cutoff` up to 0.2:
     the couplings now take `cutoff` when it is tighter than `hopping2MPO`'s own (the default
-    is unchanged), and the docstring gives the trade-off (square bilayer at 2^5 × 2^5: 1e-8,
-    χ 49 and 2.5e-3 on the worst coupling; 1e-10, χ 87 and 4e-4; 1e-12, χ 129 and 2e-5).
-    The rule is not their default: it keeps the truncation noise of the couplings (about
-    four times the bonds for the same error). The exact sums move their results: at
-    2^5 × 2^5 χ 44 → 49 and the worst coupling 4.1e-3 → 2.6e-3 off.
+    is unchanged), and the docstring gives the trade-off (square bilayer at 2^5 × 2^5,
+    `t_inter = 0.3`: 1e-8, χ 49 and 2.55e-3 on the worst coupling; 1e-10, χ 87 and 4.3e-4;
+    1e-12, χ 129 and 2.2e-5; 1e-14, χ 162 and 1.6e-6, the QTCI limit at `tol = 1e-6`). The
+    rule is not their default: it would build the couplings down to the QTCI tolerance at
+    about 3.5 times the bonds. `tol` sets the couplings' Hermiticity (about 8.5e-7 at `1e-6`).
+    The exact sums move their results: at 2^5 × 2^5 χ 44 → 49 and the worst coupling
+    4.1e-3 → 2.55e-3 off.
   - **Kept:** the QTCI tolerances and the final truncation of `hopping2MPO` and of the
     `"custom"`/`"haldane"` builds (a numerically compressed term keeps its builder's
     accuracy).
@@ -517,7 +522,10 @@ Each old spelling warns once per name and session (a `@warn`; under
   - Test `test/bugfix_term_sum_elements.jl`: a given `tol` or `cutoff` warns on the whole
     site space, adder by adder and builder by builder, in both layouts (L = 8, Lx = 4,
     `tol = 0.003`); the T-junction lattice's weak junction; the SCF Hamiltonian equals
-    H0 + Hartree on the 2^10 chain; the Fibonacci chain's deepest bond and wrap at L = 30;
+    H0 + Hartree on the 2^10 chain; the deepest bond and the wrap of the Fibonacci (L = 30),
+    metallic-mean (m = 2, L = 26) and Tribonacci (L = 42) chains; the loops' kernels at the
+    solver's `cutoff = 1e-8` (Hartree builder, triplet BdG at L = 28, the anti-mirror CDW
+    builder on 2^27 × 2); a twisted `cutoff` reaching the couplings;
     the pair-distance kernel across the middle at L = 28.
   - **Golden data regenerated** (spliced as above): lattice (binary) the six
     `intrachain_hopping_Lx2_Ly1_*`/`kineticintra2DNN*_Lx2_Ly1_*` cases (minimal bonds, values

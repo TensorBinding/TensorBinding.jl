@@ -606,8 +606,9 @@ Projected position spaces (quasicrystals; `H.N` counts the admissible sites only
 | `"kbonacci"`      | `(A, B, C, …[, t, onsite])` or `(values=(a_1, …, a_k)[, t, onsite])` | `k` (required; `k=3` Tribonacci), `model`, `boundary`, `padding` |
 
 These call [`fibonacci_hamiltonian`](@ref), [`metallic_mean_hamiltonian`](@ref) and
-[`kbonacci_hamiltonian`](@ref) with `cutoff=tol` (`1e-8` by default, as up to v0.2.0) and
-`maxdim=maxdim`; they reject `ref_sites`.
+[`kbonacci_hamiltonian`](@ref) with `cutoff=tol` (by default their own, the rule of the term
+sums on the ambient site space; `1e-8` up to 0.2) and `maxdim=maxdim`; they reject
+`ref_sites`.
 
 Preset models (routed through [`build_hamiltonian`](@ref) and `MODEL_REGISTRY`)
 -------------------------------------------------------------------------------
@@ -674,8 +675,9 @@ Common keyword arguments
                 `maxdim`). For `"custom"` and `"haldane"` the default is
                 `min(1e-8, 0.1/D)`, D the dimension of the site space (see "Large systems"
                 below), and a given `tol` is also the QTCI tolerance (default `1e-8`); the
-                projected spaces take the rule of the term sums on their ambient `2^L` space
-                (`1e-8` up to 0.2, which cut their deep bonds from L ≈ 24–27)
+                projected spaces take the rule of the term sums on their ambient site space
+                (`2^L`, `(m+1)^L` for the metallic means; `1e-8` up to 0.2, which cut their
+                deep bonds from L ≈ 24–27)
 - `maxdim`    : maximum MPO bond dimension of a truncated MPO. By default (`nothing`)
                 15 for the models built with a truncation; the exact automata are
                 truncated only when `tol` (the cutoff, no cap) or `maxdim` (the cap) is
@@ -721,7 +723,8 @@ Large systems
 carry automata and keep every matrix element at any size unless a `tol` is given. What
 follows concerns the models built with a truncation (`"custom"`, `"haldane"`, the
 projected spaces), the term adders (`add_onsite!`, `add_hopping!`, …) and any explicit
-`tol`.
+`tol`. The projected spaces and the term adders follow the stricter rule of the term sums
+(below) since 0.3, `"custom"` and `"haldane"` the size-aware default described next.
 
 `tol` is relative to the squared norm of the MPO, `‖H‖² = D⟨h²⟩` with D the dimension of
 the site space and `⟨h²⟩` the mean squared norm of a row, so a fixed cutoff drops a term

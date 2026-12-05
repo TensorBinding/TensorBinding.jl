@@ -73,12 +73,16 @@ which is Hermitian: V_{lk}(i,j) = conj(V_{kl}(j,i)), i.e. V_{lk} = V_{kl}†, fo
 - `t_intra`  : intra-layer NN hopping amplitude (same for all layers)
 - `t_inter`  : interlayer hopping amplitude
 - `α_decay`  : exponential decay constant for interlayer hopping
-- `tol`      : QTCI tolerance passed to `hopping2MPO`
+- `tol`      : QTCI tolerance passed to `hopping2MPO`. It sets the Hermiticity of the
+               couplings (about 8.5e-7 at the default, 3.7e-10 at `1e-9`, square bilayer at
+               2^5 × 2^5), and their accuracy only once `cutoff` is below about 1e-13
 - `cutoff`   : the cutoff of the couplings' and the final truncation (the layers and their
                couplings are summed exactly and truncated once), also for the monolayer and
-               the conversion to a layout. The default `1e-8` keeps the worst coupling to
-               about 1 % of `t_inter` (2.5e-3 at 2^5 × 2^5, χ 49); a smaller one with a
-               smaller `tol` buys accuracy for bonds (1e-10: 4e-4, χ 87; 1e-12: 2e-5, χ 129).
+               the conversion to a layout. The default `1e-8` leaves the worst coupling
+               about 1 % of `t_inter` off (2.55e-3 at `t_inter = 0.3`, square bilayer at
+               2^5 × 2^5, χ 49); a smaller one buys accuracy for bonds (1e-10: 4.3e-4, χ 87;
+               1e-12: 2.2e-5, χ 129; 1e-14: 1.6e-6, χ 162, the QTCI limit at `tol = 1e-6`),
+               and needs a larger `maxdim` on larger lattices.
                The couplings take `cutoff` when it is tighter than `hopping2MPO`'s own
                (`min(1e-8, 0.1/2^L)`); before 0.3 they kept that one whatever `cutoff` said
 - `maxdim`   : maximum bond dimension of the final MPO
@@ -108,7 +112,8 @@ function twisted_multilayer_hamiltonian(
     # The parts are summed exactly and the whole truncated once at `cutoff` (core/MPOTools.jl
     # §7); the couplings are truncated at it too. The default stays the fixed 1e-8, not the rule
     # of the term sums: V is genuinely high-rank (at 2^5 × 2^5 for the square bilayer, 1e-8 →
-    # χ 49 and 2.5e-3 of t_inter on the worst coupling; 1e-10 → 87, 4e-4; 1e-12 → 129, 2e-5).
+    # χ 49 and the worst coupling 2.55e-3 off, t_inter = 0.3; 1e-10 → 87, 4.3e-4; 1e-12 → 129,
+    # 2.2e-5), so the rule would build the couplings down to the QTCI tolerance at ~3.5x the bonds.
     cut = cutoff
 
     # Site spaces: one dim-n_layers layer site + L position qubits

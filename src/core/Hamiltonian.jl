@@ -152,8 +152,9 @@ function _hopping2MPO(f, N, sites; tol, initial_positions, type, unfoldingscheme
     @debug "hopping2MPO: MPS turned into MPO"
     # 1e-8 up to N = 2^23, 0.1/N above: the fixed 1e-8 of v0.2.0 dropped the bond across
     # the middle of a chain from L = 26 on (see _default_mpo_cutoff). A given `cutoff` replaces
-    # it (the QTCI train at tol = 1e-6 is 1.5e-6 accurate, its truncation at 1e-8 2e-3).
-    ITensorMPS.truncate!(mpo; cutoff=something(cutoff, _default_mpo_cutoff(N)))
+    # it, used as given and warning above 0.3/N (the QTCI train at tol = 1e-6 is 1.5e-6
+    # accurate, its truncation at 1e-8 2e-3).
+    ITensorMPS.truncate!(mpo; cutoff=_mpo_cutoff(cutoff, N, "hopping2MPO"; keyword = "cutoff"))
     return mpo
 end
 
