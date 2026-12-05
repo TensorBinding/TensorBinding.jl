@@ -169,11 +169,13 @@ function get_qpi(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
     if impurity_mode === :delta
         imp_mpo   = lay_mode ? to_layout(_impurity_mpo(x0, H.L, position_sites(H), V), H) :
                                _impurity_mpo(x0, H.L, H.sites, V)
-        H_imp.mpo = +(H_imp.mpo, imp_mpo; cutoff=cutoff)
+        # the impurity, one matrix element, summed exactly at the size-aware rule (the KPM
+        # `cutoff` dropped it at large sizes; core/MPOTools.jl §7)
+        H_imp.mpo = _sum_terms(H_imp.mpo, imp_mpo; cutoff = _sum_cutoff(_site_space_dim(H.sites)))
     else  # :gaussian
         r0 = collect(Float64, H.geometry(x0))
         gauss_fn(n) = V * exp(-sum((collect(Float64, H.geometry(n + 1)) .- r0).^2) / (2sigma^2))
-        add_onsite!(H_imp, gauss_fn; tol=cutoff, maxdim=maxdim)
+        add_onsite!(H_imp, gauss_fn; maxdim=maxdim)      # at the add_onsite! default
     end
     _invalidate_cache!(H_imp)
 

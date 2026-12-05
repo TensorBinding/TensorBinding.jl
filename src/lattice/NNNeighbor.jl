@@ -214,8 +214,8 @@ Add the `nn`-th nearest-neighbor hopping to a 2D `TBHamiltonian`.
   `:honeycomb`; `geometry` may be either a function `i -> r_i` or a coordinate
   matrix with one row per position site, or per atom when `H` has a sublattice factor.
 - `nn`: neighbor shell index (1 = nearest, 2 = next-nearest, etc.).
-- `tol`: the cutoff of the sum, by default `min(1e-8, 0.1/D)`, D the dimension of the site
-  space (`1e-8` up to D = 2^23; see "Large systems" in [`get_Hamiltonian`](@ref)).
+- `tol`: the cutoff of the sum (an exact sum, truncated once), by default `max(1e-12/D, 1e-26)`, D
+  the dimension of the whole site space (see "Large systems" in [`get_Hamiltonian`](@ref)).
 - `maxdim`: a cap on the bond dimension of the sum, none by default (`nothing`; until 0.3 the
   default 50 cut a Hamiltonian of larger bond dimension).
 
@@ -263,7 +263,7 @@ function add_hopping_2D!(H::TBHamiltonian, f;
         throw(ArgumentError("add_hopping_2D!: boundary = :$boundary needs per-axis shifts, " *
                             "in the anti-mirror layout (to_layout(H, :auto)); the binary " *
                             "order is open"))
-    cut = _mpo_cutoff(tol, _site_space_dim(H.sites) / 2.0^min(Lx, Ly), "add_hopping_2D!")
+    cut = _term_cutoff(tol, _site_space_dim(H.sites), "add_hopping_2D!")
     mdkw = maxdim === nothing ? (;) : (; maxdim)     # no cap unless one is given
     if has_aux(H, :layer)
         (!has_aux(H, :spin) && !has_aux(H, :nambu)) ||
@@ -287,12 +287,10 @@ function add_hopping_2D!(H::TBHamiltonian, f;
                             Lx=Lx, Ly=Ly, nn=nn,
                             maxdim=maxdim, tol=tol)
             term = prepend_layer_projector(H_pos.mpo, _aux_index(H, :layer), ell)
-            H_layered_term = H_layered_term === nothing ? term :
-                +(H_layered_term, term; cutoff=cut)
+            H_layered_term = H_layered_term === nothing ? term : _dsum(H_layered_term, term)
         end
 
-        H.mpo = +(H.mpo, H_layered_term; cutoff=cut, mdkw...)
-        ITensorMPS.truncate!(H.mpo; cutoff=cut, mdkw...)
+        H.mpo = _sum_terms(H.mpo, H_layered_term; cutoff = cut, maxdim)
         _invalidate_cache!(H)
         return H
     end
@@ -360,8 +358,7 @@ function add_hopping_2D!(H::TBHamiltonian, f;
             _automaton_mpo(Index[pos_s; _aux_index(H, :sublattice)],
                            _rowmajor_layout(Lx, Ly; nsub = n_sub), [Lx, Ly], terms; real = false) :
             _automaton_mpo(pos_s, lay_pos, [Lx, Ly], terms)
-        H.mpo = +(H.mpo, new_term; cutoff=cut, mdkw...)
-        ITensorMPS.truncate!(H.mpo; cutoff=cut, mdkw...)
+        H.mpo = _sum_terms(H.mpo, new_term; cutoff = cut, maxdim)
         _invalidate_cache!(H)
         return H
     end
@@ -413,12 +410,12 @@ function add_hopping_2D!(H::TBHamiltonian, f;
             conj(amp) * postpend_op(K_bwd_m, _aux_index(H, :sublattice), M_bwd)
         end
 
-        pair     = +(fwd, bwd; cutoff=cut)
-        new_term = new_term === nothing ? pair : +(new_term, pair; cutoff=cut)
+        pair     = _dsum(fwd, bwd)
+        # shells accumulate by exact sums, each truncated at the rule (bounded bonds)
+        new_term = new_term === nothing ? pair : _sum_terms(new_term, pair; cutoff = cut)
     end
 
-    H.mpo = +(H.mpo, new_term; cutoff=cut, mdkw...)
-    ITensorMPS.truncate!(H.mpo; cutoff=cut, mdkw...)
+    H.mpo = _sum_terms(H.mpo, new_term; cutoff = cut, maxdim)
     _invalidate_cache!(H)
     return H
 end

@@ -740,9 +740,19 @@ stronger bond (`"ssh_sublattice"` with `|t − d| < |t + d|/3`). There pass a `t
 used as given and warns once. In 2D a long carry repeats along a whole row or column, so D
 is taken along the longer side: 2D models keep `1e-8` until that side has 2^23 sites.
 
-[`add_hopping!`](@ref), [`add_onsite!`](@ref), [`add_spin!`](@ref), [`add_zeeman!`](@ref),
-[`add_soc!`](@ref), [`add_superconductivity!`](@ref) and the non-Hermitian adders have the
-same default; with `1e-8` each of them cut the chain again. The 1D kinetic MPOs
+The term adders ([`add_hopping!`](@ref), [`add_onsite!`](@ref), [`add_spin!`](@ref),
+[`add_zeeman!`](@ref), [`add_soc!`](@ref), [`add_superconductivity!`](@ref), `add_tjunction!`
+and the non-Hermitian adders, in every site layout) follow a stricter rule since 0.3: the
+term is summed into `H` exactly (a direct sum of the bonds) and the result truncated once,
+at `max(1e-12/D, 1e-26)` with D the dimension of the whole site space, which moves no matrix element
+by more than 1e-6 of the mean row norm. Up to 0.2 they summed with ITensorMPS's
+density-matrix `+` at `min(1e-8, 0.1/D)` (D along the longer side in 2D), which weighs the
+new term on its own: a term weak next to `H`, or one with another spin or diagonal
+structure, lost its long carries. A single impurity V = 0.2 vanished from a 2^22-site chain;
+the bond across the y mid-line came out 4–27 % off at large 2D sizes, sometimes leaving `H`
+non-Hermitian; the Rashba wrap of a chain with the spin appended was scrambled from L = 21.
+An explicit `tol` is used as given and warns above `0.3/D`, D the whole site space. (With
+the fixed `1e-8` of v0.2.0 each adder also cut the chain again.) The 1D kinetic MPOs
 ([`kinetic_1d_nn`](@ref), `kineticNNN`) summed with a fixed `1e-12`, which cut the bond at
 L = 39 (one direction) and 40; that sum is size-aware too.
 
@@ -816,13 +826,13 @@ function get_Hamiltonian(geometry::String, params;
     exact || return to_layout(H, target; maxdim)
     # one compression of the exact operator, at the cutoff the binary build ends at: the
     # builder's `cutoff` (a value in `params` or `mparams` as given, `nothing` exact; else
-    # the size-aware default), or a looser `tol` (the binary build truncates at both in turn)
-    Lx = get(kwargs, :Lx, L ÷ 2)
-    D = 2.0^max(Lx, get(kwargs, :Ly, L - Lx))
+    # the size-aware rule on the whole site space, core/MPOTools.jl §7), or a looser `tol`
+    # (the binary build truncates at both in turn)
+    D = 2.0^L
     pp = _preset_params(entry.name, params, kwargs)
-    cut = haskey(pp, :cutoff) ? pp[:cutoff] : _default_mpo_cutoff(D)
+    cut = haskey(pp, :cutoff) ? pp[:cutoff] : _sum_cutoff(D)
     tol === nothing ||
-        (cut = max(something(cut, 0.0), _mpo_cutoff(tol, D, "get_Hamiltonian")))
+        (cut = max(something(cut, 0.0), _term_cutoff(tol, D, "get_Hamiltonian")))
     Hl = to_layout(H, target)
     trunc = (cut === nothing ? (;) : (; cutoff = cut), maxdim === nothing ? (;) : (; maxdim))
     isempty(merge(trunc...)) || ITensorMPS.truncate!(Hl.mpo; merge(trunc...)...)
@@ -839,10 +849,10 @@ _is_exact_automaton(entry) = entry.name == "chain_1d" || entry.kind in (:preset,
 
 # get_Hamiltonian's truncation of an exact automaton: none by default; a given `tol` is the
 # cutoff (no cap on the bond dimension: the former cap of 15 put "qc2dsquare" 5e-2 off at
-# 2^8 × 2^8 cells), a given `maxdim` the cap. `D` is the dimension the size-aware cutoff
-# scales with.
+# 2^8 × 2^8 cells), a given `maxdim` the cap. `D` is the dimension of the whole site space
+# (the warning threshold of a given `tol`, core/MPOTools.jl §7).
 function _truncate_exact!(mpo::MPO, tol, maxdim, D::Real)
-    kw = tol === nothing ? (;) : (; cutoff = _mpo_cutoff(tol, D, "get_Hamiltonian"))
+    kw = tol === nothing ? (;) : (; cutoff = _term_cutoff(tol, D, "get_Hamiltonian"))
     maxdim === nothing || (kw = (; kw..., maxdim))
     isempty(kw) || ITensorMPS.truncate!(mpo; kw...)
     return mpo
@@ -1126,8 +1136,8 @@ Add a hopping term to `H`.
 
 - `boundary=:open` or `:periodic` (`bc` overrides it): boundary of the position
   shift for scalar and 1-arg `f` and for the inter-sublattice hops.
-- `tol`: the cutoff of the sum, by default `min(1e-8, 0.1/D)`, D the dimension of the site
-  space (`1e-8` up to D = 2^23; see "Large systems" in [`get_Hamiltonian`](@ref)). A given
+- `tol`: the cutoff of the sum (an exact sum, truncated once), by default `max(1e-12/D, 1e-26)`, D
+  the dimension of the site space (see "Large systems" in [`get_Hamiltonian`](@ref)). A given
   `tol` is also the QTCI tolerance of a 2-arg `f` (default `1e-8`).
 - `maxdim`: a cap on the bond dimension of the sum, none by default (`nothing`). Until 0.3
   the default was 15, which cut a Hamiltonian of larger bond dimension (the exact
@@ -1209,8 +1219,7 @@ function add_hopping!(H::TBHamiltonian, f;
 
     pos_s = _pos_sites(H)
     sl_s  = _aux_index(H, :sublattice)
-    cut   = _mpo_cutoff(tol, _cutoff_dim(H), "add_hopping!")
-    mdkw  = maxdim === nothing ? (;) : (; maxdim)     # no cap unless one is given
+    cut   = _term_cutoff(tol, _site_space_dim(H.sites), "add_hopping!")
     bc === nothing || (boundary = Symbol(bc))
     periodic = _tb_periodic_boundary(boundary)
     nn >= 0 || throw(ArgumentError("add_hopping!: nn must be ≥ 0, got $nn"))
@@ -1273,10 +1282,10 @@ function add_hopping!(H::TBHamiltonian, f;
         end
     end
 
-    # the sum at the cutoff, capped only by a maxdim the caller gives (until 0.3 the default
-    # cap of 15 cut an exact Hamiltonian of larger bond dimension)
-    H.mpo = +(H.mpo, new_term; cutoff=cut, mdkw...)
-    ITensorMPS.truncate!(H.mpo; cutoff=cut, mdkw...)
+    # the exact sum, truncated once at the cutoff and capped only by a maxdim the caller
+    # gives (until 0.3 the default cap of 15 cut an exact Hamiltonian of larger bond
+    # dimension; core/MPOTools.jl §7 for the sum)
+    H.mpo = _sum_terms(H.mpo, new_term; cutoff = cut, maxdim)
     _invalidate_cache!(H)
     return H
 end
@@ -1335,8 +1344,8 @@ must be real there. Up to v0.2.0 `add_onsite!` threw on a Hamiltonian with a spi
 Nambu index; it had to come before [`add_spin!`](@ref) and
 [`add_superconductivity!`](@ref), which give the same result.
 
-`tol` is the relative cutoff of the sum, by default `min(1e-8, 0.1/D)`, D the dimension
-of the site space (`1e-8` up to D = 2^23; see "Large systems" in [`get_Hamiltonian`](@ref)).
+`tol` is the relative cutoff of the sum (an exact sum, truncated once), by default
+`max(1e-12/D, 1e-26)`, D the dimension of the site space (see "Large systems" in [`get_Hamiltonian`](@ref)).
 
 Invalidates all caches.
 """
@@ -1344,7 +1353,7 @@ function add_onsite!(H::TBHamiltonian, f; layer=nothing, sublat=nothing,
                      Lx=nothing, tol=nothing, maxdim=nothing, check::Bool=false)
     _in_layout(H) && return _layout_add_onsite!(H, f; layer, sublat, Lx, tol, maxdim, check)
     _require_binary_position_space(H, "add_onsite!")
-    cut = _mpo_cutoff(tol, _cutoff_dim(H), "add_onsite!")
+    cut = _term_cutoff(tol, _site_space_dim(H.sites), "add_onsite!")
     if has_aux(H, :layer)
         (!has_aux(H, :spin) && !has_aux(H, :nambu)) ||
             error("Layered add_onsite! currently supports layer/position/sublattice Hamiltonians only.")
@@ -1367,13 +1376,10 @@ function add_onsite!(H::TBHamiltonian, f; layer=nothing, sublat=nothing,
             add_onsite!(H_pos, f; layer=nothing, sublat=sublat,
                         Lx=Lx, tol=tol, maxdim=maxdim, check=check)
             term = prepend_layer_projector(H_pos.mpo, _aux_index(H, :layer), ell)
-            H_layered_term = H_layered_term === nothing ? term :
-                +(H_layered_term, term; cutoff=cut)
+            H_layered_term = H_layered_term === nothing ? term : _dsum(H_layered_term, term)
         end
 
-        H.mpo = isnothing(maxdim) ?
-            +(H.mpo, H_layered_term; cutoff=cut) :
-            +(H.mpo, H_layered_term; cutoff=cut, maxdim=maxdim)
+        H.mpo = _sum_terms(H.mpo, H_layered_term; cutoff = cut, maxdim)
         _invalidate_cache!(H)
         return H
     end
@@ -1459,9 +1465,7 @@ function add_onsite!(H::TBHamiltonian, f; layer=nothing, sublat=nothing,
         new_term = diag_mpo
     end
 
-    H.mpo = isnothing(maxdim) ?
-        +(H.mpo, new_term; cutoff=cut) :
-        +(H.mpo, new_term; cutoff=cut, maxdim=maxdim)
+    H.mpo = _sum_terms(H.mpo, new_term; cutoff = cut, maxdim)
     _invalidate_cache!(H)
     return H
 end

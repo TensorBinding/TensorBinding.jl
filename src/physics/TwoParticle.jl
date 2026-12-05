@@ -152,8 +152,8 @@ and `−V` to the valence sector, so that the hole also feels `+V` after the
 `H_c − H_v` subtraction (type-I semiconductor convention: both carriers confined).
 `tol_quantics` and `maxbonddim_quantics` control the QTCI compression of `V`.
 
-`tol` is the cutoff of the sums that add `V`, by default `min(1e-8, 0.1/D)` with D the
-dimension of a sector's site space (`1e-8` up to D = 2^23); the keywords `cutoff` and
+`tol` is the cutoff of the sums that add `V` (exact sums, truncated once), by default
+`max(1e-12/D, 1e-26)` with D the dimension of a sector's site space; the keywords `cutoff` and
 `maxdim` are accepted but unused (the returned MPO is not truncated).
 
 Examples
@@ -197,9 +197,9 @@ function Exciton_Hamiltonian(H_c::TBHamiltonian, H_v::TBHamiltonian, Ufunc;
                         tol_quantics=tol_quantics, maxbonddim_quantics=maxbonddim_quantics)
         V_v   = qtt_mpo(L, xvals, H_v.sites, on_site;
                         tol_quantics=tol_quantics, maxbonddim_quantics=maxbonddim_quantics)
-        cut   = _mpo_cutoff(tol, _cutoff_dim(H_c), "Exciton_Hamiltonian")
-        mpo_c = +(mpo_c,       V_c; cutoff=cut)
-        mpo_v = +(mpo_v, -1.0*V_v; cutoff=cut)
+        cut   = _term_cutoff(tol, _site_space_dim(H_c.sites), "Exciton_Hamiltonian")
+        mpo_c = _sum_terms(mpo_c,       V_c; cutoff = cut)
+        mpo_v = _sum_terms(mpo_v, -1.0*V_v; cutoff = cut)
     end
 
     # Electron (H_c.sites) on the odd sites of sites_eh (interleave_mpo n = 1), hole

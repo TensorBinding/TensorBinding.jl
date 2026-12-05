@@ -189,14 +189,13 @@ function _build_preset(geometry, params, L, N, sites;
     # default (_COMPRESSED_PRESETS) come exact and untruncated, to be compressed in the
     # layout after an exact conversion
     _exact && (mparam_dict[:cutoff] = nothing)
-    Dcut = 2.0^L   # the dimension the size-aware cutoff scales with (2D: the longer side)
+    Dcut = 2.0^L   # the dimension of the whole site space (the warning threshold of a given tol)
     mpo = if entry.dim == 1
         build_hamiltonian(geometry, L; mparam_dict, kwargs...)
     else
         # 2D: expect Lx and Ly in kwargs, or factorise L equally
         Lx = get(kwargs, :Lx, L ÷ 2)
         Ly = get(kwargs, :Ly, L - Lx)
-        Dcut = 2.0^max(Lx, Ly)
         kw_filtered = Dict(k => v for (k, v) in kwargs if k ∉ (:Lx, :Ly))
         build_hamiltonian(geometry, Lx, Ly; mparam_dict, kw_filtered...)
     end
@@ -230,7 +229,7 @@ function _build_sublattice(entry::ModelEntry, params, L;
     # the builders are exact carry automata: an explicit tol (the cutoff) or maxdim (the
     # cap) truncates the result; otherwise it stays exact
     cut  = tol === nothing ? nothing :
-           _mpo_cutoff(tol, entry.n_sub * 2.0^max(Lx, Ly), "get_Hamiltonian")   # 2D: the longer side (_cutoff_dim)
+           _term_cutoff(tol, entry.n_sub * 2.0^(Lx + Ly), "get_Hamiltonian")   # the whole site space
 
     # the binary build whatever the default layout (get_Hamiltonian builds the other
     # layouts through _build_sublattice_native or to_layout)
@@ -261,7 +260,7 @@ function _build_ssh_sublattice(params, L; scale=nothing, tol=nothing, maxdim=not
     d = _param(params, :d, 0.0)
     H = _ssh_sublattice_hamiltonian(L, t, d;
                                     cutoff=tol === nothing ? nothing :
-                                           _mpo_cutoff(tol, 2 * 2.0^L, "get_Hamiltonian"),
+                                           _term_cutoff(tol, 2 * 2.0^L, "get_Hamiltonian"),
                                     maxdim=maxdim)
     isnothing(scale) || (H.scale = Float64(scale))
     ref_sites === nothing || _replace_pos_sites!(H, ref_sites, "ssh_sublattice")

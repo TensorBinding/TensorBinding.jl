@@ -7,7 +7,7 @@
 # Entry points: hermitize, hermitized_hamiltonian, NonHermitianHamiltonian,
 #   nh_block_index, add_nh_onsite!, loss_profile_mpo, add_loss!,
 #   nh_nonreciprocal_hopping_mpo, add_nh_nonreciprocal_hopping!, add_nh_skin_hopping!.
-# Depends on: core/Utils.jl, core/MPOTools.jl (_mpo_cutoff), core/TBSystem.jl (_cutoff_dim).
+# Depends on: core/Utils.jl, core/MPOTools.jl (_term_cutoff, _sum_terms, _dsum), core/TBSystem.jl.
 #
 # The core construction here hermitizes a non-Hermitian single-particle MPO by
 # adding one dim-2 auxiliary block index:
@@ -125,21 +125,21 @@ function hermitized_hamiltonian(H::TBHamiltonian;
     # the size-aware default on the block space (dimension 2D, see _mpo_cutoff), scaled by
     # r = min(1, |H|^2/|zI - H|^2) since the block grows with |z| (as build_K with omega)
     r = _herm_norm_ratio(H.mpo, I_H, z, _site_space_dim(H.sites))
-    cutoff = _mpo_cutoff(cutoff, 2 * _cutoff_dim(H) / r, "hermitized_hamiltonian"; keyword="cutoff")
+    cutoff = _term_cutoff(cutoff, 2 * _site_space_dim(H.sites) / r, "hermitized_hamiltonian"; keyword="cutoff")
     H_shift = convention === :H_minus_z ?
-        +(H.mpo, -ComplexF64(z) * I_H; cutoff=cutoff) :
-        +(ComplexF64(z) * I_H, -H.mpo; cutoff=cutoff)
+        _dsum(H.mpo, -ComplexF64(z) * I_H) :
+        _dsum(ComplexF64(z) * I_H, -H.mpo)
     H_adj   = swapprime(dag(H_shift), 0, 1)
 
     block_placement in (:pre, :post) ||
         error("block_placement must be :pre or :post; got :$block_placement")
     if block_placement === :post
-        H_block = +(postpend_op(H_shift, block_s, 1, 2),
-                    postpend_op(H_adj,   block_s, 2, 1); cutoff=cutoff)
+        H_block = _dsum(postpend_op(H_shift, block_s, 1, 2),
+                        postpend_op(H_adj,   block_s, 2, 1))
         sites = [H.sites...; block_s]
     else
-        H_block = +(prepend_op(H_shift, block_s, 1, 2),
-                    prepend_op(H_adj,   block_s, 2, 1); cutoff=cutoff)
+        H_block = _dsum(prepend_op(H_shift, block_s, 1, 2),
+                        prepend_op(H_adj,   block_s, 2, 1))
         sites = [block_s; H.sites...]
     end
     ITensorMPS.truncate!(H_block; cutoff=cutoff, maxdim=maxdim)
@@ -298,7 +298,7 @@ Add a possibly complex onsite potential to a position-only `TBHamiltonian`.
 
 This is the non-Hermitian counterpart of `add_onsite!`; unlike the generic
 version it preserves complex values by default. `tol` is the relative cutoff of the sum, by default
-`min(1e-8, 0.1/D)` as for `add_onsite!` (see "Large systems" in [`get_Hamiltonian`](@ref)).
+`max(1e-12/D, 1e-26)` as for `add_onsite!` (see "Large systems" in [`get_Hamiltonian`](@ref)).
 """
 function add_nh_onsite!(H::TBHamiltonian, v;
                         Lx=nothing,
@@ -313,9 +313,8 @@ function add_nh_onsite!(H::TBHamiltonian, v;
     else
         _nh_diagonal_mpo(H.L, _nh_position_sites_only(H), v; Lx=Lx, type=type)
     end
-    cut  = _mpo_cutoff(tol, _cutoff_dim(H), "add_nh_onsite!")
-    H.mpo = +(H.mpo, term; cutoff=cut, maxdim=maxdim)
-    ITensorMPS.truncate!(H.mpo; cutoff=cut, maxdim=maxdim)
+    cut  = _term_cutoff(tol, _site_space_dim(H.sites), "add_nh_onsite!")
+    H.mpo = _sum_terms(H.mpo, term; cutoff = cut, maxdim)
     _invalidate_cache!(H)
     return H
 end
@@ -353,7 +352,7 @@ end
 
 Add a loss/gain term `coefficient * diag(f)` to the original Hamiltonian MPO.
 This only modifies `H.mpo`; it does not create the hermitized NH block. `tol` is the
-relative cutoff of the sum, by default `min(1e-8, 0.1/D)` as for `add_onsite!`.
+relative cutoff of the sum, by default `max(1e-12/D, 1e-26)` as for `add_onsite!`.
 """
 function add_loss!(H::TBHamiltonian, f;
                    coefficient::Number = -1im,
@@ -364,9 +363,8 @@ function add_loss!(H::TBHamiltonian, f;
                    space::Symbol = :full)
     _in_layout(H) || _require_binary_position_space(H, "add_loss!")
     term = ComplexF64(coefficient) * loss_profile_mpo(H, f; Lx=Lx, type=type, space=space)
-    cut  = _mpo_cutoff(tol, _cutoff_dim(H), "add_loss!")
-    H.mpo = +(H.mpo, term; cutoff=cut, maxdim=maxdim)
-    ITensorMPS.truncate!(H.mpo; cutoff=cut, maxdim=maxdim)
+    cut  = _term_cutoff(tol, _site_space_dim(H.sites), "add_loss!")
+    H.mpo = _sum_terms(H.mpo, term; cutoff = cut, maxdim)
     _invalidate_cache!(H)
     return H
 end
@@ -420,13 +418,13 @@ function nh_nonreciprocal_hopping_mpo(H::TBHamiltonian, t_forward, t_backward;
                                       type = ComplexF64,
                                       axis = nothing)
     if _in_layout(H)
-        cut = _mpo_cutoff(tol, _cutoff_dim(H), "nh_nonreciprocal_hopping_mpo")
+        cut = _term_cutoff(tol, _site_space_dim(H.sites), "nh_nonreciprocal_hopping_mpo")
         return _layout_nh_hopping_mpo(H, t_forward, t_backward; nn, axis, cut, maxdim, type)
     end
     _no_axis_in_binary(axis, "nh_nonreciprocal_hopping_mpo")
     _require_binary_position_space(H, "nh_nonreciprocal_hopping_mpo")
     _warn_linear_index_2d(H, "nh_nonreciprocal_hopping_mpo", nn)
-    cut = _mpo_cutoff(tol, _cutoff_dim(H), "nh_nonreciprocal_hopping_mpo")
+    cut = _term_cutoff(tol, _site_space_dim(H.sites), "nh_nonreciprocal_hopping_mpo")
     return _nh_nonreciprocal_hopping_mpo(H, t_forward, t_backward; nn, cut, maxdim, type)
 end
 
@@ -438,7 +436,7 @@ function _nh_nonreciprocal_hopping_mpo(H::TBHamiltonian, t_forward, t_backward;
                              L=H.L, tol=cut, maxdim=maxdim, type=type)
     Hb = _nh_directional_hop(pos_s, H.N, t_backward, nn, :backward;
                              L=H.L, tol=cut, maxdim=maxdim, type=type)
-    return +(Hf, Hb; cutoff=cut, maxdim=maxdim)
+    return _sum_terms(Hf, Hb; cutoff = cut, maxdim)
 end
 
 """
@@ -457,21 +455,19 @@ function add_nh_nonreciprocal_hopping!(H::TBHamiltonian, t_forward, t_backward;
                                        type = ComplexF64,
                                        axis = nothing)
     if _in_layout(H)
-        cut  = _mpo_cutoff(tol, _cutoff_dim(H), "add_nh_nonreciprocal_hopping!")
+        cut  = _term_cutoff(tol, _site_space_dim(H.sites), "add_nh_nonreciprocal_hopping!")
         term = _layout_nh_hopping_mpo(H, t_forward, t_backward; nn, axis, cut, maxdim, type)
-        H.mpo = +(H.mpo, term; cutoff=cut, maxdim=maxdim)
-        ITensorMPS.truncate!(H.mpo; cutoff=cut, maxdim=maxdim)
+        H.mpo = _sum_terms(H.mpo, term; cutoff = cut, maxdim)
         _invalidate_cache!(H)
         return H
     end
     _no_axis_in_binary(axis, "add_nh_nonreciprocal_hopping!")
     _require_binary_position_space(H, "add_nh_nonreciprocal_hopping!")
     _warn_linear_index_2d(H, "add_nh_nonreciprocal_hopping! (also used by add_nh_skin_hopping!)", nn)
-    cut  = _mpo_cutoff(tol, _cutoff_dim(H), "add_nh_nonreciprocal_hopping!")
+    cut  = _term_cutoff(tol, _site_space_dim(H.sites), "add_nh_nonreciprocal_hopping!")
     term = _nh_nonreciprocal_hopping_mpo(H, t_forward, t_backward;
                                          nn=nn, cut=cut, maxdim=maxdim, type=type)
-    H.mpo = +(H.mpo, term; cutoff=cut, maxdim=maxdim)
-    ITensorMPS.truncate!(H.mpo; cutoff=cut, maxdim=maxdim)
+    H.mpo = _sum_terms(H.mpo, term; cutoff = cut, maxdim)
     _invalidate_cache!(H)
     return H
 end

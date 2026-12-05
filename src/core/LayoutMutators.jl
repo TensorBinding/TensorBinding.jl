@@ -45,21 +45,20 @@ const _PAULI = (x = ComplexF64[0 1; 1 0], y = ComplexF64[0 -im; im 0], z = Compl
 
 # A normal-state term W (position, chain order) times the factor matrices `pairs`, on the
 # register of H; on a Nambu register with the BdG hole block: τ_z ⊗ T when W and the
-# matrices are real, P_p ⊗ T + P_h ⊗ (−T*) otherwise (as _nambu_normal_block).
-function _layout_normal_term(H::TBHamiltonian, W::MPO, pairs::Vector; cutoff::Real)
+# matrices are real, P_p ⊗ T + P_h ⊗ (−T*) otherwise (as _nambu_normal_block), summed
+# exactly (`cutoff` is accepted and unused: the term is truncated once when added).
+function _layout_normal_term(H::TBHamiltonian, W::MPO, pairs::Vector; cutoff = nothing)
     has_aux(H, :nambu) || return aux_embed(W, H, pairs...)
     real_term = _mpo_is_real(W) && all(p -> isreal(last(p)), pairs)
     real_term && return aux_embed(W, H, pairs..., :nambu => Float64[1 0; 0 -1])
     Tp = aux_embed(W, H, pairs..., :nambu => Float64[1 0; 0 0])
     conj_pairs = [first(p) => conj(last(p)) for p in pairs]
     Th = aux_embed((-1) * dag(W), H, conj_pairs..., :nambu => Float64[0 0; 0 1])
-    return +(Tp, Th; cutoff)
+    return _dsum(Tp, Th)
 end
 
 function _layout_add_term!(H::TBHamiltonian, term::MPO; cutoff::Real, maxdim)
-    W = maxdim === nothing ? +(H.mpo, term; cutoff) : +(H.mpo, term; cutoff, maxdim)
-    maxdim === nothing || ITensorMPS.truncate!(W; maxdim, cutoff)
-    H.mpo = W
+    H.mpo = _sum_terms(H.mpo, term; cutoff, maxdim)      # core/MPOTools.jl §7
     _invalidate_cache!(H)
     return H
 end
@@ -126,7 +125,7 @@ end
 function _layout_add_onsite!(H::TBHamiltonian, f; layer = nothing, sublat = nothing,
                              Lx = nothing, tol = nothing, maxdim = nothing, check::Bool = false)
     _require_layout_mutable(H, "add_onsite!")
-    cut = _mpo_cutoff(tol, _cutoff_dim(H), "add_onsite!")
+    cut = _term_cutoff(tol, _site_space_dim(H.sites), "add_onsite!")
     (isnothing(sublat) || has_aux(H, :sublattice)) ||
         error("add_onsite! with sublat=$sublat requires H.sublattice_s to be set.")
     (isnothing(layer) || has_aux(H, :layer)) ||
@@ -208,7 +207,7 @@ function _layout_add_zeeman!(H::TBHamiltonian, h; direction::Symbol = :z, tol = 
     _no_position_keyword(position, "add_zeeman!")
     Sα = _spin_matrix(direction)
     has_aux(H, :spin) || _layout_extend!(H, :spin, Matrix{Float64}(I, 2, 2))
-    cut = _mpo_cutoff(tol, _cutoff_dim(H), "add_zeeman!")
+    cut = _term_cutoff(tol, _site_space_dim(H.sites), "add_zeeman!")
     # h(i) is 1-based (i = 1, …, N), as in the binary add_zeeman!
     D = h isa Number ? h * MPO(position_sites(H), "Id") :
         h isa AbstractVector ? _label_diagonal_mpo(H, h) : _label_diagonal_mpo(H, n -> h(n + 1))
@@ -224,7 +223,7 @@ function _layout_add_soc!(H::TBHamiltonian, λ; type::Symbol = :rashba, directio
     _require_layout_mutable(H, "add_soc!")
     _no_position_keyword(position, "add_soc!")
     has_aux(H, :spin) || _layout_extend!(H, :spin, Matrix{Float64}(I, 2, 2))
-    cut = _mpo_cutoff(tol, _cutoff_dim(H), "add_soc!")
+    cut = _term_cutoff(tol, _site_space_dim(H.sites), "add_soc!")
     term = if type === :ising
         D = λ isa Number ? λ * MPO(position_sites(H), "Id") :
             λ isa AbstractVector ? _label_diagonal_mpo(H, λ) : _label_diagonal_mpo(H, n -> λ(n + 1))
@@ -240,10 +239,10 @@ function _layout_add_soc!(H::TBHamiltonian, λ; type::Symbol = :rashba, directio
         miσx = ComplexF64[0 -im; -im 0]
         for (dx, dy, M) in ((1, 0, iσy), (0, 1, miσx))
             S = axis_shift_mpo(H, dx, dy; boundary = bnd)
-            A = +(λ * S, (-λ) * shift_adjoint_mpo(S); cutoff = cut)
+            A = _dsum(λ * S, (-λ) * shift_adjoint_mpo(S))
             push!(parts, _layout_normal_term(H, A, Pair{Symbol, Any}[:spin => M]; cutoff = cut))
         end
-        +(parts...; cutoff = cut)
+        _dsum(parts...)
     elseif type === :custom
         Sm = _spin_matrix(direction)
         Sm = direction === :y ? Sm : real(Sm)
@@ -275,15 +274,15 @@ end
 # ⟨r|P|r + x̂⟩ = +Δ and ⟨r + x̂|P|r⟩ = −Δ, so one call gives the same in-row pairing in both
 # layouts. In momentum space S† − S → 2i sin k: p_x + i p_y is 2iΔ(sin k_x + i sin k_y).
 function _pwave_2d_pairing(H::TBHamiltonian, Δ::Number, pairing::Symbol; boundary::Symbol,
-                           cutoff::Real)
+                           cutoff = nothing)      # exact sums; `cutoff` unused
     pairing in (:px, :py, :px_ipy) ||
         throw(ArgumentError("p-wave pairing on a 2D Hamiltonian needs `pairing = :px`, " *
                             "`:py` or `:px_ipy`, got :$pairing"))
     axis(dx, dy) = (S = axis_shift_mpo(H, dx, dy; boundary);
-                    +(shift_adjoint_mpo(S), (-1) * S; cutoff))
+                    _dsum(shift_adjoint_mpo(S), (-1) * S))
     pairing === :px && return Δ * axis(1, 0)
     pairing === :py && return Δ * axis(0, 1)
-    return +(Δ * axis(1, 0), (im * Δ) * axis(0, 1); cutoff)
+    return _dsum(Δ * axis(1, 0), (im * Δ) * axis(0, 1))
 end
 
 function _layout_add_superconductivity!(H::TBHamiltonian, Δ; type::Symbol = :swave,
@@ -293,7 +292,7 @@ function _layout_add_superconductivity!(H::TBHamiltonian, Δ; type::Symbol = :sw
     _require_layout_mutable(H, "add_superconductivity!")
     _no_position_keyword(position, "add_superconductivity!")
     has_aux(H, :nambu) && error("BdG already applied (H.nambu_s is set). Cannot apply twice.")
-    cut = _mpo_cutoff(tol, 2 * _cutoff_dim(H), "add_superconductivity!")
+    cut = _term_cutoff(tol, 2 * _site_space_dim(H.sites), "add_superconductivity!")
     _note_factor_site(H, :nambu)
     spinful = has_aux(H, :spin)
     bnd = _layout_boundary(boundary)
@@ -337,10 +336,9 @@ function _layout_add_superconductivity!(H::TBHamiltonian, Δ; type::Symbol = :sw
     fz = _layout_fuses(H)
     ext(W, M) = first(_extend_factor(W, sites0, reg0, :nambu, M; fuse = fz, nmid))
     normal = _mpo_is_real(W0) ? ext(W0, Float64[1 0; 0 -1]) :
-             +(ext(W0, Float64[1 0; 0 0]), ext((-1) * dag(W0), Float64[0 0; 0 1]); cutoff = cut)
-    Hbdg = +(+(normal, ext(Hpair, Float64[0 1; 0 0]); cutoff = cut),
-             ext(Hpair_adj, Float64[0 0; 1 0]); cutoff = cut)
-    ITensorMPS.truncate!(Hbdg; maxdim, cutoff = cut)
+             _dsum(ext(W0, Float64[1 0; 0 0]), ext((-1) * dag(W0), Float64[0 0; 0 1]))
+    Hbdg = _sum_terms(normal, ext(Hpair, Float64[0 1; 0 0]), ext(Hpair_adj, Float64[0 0; 1 0]);
+                      cutoff = cut, maxdim)
     _, sites1, reg1 = _extend_factor(W0, sites0, reg0, :nambu, Float64[1 0; 0 1]; fuse = fz, nmid)
     setfield!(H, :aux, reg1)
     H.sites = sites1
@@ -364,7 +362,7 @@ function _layout_add_hopping_2D!(H::TBHamiltonian, f; Lx::Int, Ly::Int, nn::Int 
     _require_layout_mutable(H, "add_hopping_2D!")
     (Lx == H.Lx && Lx + Ly == H.L) ||
         throw(ArgumentError("add_hopping_2D!: Lx = $Lx, Ly = $Ly do not match H (Lx = $(H.Lx), L = $(H.L))"))
-    cut = _mpo_cutoff(tol, _site_space_dim(H.sites) / 2.0^min(Lx, Ly), "add_hopping_2D!")
+    cut = _term_cutoff(tol, _site_space_dim(H.sites), "add_hopping_2D!")
     # the geometry of the shells, as v0.2: a layered H gets a local one (H unchanged), another
     # H gets it set when it has none and `lattice`/`geometry` is given
     Hg = H
@@ -422,12 +420,11 @@ function _layout_add_hopping_2D!(H::TBHamiltonian, f; Lx::Int, Ly::Int, nn::Int 
         end
         fwd = _layout_normal_term(H, amp * K_fwd_m, pf; cutoff = cut)
         bwd = _layout_normal_term(H, conj(amp) * K_bwd_m, pb; cutoff = cut)
-        pair = +(fwd, bwd; cutoff = cut)
-        new_term = new_term === nothing ? pair : +(new_term, pair; cutoff = cut)
+        pair = _dsum(fwd, bwd)
+        # shells accumulate by exact sums, each truncated at the rule (bounded bonds)
+        new_term = new_term === nothing ? pair : _sum_terms(new_term, pair; cutoff = cut)
     end
-    mdkw = maxdim === nothing ? (;) : (; maxdim)     # no cap unless one is given
-    H.mpo = +(H.mpo, new_term; cutoff = cut, mdkw...)
-    ITensorMPS.truncate!(H.mpo; cutoff = cut, mdkw...)
+    H.mpo = _sum_terms(H.mpo, new_term; cutoff = cut, maxdim)      # no cap unless one is given
     _invalidate_cache!(H)
     return H
 end
@@ -464,7 +461,7 @@ function _layout_nh_hopping_mpo(H::TBHamiltonian, t_forward, t_backward; nn::Int
         A = to_layout(get_diagonal_mpo(H.L, position_sites(H), i -> t(round(Int, i) - 1); type), H)
         return sgn > 0 ? apply(A, K; cutoff = cut, maxdim) : apply(K, A; cutoff = cut, maxdim)
     end
-    return +(hop(t_forward, 1), hop(t_backward, -1); cutoff = cut, maxdim)
+    return _sum_terms(hop(t_forward, 1), hop(t_backward, -1); cutoff = cut, maxdim)
 end
 
 # `axis` belongs to the per-axis hops of a layout; the binary order runs along the linear index.

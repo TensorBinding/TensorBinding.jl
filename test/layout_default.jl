@@ -116,7 +116,7 @@ end
         seedall(9); Hb = get_Hamiltonian(g, p; L, Lx, layout = :binary)
         seedall(9); Ha = get_Hamiltonian(g, p; L, Lx, layout = :auto)
         @test site_layout(Ha) isa AntiMirrorLayout
-        cut = TB._default_mpo_cutoff(2.0^Lx)
+        cut = TB._sum_cutoff(2.0^L)            # the presets' default (core/MPOTools.jl §7)
         @test maxlinkdim(Ha.mpo) <= maxlinkdim(to_layout(Hb, :auto; cutoff = cut).mpo)
         @test maxlinkdim(Ha.mpo) <= maxlinkdim(to_layout(Hb, :auto).mpo)
         Me = labmat(He)

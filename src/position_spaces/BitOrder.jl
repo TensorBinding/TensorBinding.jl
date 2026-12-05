@@ -186,9 +186,11 @@ end
 # Default cutoff of the swaps, a relative weight: about eps, the precision floor of the
 # package's own MPO sums (√eps in amplitude), so round-off below it is dropped and what an
 # exact builder puts in is kept, down to a term of relative weight 1e-16 (a single on-site
-# deviation δ on a uniform V₀ survives when δ/V₀ ≳ 1e-8·√D); below 1e-16·D ≈ 1e-3 it falls
-# as 1e-3/D.
-_swap_cutoff(D::Real) = min(1e-16, 1e-3 / D)
+# deviation δ on a uniform V₀ survives when δ/V₀ ≳ 1e-8·√D). Beyond D ≈ 1e4 it is the rule of
+# the term sums, max(1e-12/D, 1e-26) (core/MPOTools.jl §7), which keeps every element to
+# 1e-6 of the mean row norm: a modulated operator ("chern8" at 2^20 × 2^20) kept its
+# fine-scale weights (down to 1e-28) only so; the former 1e-3/D left it 1e-6 off.
+_swap_cutoff(D::Real) = min(1e-16, _sum_cutoff(D))
 _swap_cutoff(sites::AbstractVector{<:Index}) = _swap_cutoff(prod(float.(dim.(sites))))
 
 # ============================================================

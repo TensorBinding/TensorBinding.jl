@@ -29,7 +29,7 @@
 # The keywords tol_quantics and maxbonddim_quantics of the former QTCI builds are accepted
 # and ignored (a warning when given); `cutoff`, where a preset had one, truncates the exact
 # MPO when given (the value used as given) and is `nothing` (exact) by default, except for
-# HChern8 and HQC2Dsquare (the size-aware cutoff, above).
+# HChern8 and HQC2Dsquare (the size-aware rule of the term sums, core/MPOTools.jl §7).
 
 # ============================================================
 # 1. 1D preset chains
@@ -176,7 +176,7 @@ end
 
 
 """
-    HChern8(Lx, Ly, V, t; a=5/64*2^Lx, t2=0.2t, cutoff=min(1e-8, 0.1/2^max(Lx, Ly))) -> MPO
+    HChern8(Lx, Ly, V, t; a=5/64*2^Lx, t2=0.2t, cutoff=max(1e-12/2^(Lx+Ly), 1e-26)) -> MPO
 
 8-fold "Chern mosaic" Hamiltonian: uniform intra-row hopping `t`, inter-row hopping
 `(−1)^(x+1) t`, and diagonal hoppings modulated by a spatially varying 8-fold pattern
@@ -184,16 +184,19 @@ end
 midpoints. Without modulation (`V t2 = 0`) the diagonal terms are left out.
 
 Built as an exact automaton (the cos² are sums of plane waves, elements good to
-~1e-14·|t|), then compressed by default at `cutoff = min(1e-8, 0.1/2^max(Lx, Ly))`, the
-size-aware cutoff, which keeps every carry class (the bonds across the middle of a row) at
-any size. The exact MPO's bond dimension grows to about 57 at large grids (41 at
-2^10 × 2^10); `cutoff = nothing` keeps it, and a given value is used as is. The former QTCI
-build, capped by `get_Hamiltonian` at 15, was 1.2e-4 off at 2^10 × 2^10.
+~1e-14·|t|), then compressed by default at `cutoff = max(1e-12/2^(Lx+Ly), 1e-26)`, the
+size-aware rule of the term sums (core/MPOTools.jl §7), which keeps every matrix element to
+about 1e-11 of the largest at any size: the automaton is not minimal (bond dimension about 57
+at large grids, 41 at 2^10 × 2^10) and has 13 nonzero singular values per bond, the bond
+dimension of the result. `cutoff = nothing` keeps the automaton, and a given value is used
+as is. Until 0.3 the default was `min(1e-8, 0.1/2^max(Lx, Ly))`, 3e-4 off per element at
+2^10 × 2^10 and 5e-2 at 2^20 × 2^20; the former QTCI build, capped by `get_Hamiltonian` at
+15, was 1.2e-4 off (relative Frobenius) at 2^10 × 2^10.
 """
 function HChern8(Lx::Integer, Ly::Integer, V, t;
                  a::Real             = 5/64 * 2^Lx,
                  t2::Real            = 0.2 * t,
-                 cutoff              = _default_mpo_cutoff(2.0^max(Lx, Ly)),
+                 cutoff              = _sum_cutoff(2.0^(Lx + Ly)),
                  tol_quantics        = nothing,
                  maxbonddim_quantics = nothing)
     _aut_ignored_kw("HChern8"; tol_quantics, maxbonddim_quantics)
@@ -250,22 +253,24 @@ end
 
 
 """
-    HQC2Dsquare(Lx, Ly, t=1.0; cutoff=min(1e-8, 0.1/2^max(Lx, Ly))) -> MPO
+    HQC2Dsquare(Lx, Ly, t=1.0; cutoff=max(1e-12/2^(Lx+Ly), 1e-26)) -> MPO
 
 Quasicrystal-modulated square lattice.  The hopping amplitude at each bond is evaluated
 at the bond midpoint using an 8-fold modulation with two competing wavevectors
 `b1 = 5√5 a/2` and `b2 = √3 Nx a/16`.
 
 Built as an exact automaton (the cosines are sums of plane waves, elements good to
-~1e-12·|t|), then compressed by default at `cutoff = min(1e-8, 0.1/2^max(Lx, Ly))`, the
-size-aware cutoff, which keeps every carry class (the bonds across the middle of a row) at
-any size: about χ 20 and 5e-5 relative Frobenius error at 2^10 × 2^10. `cutoff = nothing`
-keeps the exact MPO (χ 16 at 2^4 × 2^4, 56 at 2^8 × 2^8, about 100 from 2^10 × 2^10), and a
-given value is used as is. The former QTCI build, capped by `get_Hamiltonian` at 15, was
-off by 1.4e-3, 1.1e-2 and 5–7e-2 (relative Frobenius) at 2^4, 2^5 and 2^8–2^10 cells a side.
+~1e-12·|t|), then compressed by default at `cutoff = max(1e-12/2^(Lx+Ly), 1e-26)`, the
+size-aware rule of the term sums (core/MPOTools.jl §7), which keeps every matrix element to
+about 1e-12 of the largest at any size, at bond dimension 20 (the automaton is not minimal:
+χ 16 at 2^4 × 2^4, 56 at 2^8 × 2^8, about 100 from 2^10 × 2^10, with 20 nonzero singular
+values). `cutoff = nothing` keeps the automaton, and a given value is used as is. Until 0.3
+the default was `min(1e-8, 0.1/2^max(Lx, Ly))`, 1e-4 off per element at 2^10 × 2^10 and
+2.5e-2 at 2^20 × 2^20; the former QTCI build, capped by `get_Hamiltonian` at 15, was off by
+1.4e-3, 1.1e-2 and 5–7e-2 (relative Frobenius) at 2^4, 2^5 and 2^8–2^10 cells a side.
 """
 function HQC2Dsquare(Lx::Integer, Ly::Integer, t::Real = 1.0;
-                     cutoff              = _default_mpo_cutoff(2.0^max(Lx, Ly)),
+                     cutoff              = _sum_cutoff(2.0^(Lx + Ly)),
                      tol_quantics        = nothing,
                      maxbonddim_quantics = nothing)
     _aut_ignored_kw("HQC2Dsquare"; tol_quantics, maxbonddim_quantics)

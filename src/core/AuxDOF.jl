@@ -264,23 +264,25 @@ _mpo_is_real(M::MPO) = all(T -> eltype(T) <: Real || all(isreal, Array(T, inds(T
 # −M* only for a Hermitian M: a non-Hermitian term (loss, nonreciprocal hopping) would need
 # −Mᵀ, which neither this nor the τz build gives, so BdG of non-Hermitian Hamiltonians is
 # not supported.
-function _nambu_normal_block(M::MPO, s::Index, side::Symbol; cutoff::Real)
+# The two blocks are summed exactly; `cutoff` is accepted and unused (the caller truncates
+# the whole term once, core/MPOTools.jl §7).
+function _nambu_normal_block(M::MPO, s::Index, side::Symbol; cutoff = nothing)
     attach = side === :pre ? prepend_nambu : postpend_nambu
     _mpo_is_real(M) && return attach(M, s, :tz)
-    return +(attach(M, s, :Pp), attach((-1) * dag(M), s, :Ph); cutoff = cutoff)
+    return _dsum(attach(M, s, :Pp), attach((-1) * dag(M), s, :Ph))
 end
 
 # A normal-state term M (on the position sites) lifted to the sites of H for adding to
 # H.mpo: `ops` on the auxiliary sites it names, the identity on the others, and on a
 # Nambu site the particle-hole structure of _nambu_normal_block (τz for a real term,
-# lifted as before).
-function _lift_normal_term(H, M::MPO, ops::AbstractDict; cutoff::Real)
+# lifted as before). The blocks are summed exactly; `cutoff` is accepted and unused.
+function _lift_normal_term(H, M::MPO, ops::AbstractDict; cutoff = nothing)
     !has_aux(H, :nambu) && return _lift_to_aux_sites(H, M, ops)
     T = _lift_to_aux_sites(H, M, merge(ops, Dict{Index,Any}(_aux_index(H, :nambu) => :tz)))
     _mpo_is_real(T) && return T
     Tp = _lift_to_aux_sites(H, M, merge(ops, Dict{Index,Any}(_aux_index(H, :nambu) => :Pp)))
     Th = _lift_to_aux_sites(H, M, merge(ops, Dict{Index,Any}(_aux_index(H, :nambu) => :Ph)))
-    return +(Tp, (-1) * dag(Th); cutoff = cutoff)
+    return _dsum(Tp, (-1) * dag(Th))
 end
 
 
@@ -300,9 +302,8 @@ sites follow the position bits: `position` defaults to `:post` there, and `:pre`
 error. In the anti-mirror layout the spin site goes to the centre of the chain, and any
 `position` is an error.
 
-`cutoff` is the relative cutoff of the final truncation, by default `min(1e-8, 0.1/D)`, D
-the dimension of the new site space (`1e-8` up to D = 2^23; see "Large systems" in
-[`get_Hamiltonian`](@ref)).
+`cutoff` is the relative cutoff of the final truncation, by default `max(1e-12/D, 1e-26)`, D the
+dimension of the new site space (see "Large systems" in [`get_Hamiltonian`](@ref)).
 
 No-op if `H` is already spinful (`has_aux(H, :spin)`).
 Invalidates all caches.
@@ -314,7 +315,7 @@ function add_spin!(H::TBHamiltonian; cutoff::Union{Nothing,Real}=nothing, maxdim
     pos = _aux_position(H, position, :pre, "add_spin!")
     !has_aux(H, :spin) || return H
     # the dimension once the spin index is added
-    cut = _mpo_cutoff(cutoff, 2 * _cutoff_dim(H), "add_spin!"; keyword="cutoff")
+    cut = _term_cutoff(cutoff, 2 * _site_space_dim(H.sites), "add_spin!"; keyword="cutoff")
     return _attach_spin!(H, cut; maxdim=maxdim, position=pos)
 end
 
@@ -398,8 +399,8 @@ If `add_superconductivity!` was already called, the Zeeman term `Z` enters the h
 block as `−Z*`, as required in BdG: `τ_z ⊗ Z` along x and z, `+h·S_y` in the hole block
 along y (up to v0.2.0 every direction got `τ_z ⊗ Z`, wrong along y).
 
-`tol` is the relative cutoff of the sums, by default `min(1e-8, 0.1/D)`, D the dimension of
-the site space (`1e-8` up to D = 2^23; see "Large systems" in [`get_Hamiltonian`](@ref)).
+`tol` is the relative cutoff of the sum (the term is summed into `H` exactly and the result
+truncated once), by default `max(1e-12/D, 1e-26)`, D the dimension of the site space (see "Large systems" in [`get_Hamiltonian`](@ref)).
 
 Examples
 --------
@@ -420,7 +421,7 @@ function add_zeeman!(H::TBHamiltonian, h;
         error("direction must be :x, :y, or :z; got :$direction")
     pos = _aux_position(H, position, H.aux_side, "add_zeeman!")
     # one resolution, and at most one warning, for the spin step and the Zeeman term
-    cut = _mpo_cutoff(tol, (!has_aux(H, :spin) ? 2 : 1) * _cutoff_dim(H), "add_zeeman!")
+    cut = _term_cutoff(tol, (!has_aux(H, :spin) ? 2 : 1) * _site_space_dim(H.sites), "add_zeeman!")
     _attach_spin!(H, cut; maxdim=maxdim, position=pos)
 
     spin_op = direction == :z ? :Sz : direction == :x ? :Sx : :Sy
@@ -432,8 +433,7 @@ function add_zeeman!(H::TBHamiltonian, h;
     # the identity on any other aux site
     H_Z = _lift_normal_term(H, h_mpo, Dict{Index,Any}(_aux_index(H, :spin) => spin_op); cutoff=cut)
 
-    H.mpo = +(H.mpo, H_Z; maxdim=maxdim, cutoff=cut)
-    ITensorMPS.truncate!(H.mpo; maxdim=maxdim, cutoff=cut)
+    H.mpo = _sum_terms(H.mpo, H_Z; cutoff = cut, maxdim)
     _invalidate_cache!(H)
     return H
 end
@@ -483,9 +483,8 @@ automatically redirects to `:pwave` (uniform `Δ`) or errors (spatially varying 
 - `:pwave`  — antisymmetric NN pairing `Δ·(K_f − K_b)` for spinless chains; `Δ` must be a `Number`
 - `:custom` — arbitrary `Δ(i,j)`; pass a 2-arg function
 
-`tol` is the relative cutoff of the BdG assembly, by default `min(1e-8, 0.1/D)`, D the
-dimension of the BdG site space (`1e-8` up to D = 2^23; see "Large systems" in
-[`get_Hamiltonian`](@ref)); a given `tol` is also the QTCI tolerance of `type=:custom`
+`tol` is the relative cutoff of the BdG assembly (an exact sum of the blocks, truncated
+once), by default `max(1e-12/D, 1e-26)`, D the dimension of the BdG site space (see "Large systems" in [`get_Hamiltonian`](@ref)); a given `tol` is also the QTCI tolerance of `type=:custom`
 (default `1e-8`).
 
 **In the anti-mirror layout** (`get_Hamiltonian(…; layout = :auto)`, [`to_layout`](@ref)) the
@@ -532,7 +531,7 @@ function add_superconductivity!(H::TBHamiltonian, Δ;
 
     pos   = _aux_position(H, position, H.aux_side, "add_superconductivity!")
     pos_s = _pos_sites(H)
-    cut   = _mpo_cutoff(tol, 2 * _cutoff_dim(H), "add_superconductivity!")
+    cut   = _term_cutoff(tol, 2 * _site_space_dim(H.sites), "add_superconductivity!")
 
     # ── Spinless + :swave redirect ───────────────────────────────────────────
     if !has_aux(H, :spin) && type === :swave
@@ -583,17 +582,16 @@ function add_superconductivity!(H::TBHamiltonian, Δ;
     nambu_s = nambu_index()
     _note_factor_site(H, :nambu)
     if pos === :pre
-        H_bdg = +(+(_nambu_normal_block(H.mpo, nambu_s, :pre; cutoff=cut),
-                    prepend_nambu(H_pair,     nambu_s, :tp); cutoff=cut),
-                    prepend_nambu(H_pair_adj, nambu_s, :tm); cutoff=cut)
+        H_bdg = _sum_terms(_nambu_normal_block(H.mpo, nambu_s, :pre),
+                           prepend_nambu(H_pair,     nambu_s, :tp),
+                           prepend_nambu(H_pair_adj, nambu_s, :tm); cutoff = cut, maxdim)
         H.sites = [nambu_s; H.sites]
     else
-        H_bdg = +(+(_nambu_normal_block(H.mpo, nambu_s, :post; cutoff=cut),
-                    postpend_nambu(H_pair,     nambu_s, :tp); cutoff=cut),
-                    postpend_nambu(H_pair_adj, nambu_s, :tm); cutoff=cut)
+        H_bdg = _sum_terms(_nambu_normal_block(H.mpo, nambu_s, :post),
+                           postpend_nambu(H_pair,     nambu_s, :tp),
+                           postpend_nambu(H_pair_adj, nambu_s, :tm); cutoff = cut, maxdim)
         H.sites = [H.sites; nambu_s]
     end
-    ITensorMPS.truncate!(H_bdg; maxdim=maxdim, cutoff=cut)
 
     old_scale, old_center = H.scale, H.center
     H.mpo      = H_bdg
@@ -659,8 +657,8 @@ convention of the 1D term above, with `S_x`, `S_y` the per-axis shifts. `boundar
 by default there and `:periodic` wraps each axis on itself (a torus); `position` is not taken
 (the spin sits at the centre).
 
-`tol` is the relative cutoff of the sums, by default `min(1e-8, 0.1/D)`, D the dimension of
-the site space (`1e-8` up to D = 2^23; see "Large systems" in [`get_Hamiltonian`](@ref));
+`tol` is the relative cutoff of the sum (the term is summed into `H` exactly and the result
+truncated once), by default `max(1e-12/D, 1e-26)`, D the dimension of the site space (see "Large systems" in [`get_Hamiltonian`](@ref));
 a given `tol` is also the QTCI tolerance of a two-argument `λ` (default `1e-8`).
 
 Examples
@@ -688,7 +686,7 @@ function add_soc!(H::TBHamiltonian, λ;
     periodic = _tb_periodic_boundary(something(boundary, :periodic))   # errors on an unsupported boundary
     pos = _aux_position(H, position, H.aux_side, "add_soc!")
     # one resolution, and at most one warning, for the spin step and the SOC term
-    cut = _mpo_cutoff(tol, (!has_aux(H, :spin) ? 2 : 1) * _cutoff_dim(H), "add_soc!")
+    cut = _term_cutoff(tol, (!has_aux(H, :spin) ? 2 : 1) * _site_space_dim(H.sites), "add_soc!")
     _attach_spin!(H, cut; maxdim=maxdim, position=pos)
     pos_s = _pos_sites(H)
 
@@ -714,8 +712,8 @@ function add_soc!(H::TBHamiltonian, λ;
             (shift_mpo(pos_s, 1; cyclic=false), shift_mpo(pos_s, -1; cyclic=false))
         # λ·(iσ_y) ⊗ (K_u − K_d): both factors anti-Hermitian → product Hermitian.
         # :Sy (Hermitian) ⊗ anti-Hermitian would give a non-Hermitian term.
-        +(spin_prepend( λ * K_u, _aux_index(H, :spin), :iSy),
-          spin_prepend(-λ * K_d, _aux_index(H, :spin), :iSy); cutoff=cut)
+        _dsum(spin_prepend( λ * K_u, _aux_index(H, :spin), :iSy),
+              spin_prepend(-λ * K_d, _aux_index(H, :spin), :iSy))
 
     elseif type === :custom
         direction in (:x, :y, :z) ||
@@ -736,8 +734,7 @@ function add_soc!(H::TBHamiltonian, λ;
         error("Unknown SOC type :$type.  Use :rashba, :ising, or :custom.")
     end
 
-    H.mpo = +(H.mpo, H_soc; maxdim=maxdim, cutoff=cut)
-    ITensorMPS.truncate!(H.mpo; maxdim=maxdim, cutoff=cut)
+    H.mpo = _sum_terms(H.mpo, H_soc; cutoff = cut, maxdim)
     _invalidate_cache!(H)
     return H
 end

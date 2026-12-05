@@ -7,8 +7,10 @@
 # rank-1 site projector (_site_projector_mpo) and the left-to-right compressed
 # sum of MPO terms (sum_mpos) that the lattice builders assemble with, with its
 # checked variant _checked_sum_mpos (the sublattice builders) and its Frobenius
-# distance _mpo_distance; and the size-aware default truncation cutoff of the
-# Hamiltonian builders and term adders (_default_mpo_cutoff, _mpo_cutoff).
+# distance _mpo_distance; the size-aware default truncation cutoff of the Hamiltonian
+# builders (_default_mpo_cutoff, _mpo_cutoff); and the rule of the term sums (0.3): the
+# term adders' exact sum and single truncation (_sum_terms, _dsum, _with_links) at
+# _sum_cutoff / _term_cutoff on the whole site space.
 #
 # Main entry points: mpo_kron, interleave_mpo, interleave_mpo_tb, compose_power,
 #   sum_mpos.
@@ -352,4 +354,73 @@ function _mpo_cutoff(value, D::Real, fname::AbstractString; keyword::AbstractStr
               "side in 2D), such as the bond across the middle of a 1D chain; the default is " *
               "min(1e-8, 0.1/D)." maxlog=1 _id=Symbol(fname, :_, keyword, :_size)
     return value
+end
+
+# ------------------------------------------------------------
+# The rule of the term sums (0.3)
+# ------------------------------------------------------------
+#
+# Two faults of the rule above were found at large L (a derivation checked by run,
+# 2026-12-05; examples/nontracked/layout_api/cutoff_rule/findings.md, git-ignored):
+# - ITensorMPS's default `+`, the density-matrix algorithm, diagonalises the sum of the
+#   addends' reduced density matrices without their cross terms. A term's carry channel is
+#   then weighed by the term's own norm and truncated as if the term stood alone: a weak
+#   term, or a strong one whose carry operator differs from H's (a spin matrix, a diagonal
+#   hop), loses its long carries; the truncate! after it scales the bond down by the ratio
+#   of the weights; and with one of two degenerate directions dropped, H comes out
+#   non-Hermitian. It also resolves a channel of weight w only to about eps/w, whatever the
+#   cutoff (3e-7 on a single impurity of 2^40 sites).
+# - A matrix element that is not repeated along the other axis (an impurity, a wrap bond,
+#   the fine content of a smooth term) weighs ∝ 1/D_tot of ‖H‖², not 1/D_long.
+# A term sum is therefore an exact direct sum (`alg = "directsum"`) followed by one
+# truncate! at `_sum_cutoff(D_tot)`, D_tot the dimension of the whole site space. A
+# discarded channel has s² ≤ 1e-12·‖H‖²/D_tot, so it moves no element by more than
+# 1e-6·ā per bond, ā² = ‖H‖²/D_tot the mean squared row norm, whatever the site order. The
+# floor 1e-26 sits above the SVD noise of these sums (≤ a few 1e-27) and takes over beyond
+# D_tot ≈ 2^46.5, where double precision cannot do better in a Frobenius-normalised MPO.
+
+_sum_cutoff(D::Real) = max(1e-12 / Float64(D), 1e-26)
+
+# The cutoff of a term sum on a site space of dimension D (the whole site space): the rule
+# above when `value` is `nothing`, otherwise `value` as given, with a warning (once per
+# function) when it is above 0.3/D, where it can drop a single matrix element of the size
+# of the mean row norm.
+function _term_cutoff(value, D::Real, fname::AbstractString; keyword::AbstractString = "tol")
+    value === nothing && return _sum_cutoff(D)
+    value > 0.3 / D &&
+        @warn "$fname: $keyword = $value can drop a term carried by a single matrix element " *
+              "at this size (D = $(Float64(D)), the dimension of the whole site space), such " *
+              "as an impurity or the bond across the middle of a chain; the default is " *
+              "max(1e-12/D, 1e-26)." maxlog=1 _id=Symbol(fname, :_, keyword, :_size)
+    return value
+end
+
+# W with a dimension-1 link on every bond that has none (the direct sum needs them).
+function _with_links(W::MPO)
+    n = length(W)
+    all(i -> linkind(W, i) !== nothing, 1:(n - 1)) && return W
+    V = copy(W)
+    for i in 1:(n - 1)
+        linkind(V, i) === nothing || continue
+        l = Index(1, "Link,l=$i")
+        V[i] = V[i] * ITensor(1.0, l)
+        V[i + 1] = V[i + 1] * ITensor(1.0, l)
+    end
+    return V
+end
+
+# The exact sum of MPOs on the same sites (a direct sum of their bonds), not truncated:
+# the parts of one term, which the term sum then truncates once.
+function _dsum(terms::MPO...)
+    length(terms) == 1 && return copy(terms[1])
+    length(first(terms)) == 1 && return MPO([sum(t[1] for t in terms)])
+    return +(map(_with_links, terms)...; alg = "directsum")
+end
+
+# A sum of Hamiltonian terms: the exact direct sum, then one truncate! at `cutoff` (and
+# `maxdim` when given). Use _term_cutoff for the cutoff.
+function _sum_terms(terms::MPO...; cutoff::Real, maxdim = nothing)
+    W = _dsum(terms...)
+    ITensorMPS.truncate!(W; cutoff, (maxdim === nothing ? (;) : (; maxdim))...)
+    return W
 end

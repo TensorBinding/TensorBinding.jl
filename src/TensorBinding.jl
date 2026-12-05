@@ -104,7 +104,8 @@ export chern_marker_gpu, get_bands_gpu, get_dos_stochastic_gpu,
 #                            → Fibonacci*, MPOTools*
 # core/MPOTools.jl           mpo_kron, interleave_mpo & co., compose_power, _site_projector_mpo,
 #                            sum_mpos, _checked_sum_mpos, the size-aware default cutoff of the builders
-#                            (_default_mpo_cutoff, _mpo_cutoff)
+#                            (_default_mpo_cutoff, _mpo_cutoff), the rule of the term sums of the
+#                            adders (_sum_terms, _dsum, _sum_cutoff, _term_cutoff)
 #                            → Utils
 # lattice/automata.jl        exact carry-automaton MPOs of lattice operators (_automaton_mpo:
 #                            per-register carry transducers, direct sum, exact minimisation),

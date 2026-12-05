@@ -183,7 +183,7 @@ function _native_sublattice_hamiltonian(lattice::Symbol, Lx::Integer, Ly::Intege
     # (_sublattice_automaton): y bits most significant first, the sublattice site, x bits
     # least significant first. A cutoff or maxdim given explicitly truncates it.
     cut = cutoff === nothing ? nothing :
-          _mpo_cutoff(cutoff, B.n_sub * 2.0^max(Lx, Ly), "the native lattice builder";
+          _term_cutoff(cutoff, B.n_sub * 2.0^(Lx + Ly), "the native lattice builder";
                       keyword = "cutoff")
     return _sublattice_automaton(Lx, Ly, B.n_sub, tag, _aut_sublattice_terms(B.n_sub, B.intra, B.bonds);
                                  cutoff = cut, maxdim, scale = B.scale,
@@ -271,7 +271,7 @@ function _build_sublattice_native(entry, params, L; scale = nothing, tol = nothi
     Ly = get(kwargs, :Ly, L - Lx)
     args = Tuple(_param(params, k, v; scalar = k === :t) for (k, v) in pairs(entry.defaults))
     # exact unless tol (a cutoff) or maxdim (a cap) is given, as the binary builds
-    cut = tol === nothing ? nothing : _mpo_cutoff(tol, entry.n_sub * 2.0^max(Lx, Ly), "get_Hamiltonian")
+    cut = tol === nothing ? nothing : _term_cutoff(tol, entry.n_sub * 2.0^(Lx + Ly), "get_Hamiltonian")
     ref_sites === nothing || _check_ref_sites(ref_sites, siteinds("Qubit", L), entry.name)
     H = _native_sublattice_hamiltonian(_NATIVE_LATTICE[entry.builder], Lx, Ly, args[1];
                                        t2 = length(args) > 1 ? args[2] : 0.0, cutoff = cut, maxdim,

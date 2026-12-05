@@ -372,7 +372,7 @@ function ssh_sublattice_hamiltonian(L::Integer, t::Number = 1.0, d::Number = 0.0
         throw(ArgumentError("ssh_sublattice_hamiltonian: a chain has no anti-mirror layout; " *
                             "use layout = :auto or :chain"))
     cut = cutoff === nothing ? nothing :
-          _mpo_cutoff(cutoff, 2 * 2.0^L, "ssh_sublattice_hamiltonian"; keyword="cutoff")
+          _term_cutoff(cutoff, 2 * 2.0^L, "ssh_sublattice_hamiltonian"; keyword="cutoff")
     H = _ssh_sublattice_hamiltonian(L, t, d; cutoff=cut, maxdim=maxdim)
     # `layout = :auto` or `:chain`: the chain layout (the sublattice site after the bits)
     return _builder_layout(H, layout, "ssh_sublattice_hamiltonian"; cutoff = cut, maxdim)

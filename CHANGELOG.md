@@ -373,6 +373,74 @@ Each old spelling warns once per name and session (a `@warn`; under
 
 ### Changed results
 
+- **The term adders sum exactly and truncate once, at a cutoff on the whole site space**
+  (`core/MPOTools.jl` §7: `_sum_terms`, `_sum_cutoff`, `_term_cutoff`). `add_hopping!`,
+  `add_hopping_2D!`, `add_onsite!`, `add_spin!`, `add_zeeman!`, `add_soc!`,
+  `add_superconductivity!`, `add_tjunction!`, the non-Hermitian adders (`add_nh_onsite!`,
+  `add_loss!`, `add_nh_nonreciprocal_hopping!`, `nh_nonreciprocal_hopping_mpo`,
+  `hermitized_hamiltonian`), their anti-mirror twins, the BdG and spin assemblies
+  (`spin_hamiltonian`, `bdg_hamiltonian`, `bdg_spin_hamiltonian`), the confinement of
+  `Exciton_Hamiltonian` and the delta impurity of `get_qpi` now add their term to `H` as an
+  exact direct sum of the bonds (`+(…; alg = "directsum")`) followed by one `truncate!` at
+  `max(1e-12/D, 1e-26)`, D the dimension of the whole site space; a discarded channel then
+  moves no matrix element by more than 1e-6 of the mean row norm. Up to 0.2 they used
+  ITensorMPS's default `+` (the density-matrix algorithm) at `min(1e-8, 0.1/D)` (D along the
+  longer side in 2D), which diagonalises the addends' density matrices without their cross
+  terms and so truncates a new term as if it stood alone. Found by the large-L check of the
+  default layout and derived by a Fable review (verified by run); what it fixes:
+  - **2D terms across a mid-line:** the bond across the y mid-line, hop and new term alike,
+    came out scaled by 0.9615 after `add_soc!(:rashba)` or `p_x + i p_y` pairing at
+    2^20 × 2^20 in the anti-mirror layout, by 0.7273 after `add_hopping!(nn = 2)` on 4 × 2^34
+    in both orders, and `H` came out non-Hermitian when one of two degenerate directions was
+    dropped; 2e-6 to 4e-6 remained on 2^34 × 4 at any `tol` (the √eps floor of `+`).
+  - **The Rashba wrap of a chain with the spin appended** (`position = :post`, the default of
+    the 1D chain layout) was scrambled from L = 21 (0.038 and −0.0077 for 0 and −0.2).
+  - **Single elements:** a single impurity `add_onsite!(H, v)` of V = 0.2 vanished from a
+    2^22-site chain, V = 0.3 from 2^11 × 2^11; the `get_qpi` delta impurity was summed at the
+    KPM `cutoff`.
+  - **Weak and smooth terms:** a term of 1e-3 was 2–12 % off on carry lines at 2^8 × 2^8;
+    a Gaussian on-site potential 7.8e-5 off on a 2^30 chain and 1e-3 off on 2^10 × 2^10
+    (now the QTCI tolerance, ~5e-9; bond dimension +3 to +4, the term's true fine structure).
+  - Exact terms keep their bond dimension, or lose a redundant bond: `add_onsite!` no longer
+    leaves the extra one of `+` (e.g. χ 4 → 3 for a constant). Sums are about 3× faster.
+  - **The compressed presets** `"chern8"` and `"qc2dsquare"` compress at the same rule on
+    `2^(Lx+Ly)`: elements to ~1e-11 at the same bond dimension (13 and 20; the automata are not
+    minimal), where `min(1e-8, 0.1/2^max(Lx, Ly))` left them 3e-4 / 1e-4 off at 2^10 × 2^10 and
+    5–10 % off at 2^20 × 2^20.
+  - **Conversions between layouts** (`to_layout`) swap at `min(1e-16, max(1e-12/D, 1e-26))`:
+    unchanged up to D ≈ 1e4, tighter beyond (the converted `"chern8"` was 1e-6 off at
+    2^20 × 2^20, now 2e-13).
+  - **Warnings:** an explicit `tol` is used as given and warns above `0.3/D` with D the whole
+    site space (it was the longer side in 2D): `tol = 1e-8` now warns from 2^25 states in 2D,
+    where it does erase an impurity of order t.
+  - The builders' own truncations (`"custom"`, `"haldane"`, the QTCI terms inside the adders,
+    the stacked and twisted builders' fixed cutoffs, the projected spaces) and the mean-field
+    sums of the SCF loops keep their defaults in this commit.
+  - Test `test/bugfix_term_sum_elements.jl` (single elements at 2^20 × 2^20, 4 × 2^34,
+    2^34 × 4 and on 2^22–2^40-site chains, both layouts).
+  - **Golden data regenerated**, each case spliced into the stored file with every other
+    entry kept (the data headers name them), in both data sets unless marked:
+    - more accurate: lattice `add_hopping_2D_square_L4_pos1d_nn1` (binary; a modulated hop
+      was 2e-4 off, now exact, one more bond) and
+      `add_hopping_2D_triangular_bravais_L4_pos2d_dir_nn1` (1.8e-4, likewise);
+    - truncation-dominated (an explicit cutoff or bond cap, or a bubble that moves by 0.5 %
+      between `maxdim` 20 and 400 itself): rpa `magnon_*_spin3_z_fwd_kpm_ef03_cutoff_verbose`
+      (`cutoff = 1e-4`, `maxdim = 6`: 4–5 %) and `bubble_spin2_ydir_kpm` (`:auto` only,
+      1.4 %); nh the twelve `*_truncated` cases (an explicit truncation of the hermitized
+      block: up to 1.6 %); scftopo `tbsystem/add_onsite!/f1d_maxdim1` (a χ = 1 cap: another
+      rank-1 approximation);
+    - rounding (1e-12 to 1.5e-7): kpm `get_ldos_spectrum/spin3` (binary); rpa
+      `magnon_bubble_spin2_z_defaults`, `magnon_chi_spin2_z_defaults`,
+      `magnon_wynn_spin2_z_defaults`, `magnon_chi_spin3_z_fwd_krylov_mcweeny_tol`,
+      `magnon_wynn_spin3_z_fwd_krylov_mcweeny_tol`; scftopo `purification/mcweeny_tb`,
+      `topology/_get_projector/{KPM_fresh, KPM_rebuilds_short_tn_cache, mcweeny}`,
+      `topology/get_C/hofstadter_auto_geometry_staggered`,
+      `topology/valley/{C_K, C_K_prime_nosign_flat}`,
+      `topology/pump/{thouless_pump, get_thouless_pump}`,
+      `scf/get_scf/swave_hole_complement_mu_seed`,
+      `scf/scf_swave_superconducting/pairing_only_sp2`, and `scf/get_scf/swave_hubbard`,
+      `scf/scf_swave_hubbard/direct` (binary) or `scf/swave_profiles` (`:auto`).
+    - The qft, gpu and dynamics data, and every other case, pass unchanged.
 - **The default layout** (`:auto`; see **Upgrading from 0.2**). At the default the
   operators are those of the binary order in another site order (native builds equal to
   them to 1e-14, or conversions exact up to the swap cutoff, 1e-16 in relative weight),
