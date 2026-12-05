@@ -299,13 +299,15 @@ end
 
 # get_Hamiltonian build function of a projected position space: rejects ref_sites.
 _projected_build(f, space::AbstractString) =
-    function (params, L, N, sites; ref_sites=nothing, tol=nothing, kwargs...)
+    function (params, L, N, sites; ref_sites=nothing, tol=nothing, maxdim=nothing, kwargs...)
         ref_sites === nothing ||
             throw(ArgumentError("ref_sites is not supported for $space"))
-        # the default (`tol = nothing`) is the builders' own, the rule of the term sums on the
-        # ambient site space (core/MPOTools.jl §7); up to 0.2 get_Hamiltonian passed 1e-8, which
-        # lost the deep-carry bonds from L ≈ 24–27
-        return f(params, L; tol=tol, kwargs...)
+        # the defaults (`nothing`) are the builders' own: for `tol` the rule of the term sums on
+        # the ambient site space (core/MPOTools.jl §7; up to 0.2 get_Hamiltonian passed 1e-8,
+        # which lost the deep-carry bonds from L ≈ 24–27), for `maxdim` 200 (up to 0.2 the
+        # implicit 15, which cut the k-bonacci builds from k = 5)
+        md = maxdim === nothing ? (;) : (; maxdim)
+        return f(params, L; tol=tol, md..., kwargs...)
     end
 
 

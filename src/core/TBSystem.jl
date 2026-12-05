@@ -606,9 +606,9 @@ Projected position spaces (quasicrystals; `H.N` counts the admissible sites only
 | `"kbonacci"`      | `(A, B, C, …[, t, onsite])` or `(values=(a_1, …, a_k)[, t, onsite])` | `k` (required; `k=3` Tribonacci), `model`, `boundary`, `padding` |
 
 These call [`fibonacci_hamiltonian`](@ref), [`metallic_mean_hamiltonian`](@ref) and
-[`kbonacci_hamiltonian`](@ref) with `cutoff=tol` (by default their own, the rule of the term
-sums on the ambient site space; `1e-8` up to 0.2) and `maxdim=maxdim`; they reject
-`ref_sites`.
+[`kbonacci_hamiltonian`](@ref) with `cutoff=tol` and `maxdim=maxdim`, by default their own
+(the rule of the term sums on the ambient site space, and 200; `1e-8` and 15 up to 0.2);
+they reject `ref_sites`.
 
 Preset models (routed through [`build_hamiltonian`](@ref) and `MODEL_REGISTRY`)
 -------------------------------------------------------------------------------
@@ -679,7 +679,8 @@ Common keyword arguments
                 (`2^L`, `(m+1)^L` for the metallic means; `1e-8` up to 0.2, which cut their
                 deep bonds from L ≈ 24–27)
 - `maxdim`    : maximum MPO bond dimension of a truncated MPO. By default (`nothing`)
-                15 for the models built with a truncation; the exact automata are
+                15 for `"custom"` and `"haldane"`, the projected spaces' builders' own 200
+                (15 up to 0.2, which cut the k-bonacci builds from k = 5); the exact automata are
                 truncated only when `tol` (the cutoff, no cap) or `maxdim` (the cap) is
                 given
 - `layout`    : the site layout to build in: `:auto` (the default since 0.3: the chain
@@ -799,9 +800,11 @@ function get_Hamiltonian(geometry::String, params;
     # index-id RNG stream is what it always was).
     projected = entry.kind === :projected
     sites = projected ? nothing : siteinds("Qubit", L)
-    # The exact automata see `maxdim` only when it is given (a cap on the exact MPO); every
-    # other builder, and the scale maker, get the former default 15.
-    md = (maxdim === nothing && !_is_exact_automaton(entry)) ? 15 : maxdim
+    # The exact automata see `maxdim` only when it is given (a cap on the exact MPO), the
+    # projected spaces too (their builders' own default, 200: up to 0.2 the implicit 15 cut the
+    # k-bonacci intermediates from k = 5, a wrong, non-Hermitian H); every other builder, and
+    # the scale maker, get the former default 15.
+    md = (maxdim === nothing && !_is_exact_automaton(entry) && !projected) ? 15 : maxdim
     ms = something(maxdim, 15)
     # The presets compressed by default, for another layout: built exact here, converted
     # exactly and compressed in the layout below (a conversion of the compressed binary

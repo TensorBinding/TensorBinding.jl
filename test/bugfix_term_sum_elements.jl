@@ -202,6 +202,17 @@ block(H, A, x, y, dx, dy, Nx) = [el(H, lin(x, y, Nx), a, lin(x + dx, y + dy, Nx)
         end
     end
 
+    # get_Hamiltonian passed its implicit maxdim = 15 to the projected builders up to 0.2,
+    # which cut the k-bonacci intermediates from k = 5 (0.70 off at L = 10, non-Hermitian).
+    @testset "get_Hamiltonian(\"kbonacci\"; k = 5) is the builder's Hamiltonian" begin
+        v = (1.0, 0.6, 0.8, 0.7, 0.9)
+        Hg = get_Hamiltonian("kbonacci", (values = v,); L = 10, k = 5)
+        Hb = TB.kbonacci_hamiltonian(5, 10; values = v)
+        M = TB._mpo_dense_matrix
+        @test maximum(abs, M(Hg.mpo) - M(Hb.mpo)) < 1e-10
+        @test maximum(abs, M(Hg.mpo) - M(Hg.mpo)') < 1e-10
+    end
+
     # The SCF pair kernel keeps the bond across the middle at L = 28 (the solver's 1e-8 lost it
     # from L = 26).
     @testset "the pair-distance kernel at L = 28" begin

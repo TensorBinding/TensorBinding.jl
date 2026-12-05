@@ -502,8 +502,8 @@ Each old spelling warns once per name and session (a `@warn`; under
     non-Hermitian from L = 24; the builders' `1e-12` lost them from L = 37–40, the
     metallic-mean chains from L = 20 (`get_Hamiltonian`) and 26 (builder), the k-bonacci
     chains from L = 26–30 and 42. Now exact (checked to L = 60, 26 and 42) at the same bond
-    dimensions, and Hermitian to 1e-14 (6e-6 before) (k-bonacci through `get_Hamiltonian`:
-    k ≤ 4).
+    dimensions, and Hermitian to 1e-14 (6e-6 before). `get_Hamiltonian` also leaves them
+    their own `maxdim` (see **Fixed**).
   - **The twisted builders** keep `cutoff = 1e-8` and sum exactly at it. Their accuracy is
     set by the truncation of the couplings inside `hopping2MPO` (1.5e-6 at `tol = 1e-6`
     before it, 2e-3 after it), which ignored the builders' `tol` and `cutoff` up to 0.2:
@@ -674,6 +674,14 @@ Each old spelling warns once per name and session (a `@warn`; under
 
 ### Fixed
 
+- **`get_Hamiltonian("kbonacci"; k ≥ 5)` returned a wrong, non-Hermitian Hamiltonian.** It
+  passed its implicit `maxdim = 15` (the cap of the models built with a truncation) to the
+  projected builders, whose intermediates need more from k = 5: at L = 10 the result was
+  0.70 off the exact one (k = 5) and 0.90 (k = 6), non-Hermitian by as much. The projected
+  spaces now keep their builders' own default, `maxdim = 200`, unless one is given; the
+  Fibonacci, metallic-mean (m ≤ 4 checked) and k ≤ 4 builds stayed below 15 and do not
+  change. Found by the Fable review of the term-sum fixes. Test
+  `test/bugfix_term_sum_elements.jl` (k = 5 through `get_Hamiltonian` against the builder).
 - **`get_correction_vector` on GPU inputs** (an MPO and a probe uploaded to the GPU) threw a
   `MethodError`: the operator-norm estimate of its residual check (`_opnorm_estimate`,
   `src/solvers/Krylov.jl`) drew its random state on the CPU and applied the GPU operator
