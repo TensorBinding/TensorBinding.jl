@@ -140,7 +140,72 @@ block(H, A, x, y, dx, dy, Nx) = [el(H, lin(x, y, Nx), a, lin(x + dx, y + dy, Nx)
         lay === :binary && @test_logs w match_mode = :any TB.add_spin!(mk(); cutoff = t)
         @test_logs w match_mode = :any (H = mk(); TB.add_spin!(H); TB.add_superconductivity!(H, 0.1; tol = t))
         @test_logs w match_mode = :any TB.add_nh_onsite!(mk(), 0.1im; tol = t)
+        @test_logs w match_mode = :any TB.add_soc!(mk(), 0.1; type = :rashba, tol = t)
+        @test_logs w match_mode = :any TB.add_onsite!(mk(), n -> 0.1 * cos(0.3n); tol = t)
+        @test_logs w match_mode = :any TB.add_hopping!(mk(), n -> 0.2 + 0.01 * (n % 3); tol = t)
+        # the builders' `cutoff`, on their whole site space (two layers, three arms)
+        @test_logs w match_mode = :any TB.bilayer_hamiltonian(:square, 4, 4; cutoff = t, layout = lay)
+        @test_logs w match_mode = :any TB.multilayer_hamiltonian(:triangular, 4, 4, 3; cutoff = t, layout = lay)
         @test_logs min_level = Logging.Warn TB.add_onsite!(mk(), 0.1; tol = 1e-12)   # a safe tol: silent
+    end
+    @test_logs (:warn, r"whole site space") match_mode = :any TB.tjunction_lattice_hamiltonian(2, 2, 4, 1.0, 0.5, 0.3; cutoff = 0.003)
+
+    # The T-junction lattice keeps a weak junction: its single-site couplings weigh
+    # (t_j/t)²/2^L of ‖H‖², and the fixed 1e-8 left them at 1e-20 (three decoupled arms).
+    @testset "the T-junction lattice keeps a weak junction" begin
+        H = TB.tjunction_lattice_hamiltonian(2, 2, 16, 1.0, 0.02, 0.3)
+        s = H.sites
+        bitsof(n, L) = [((n >> (L - i)) & 1) + 1 for i in 1:L]
+        st(cell, ch, arm) = [bitsof(cell, 4); bitsof(ch, 16); arm]
+        function mel(r, c)
+            T = ITensor(1.0)
+            for i in eachindex(s); T *= H.mpo[i] * onehot(s[i]' => r[i]) * onehot(s[i] => c[i]); end
+            return real(scalar(T))
+        end
+        for cell in (0, 11), (a, b) in ((1, 2), (2, 1), (1, 3))
+            @test mel(st(cell, 0, a), st(cell, 0, b)) ≈ 0.02 rtol = 1e-6
+        end
+    end
+
+    # The SCF mean-field Hamiltonian is H0 plus its Hartree term (the density-matrix `+` at the
+    # solver's cutoff left it 8e-4 off on this chain).
+    @testset "the SCF Hamiltonian is H0 + Hartree" begin
+        H0 = get_Hamiltonian("chain_1d", 1.0; L = 10, layout = :binary)
+        TB.add_onsite!(H0, n -> 0.6 * exp(-((n - 400) / 120)^2) + 0.3 * cos(0.21 * n))
+        r = TB.get_scf(H0, 1.0, :cdw; scale = 4.0, maxiters = 3, maxdim = 80, cutoff = 1e-8, verbose = false)
+        M = TB._mpo_dense_matrix                                     # one contraction, not 2^20 elements
+        @test maximum(abs, M(r.ham.mpo) - M(H0.mpo) - M(r.hartree_mpo)) < 1e-6
+    end
+
+    # The projected spaces keep their deep-carry bonds and their wrap (through get_Hamiltonian
+    # the fixed 1e-8 lost them from L = 27; the on-site model's wrap was non-Hermitian from 24).
+    @testset "a Fibonacci chain at L = 30 keeps its deepest bond and its wrap" begin
+        H = get_Hamiltonian("fibonacci", (A = 1.0, B = 0.6); L = 30)
+        sp = H.position_space
+        ψ(n) = TB.physical_site_state(sp, H, n + 1)                 # the 0-based physical site n
+        pel(m, n) = inner(ψ(m)', H.mpo, ψ(n))
+        firstdigit(p) = argmax(vec(sum(abs, Array(p[1], siteind(p, 1), linkind(p, 1)); dims = 2)))
+        lo, hi = 1, H.N                                              # the first site with a leading 1
+        while lo < hi
+            mid = (lo + hi) ÷ 2
+            firstdigit(ψ(mid - 1)) > 1 ? (hi = mid) : (lo = mid + 1)
+        end
+        w, N = lo - 1, H.N
+        for (m, n) in ((w, w - 1), (0, N - 1))
+            x = pel(m, n)
+            @test abs(x) > 0.5                                       # A = 1 or B = 0.6
+            @test x ≈ conj(pel(n, m)) atol = 1e-9
+        end
+    end
+
+    # The SCF pair kernel keeps the bond across the middle at L = 28 (the solver's 1e-8 lost it
+    # from L = 26).
+    @testset "the pair-distance kernel at L = 28" begin
+        L = 28; s = siteinds("Qubit", L)
+        K = TB.pair_distance_interaction_mpo(L, s, 1, 1.0)
+        m = 2^(L - 1)
+        @test real(inner(TB.binary_to_MPS(m, L, s)', K, TB.binary_to_MPS(m - 1, L, s))) ≈ 1.0 rtol = 1e-9
+        @test real(inner(TB.binary_to_MPS(m - 1, L, s)', K, TB.binary_to_MPS(m, L, s))) ≈ 1.0 rtol = 1e-9
     end
 end
 

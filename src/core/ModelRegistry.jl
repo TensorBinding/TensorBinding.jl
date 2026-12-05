@@ -302,9 +302,10 @@ _projected_build(f, space::AbstractString) =
     function (params, L, N, sites; ref_sites=nothing, tol=nothing, kwargs...)
         ref_sites === nothing ||
             throw(ArgumentError("ref_sites is not supported for $space"))
-        # get_Hamiltonian's default tol is size-aware (_default_mpo_cutoff); the projected
-        # spaces keep the 1e-8 it was up to v0.2.0, their large-L behaviour being unchecked
-        return f(params, L; tol=something(tol, 1e-8), kwargs...)
+        # the default (`tol = nothing`) is the builders' own, the rule of the term sums on the
+        # ambient site space (core/MPOTools.jl §7); up to 0.2 get_Hamiltonian passed 1e-8, which
+        # lost the deep-carry bonds from L ≈ 24–27
+        return f(params, L; tol=tol, kwargs...)
     end
 
 

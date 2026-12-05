@@ -8,7 +8,7 @@
 #   monolayer_hamiltonian.
 #
 # Depends on: core/Utils.jl (fix_sites, prepend_layer_projector,
-# prepend_layer_hopping), core/MPOTools.jl (sum_mpos), core/Hamiltonian.jl
+# prepend_layer_hopping), core/MPOTools.jl (_sum_terms, _dsum), core/Hamiltonian.jl
 # (hopping2MPO), core/TBSystem.jl (TBHamiltonian), lattice/geometry.jl
 # (lattice_positions) and core/ModelRegistry.jl (build_hamiltonian).
 #
@@ -20,14 +20,14 @@
 # ============================================================
 
 """
-    monolayer_hamiltonian(lattice, Lx, Ly, sites; t=1.0, cutoff=max(1e-12/2^(Lx+Ly), 1e-26)) -> MPO
+    monolayer_hamiltonian(lattice, Lx, Ly, sites; t=1.0, cutoff=nothing) -> MPO
 
 NN tight-binding Hamiltonian MPO on `L = Lx+Ly` qubit `sites` for
 `lattice ∈ {:square, :triangular, :honeycomb}` with uniform hopping `t`.
 Delegates to `build_hamiltonian` and replaces internal site indices with `sites`.
 """
 function monolayer_hamiltonian(lattice::Symbol, Lx::Int, Ly::Int, sites;
-                               t::Number = 1.0, cutoff::Real = _sum_cutoff(2.0^(Lx + Ly)))
+                               t::Number = 1.0, cutoff::Union{Nothing,Real} = nothing)
     _require_label_sites(sites, "monolayer_hamiltonian")
     model = lattice === :square     ? "square_2d"     :
             lattice === :triangular ? "triangular_2d" :
@@ -74,11 +74,13 @@ which is Hermitian: V_{lk}(i,j) = conj(V_{kl}(j,i)), i.e. V_{lk} = V_{kl}†, fo
 - `t_inter`  : interlayer hopping amplitude
 - `α_decay`  : exponential decay constant for interlayer hopping
 - `tol`      : QTCI tolerance passed to `hopping2MPO`
-- `cutoff`   : the cutoff of the final truncation (the layers and their couplings are summed
-               exactly and truncated once), also for the monolayer and the conversion to a
-               layout. The default `1e-8` is not the size-aware rule of the term sums: the
-               QTCI couplings (`tol`) limit the accuracy, and a tighter cutoff mostly keeps
-               their noise (χ 34 → 153 at 2^5 × 2^5 for no gain on the square bilayer)
+- `cutoff`   : the cutoff of the couplings' and the final truncation (the layers and their
+               couplings are summed exactly and truncated once), also for the monolayer and
+               the conversion to a layout. The default `1e-8` keeps the worst coupling to
+               about 1 % of `t_inter` (2.5e-3 at 2^5 × 2^5, χ 49); a smaller one with a
+               smaller `tol` buys accuracy for bonds (1e-10: 4e-4, χ 87; 1e-12: 2e-5, χ 129).
+               The couplings take `cutoff` when it is tighter than `hopping2MPO`'s own
+               (`min(1e-8, 0.1/2^L)`); before 0.3 they kept that one whatever `cutoff` said
 - `maxdim`   : maximum bond dimension of the final MPO
 - `layout`   : the site layout of the result, `:auto` (the default since 0.3), `:binary`,
                `:antimirror` or `:chain`, converted with [`to_layout`](@ref) at `cutoff` and
@@ -104,9 +106,9 @@ function twisted_multilayer_hamiltonian(
     n_layers ≥ 2 || error("Need at least 2 layers; got $n_layers.")
     L = Lx + Ly;  N = 2^L
     # The parts are summed exactly and the whole truncated once at `cutoff` (core/MPOTools.jl
-    # §7). The default stays the fixed 1e-8, not the rule of the term sums: the QTCI couplings
-    # (at `tol`) limit the accuracy, and under the rule they keep their noise (χ 34 → 153 at
-    # 2^5 × 2^5 for the square bilayer, with the same 2.6e-3 error on the couplings).
+    # §7); the couplings are truncated at it too. The default stays the fixed 1e-8, not the rule
+    # of the term sums: V is genuinely high-rank (at 2^5 × 2^5 for the square bilayer, 1e-8 →
+    # χ 49 and 2.5e-3 of t_inter on the worst coupling; 1e-10 → 87, 4e-4; 1e-12 → 129, 2e-5).
     cut = cutoff
 
     # Site spaces: one dim-n_layers layer site + L position qubits
@@ -134,12 +136,17 @@ function twisted_multilayer_hamiltonian(
         # A complex t_inter needs complex tensors (it threw an InexactError, and V_lk was
         # the transpose, not the adjoint); a real one keeps the Float64 build.
         T_V     = t_inter isa Real ? Float64 : ComplexF64
-        Vkl_mpo = hopping2MPO(V_kl, N, pos_sites; tol=tol, type=T_V)
-        Vlk_mpo = hopping2MPO(V_lk, N, pos_sites; tol=tol, type=T_V)
+        # the couplings truncated at the builder's cutoff when it is tighter than hopping2MPO's
+        # own (min(1e-8, 0.1/N)), so the default is unchanged at every N; before 0.3 they were
+        # truncated at hopping2MPO's whatever `cutoff` said, and neither `tol` nor `cutoff`
+        # could improve them
+        vcut    = min(cut, _default_mpo_cutoff(N))
+        Vkl_mpo = hopping2MPO(V_kl, N, pos_sites; tol=tol, type=T_V, cutoff=vcut)
+        Vlk_mpo = hopping2MPO(V_lk, N, pos_sites; tol=tol, type=T_V, cutoff=vcut)
 
         term = _dsum(prepend_layer_hopping(Vkl_mpo, layer_s, k, l),
                      prepend_layer_hopping(Vlk_mpo, layer_s, l, k))
-        # the layer pairs accumulate by exact sums, each truncated at the rule (bounded bonds)
+        # the layer pairs accumulate by exact sums, each truncated at `cutoff` (bounded bonds)
         H_inter = H_inter === nothing ? term : _sum_terms(H_inter, term; cutoff = cut)
     end
 

@@ -266,7 +266,7 @@ end
 """
     kbonacci_hamiltonian(k, L; values, model=:hopping, t=1.0, onsite=0.0,
                          boundary=:periodic, scale=nothing, padding=1.05,
-                         cutoff=1e-12, maxdim=200) -> TBHamiltonian
+                         cutoff=nothing, maxdim=200) -> TBHamiltonian
 
 Construct the k-bonacci chain of order `k` (`a_i -> a_1 a_(i+1)`, `a_k -> a_1`)
 in its projected numeration position space on `L` Qubit sites. `values` holds
@@ -291,7 +291,7 @@ function kbonacci_hamiltonian(
     boundary::Symbol=:periodic,
     scale=nothing,
     padding::Real=1.05,
-    cutoff::Real=1e-12,
+    cutoff::Union{Nothing,Real}=nothing,
     maxdim::Integer=200,
 )
     k >= 2 || throw(ArgumentError("k-bonacci order k must be at least 2"))
@@ -315,6 +315,10 @@ function kbonacci_hamiltonian(
     end
 
     sites = siteinds("Qubit", L; conserve_qns=false)
+    # the rule of the term sums on the ambient site space (core/MPOTools.jl §7), or a given
+    # cutoff (used as given): a fixed relative cutoff on these 2^L-dimensional spaces lost the
+    # deep-carry bonds at large L (Fibonacci through get_Hamiltonian, 1e-8: from L = 27)
+    cutoff = _term_cutoff(cutoff, _site_space_dim(sites), "kbonacci_hamiltonian"; keyword = "cutoff")
     word_mps = _kbonacci_automaton_mps(k, sites; values=amplitudes)
     valid_mps = _kbonacci_automaton_mps(k, sites; values=ones(k))
     word = mps_to_diagonal_mpo(word_mps, sites)
@@ -349,7 +353,7 @@ function kbonacci_hamiltonian(
 end
 
 function _build_kbonacci(params, L::Integer;
-                         k=nothing, scale=nothing, tol=1e-12, maxdim=200,
+                         k=nothing, scale=nothing, tol=nothing, maxdim=200,
                          kwargs...)
     k === nothing && throw(ArgumentError(
         "get_Hamiltonian(\"kbonacci\", …) requires the keyword k " *

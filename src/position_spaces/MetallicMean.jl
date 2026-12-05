@@ -256,7 +256,7 @@ end
 """
     metallic_mean_hamiltonian(m, L; A, B, model=:hopping, t=1.0, onsite=0.0,
                               boundary=:periodic, scale=nothing, padding=1.05,
-                              cutoff=1e-12, maxdim=200) -> TBHamiltonian
+                              cutoff=nothing, maxdim=200) -> TBHamiltonian
 
 Construct the metallic-mean chain with parameter `m` (`A -> A^m B`, `B -> A`)
 in its projected numeration position space on `L` Qudit sites of dimension
@@ -279,7 +279,7 @@ function metallic_mean_hamiltonian(
     boundary::Symbol=:periodic,
     scale=nothing,
     padding::Real=1.05,
-    cutoff::Real=1e-12,
+    cutoff::Union{Nothing,Real}=nothing,
     maxdim::Integer=200,
 )
     m >= 1 || throw(ArgumentError("metallic-mean parameter m must be at least 1"))
@@ -298,6 +298,10 @@ function metallic_mean_hamiltonian(
     end
 
     sites = siteinds("Qudit", L; dim=m + 1)
+    # the rule of the term sums on the ambient site space (core/MPOTools.jl §7), or a given
+    # cutoff (used as given): a fixed relative cutoff on these 2^L-dimensional spaces lost the
+    # deep-carry bonds at large L (Fibonacci through get_Hamiltonian, 1e-8: from L = 27)
+    cutoff = _term_cutoff(cutoff, _site_space_dim(sites), "metallic_mean_hamiltonian"; keyword = "cutoff")
     word_mps = _metallic_mean_automaton_mps(m, sites; A, B)
     valid_mps = _metallic_mean_automaton_mps(m, sites; A=1.0, B=1.0)
     word = mps_to_diagonal_mpo(word_mps, sites)
@@ -332,7 +336,7 @@ function metallic_mean_hamiltonian(
 end
 
 function _build_metallic_mean(params, L::Integer;
-                              m=nothing, scale=nothing, tol=1e-12, maxdim=200,
+                              m=nothing, scale=nothing, tol=nothing, maxdim=200,
                               kwargs...)
     m === nothing && throw(ArgumentError(
         "get_Hamiltonian(\"metallic_mean\", …) requires the keyword m " *

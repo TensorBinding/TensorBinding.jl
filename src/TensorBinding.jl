@@ -103,7 +103,7 @@ export chern_marker_gpu, get_bands_gpu, get_dos_stochastic_gpu,
 #                            dense MPO matrices, deprecation helper (_depwarn_once)
 #                            → Fibonacci*, MPOTools*
 # core/MPOTools.jl           mpo_kron, interleave_mpo & co., compose_power, _site_projector_mpo,
-#                            sum_mpos, _checked_sum_mpos, the size-aware default cutoff of the builders
+#                            _mpo_distance, the size-aware default cutoff of the builders
 #                            (_default_mpo_cutoff, _mpo_cutoff), the rule of the term sums of the
 #                            adders (_sum_terms, _dsum, _sum_cutoff, _term_cutoff)
 #                            → Utils

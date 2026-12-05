@@ -4,16 +4,14 @@
 # (interleave_mpo, interleave_mpo_tb, swap_every_other_legs, collapse_mpo_pairs)
 # used by the RPA bubbles, the Krylov Green's function, the exciton QFT and the
 # two-particle Hamiltonian, MPO powers by squaring (compose_power), the exact
-# rank-1 site projector (_site_projector_mpo) and the left-to-right compressed
-# sum of MPO terms (sum_mpos) that the lattice builders assemble with, with its
-# checked variant _checked_sum_mpos (the sublattice builders) and its Frobenius
-# distance _mpo_distance; the size-aware default truncation cutoff of the Hamiltonian
-# builders (_default_mpo_cutoff, _mpo_cutoff); and the rule of the term sums (0.3): the
-# term adders' exact sum and single truncation (_sum_terms, _dsum, _with_links) at
-# _sum_cutoff / _term_cutoff on the whole site space.
+# rank-1 site projector (_site_projector_mpo), the Frobenius distance of two MPOs
+# (_mpo_distance), the size-aware default truncation cutoff of the Hamiltonian builders
+# (_default_mpo_cutoff, _mpo_cutoff), and the rule of the term sums (0.3): the exact sum
+# and single truncation of every term sum (_sum_terms, _dsum, _with_links) at _sum_cutoff /
+# _term_cutoff on the whole site space. (sum_mpos, the left-to-right compressed sum the
+# builders used up to 0.2, is gone with its last caller.)
 #
-# Main entry points: mpo_kron, interleave_mpo, interleave_mpo_tb, compose_power,
-#   sum_mpos.
+# Main entry points: mpo_kron, interleave_mpo, interleave_mpo_tb, compose_power.
 #
 # Depends on: Utils (_bra_ket, _mpo_site_pair, the sigma_d/sigma_u ops).
 #
@@ -257,56 +255,8 @@ end
 
 
 # ============================================================
-# 6. Sequential compressed sum of MPO terms
+# 6. The Frobenius distance of two MPOs
 # ============================================================
-
-"""
-    sum_mpos(terms; kwargs...) -> MPO
-
-Sum the MPOs in `terms` from left to right, `((t₁ + t₂) + t₃) + …`, compressing each
-partial sum as `+(a, b; kwargs...)` does (`cutoff`, `maxdim`, …). A single term is
-returned as it is.
-
-The order is part of the result: every partial sum is truncated, so summing the same
-terms in another order (or with the multi-argument `+(t₁, t₂, t₃; …)`) moves the
-output at the cutoff level. `terms` may be a lazy generator; each term is then built
-just before it is added.
-"""
-function sum_mpos(terms; kwargs...)
-    next = iterate(terms)
-    next === nothing && throw(ArgumentError("sum_mpos needs at least one term"))
-    total, state = next
-    while (next = iterate(terms, state)) !== nothing
-        term, state = next
-        total = +(total, term; kwargs...)
-    end
-    return total
-end
-
-"""
-    _checked_sum_mpos(terms; cutoff, maxdim, rtol=1e-11) -> MPO
-
-`sum_mpos(terms; cutoff)` followed by `truncate!(·; maxdim, cutoff)`, the assembly of the
-sublattice builders, checked against the exact direct sum `H` of `terms`: the result is
-returned as it is unless it lies further than `rtol ‖H‖` (Frobenius) from `H` while the
-SVD truncation of `H` at the same `cutoff` and `maxdim` stays within `rtol ‖H‖`; then that
-SVD truncation is returned instead. Where the truncation does remove weight, or the sum
-is right, the output is that of `sum_mpos` bit for bit.
-
-`+` compresses every partial sum with ITensors' density-matrix algorithm, which projects
-on the eigenvectors of a Hermitian eigensolver; for (nearly) degenerate eigenvalues LAPACK
-can return them non-orthonormal, and the sum then carries spurious entries (1e-5 in
-`honeycomb_sublattice_hamiltonian(2, 1)`, whatever the cutoff). `terms` is iterated twice.
-"""
-function _checked_sum_mpos(terms; cutoff::Real, maxdim::Integer, rtol::Real = 1e-11)
-    total = sum_mpos(terms; cutoff=cutoff)
-    ITensorMPS.truncate!(total; maxdim=maxdim, cutoff=cutoff)
-    exact = foldl((a, b) -> +(a, b; alg="directsum"), terms)
-    ref   = ITensorMPS.truncate(exact; maxdim=maxdim, cutoff=cutoff)
-    tol   = rtol * norm(exact)
-    (_mpo_distance(ref, exact) > tol || _mpo_distance(total, exact) <= tol) && return total
-    return ref
-end
 
 # Frobenius distance ‖A - B‖ of two MPOs on the same sites, read off the orthogonality
 # centre of their direct-sum difference (accurate to rounding, unlike a difference of
@@ -350,8 +300,8 @@ function _mpo_cutoff(value, D::Real, fname::AbstractString; keyword::AbstractStr
     value === nothing && return _default_mpo_cutoff(D)
     value > 0.3 / D &&
         @warn "$fname: $keyword = $value can drop a term carried by a single matrix element " *
-              "at this size (D = $(Float64(D)), the site-space dimension, along the longer " *
-              "side in 2D), such as the bond across the middle of a 1D chain; the default is " *
+              "at this size (D = $(Float64(D)), the site-space dimension), such as the bond " *
+              "across the middle of a 1D chain; the default is " *
               "min(1e-8, 0.1/D)." maxlog=1 _id=Symbol(fname, :_, keyword, :_size)
     return value
 end

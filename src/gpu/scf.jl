@@ -190,8 +190,10 @@ function scf_magnetic_hubbard_gpu(H0::TBHamiltonian, U::Union{Number, MPO};
             _local_hartree_from_density_gpu(rho_up_gpu, sites, U, bg_gpu;
                                             maxdim=maxdim, cutoff=cutoff, delta_type)
 
-        Hup_mpo_gpu = +(H0_up_gpu, V_up_gpu; maxdim=maxdim, cutoff=Float64(cutoff))
-        Hdn_mpo_gpu = +(H0_dn_gpu, V_dn_gpu; maxdim=maxdim, cutoff=Float64(cutoff))
+        # exact sums truncated once (core/MPOTools.jl §7), at the solver's cutoff: the GPU loop runs
+        # in single precision by default, where the CPU loop's tighter rule would keep rounding
+        Hup_mpo_gpu = _sum_terms(H0_up_gpu, V_up_gpu; cutoff = Float64(cutoff), maxdim)
+        Hdn_mpo_gpu = _sum_terms(H0_dn_gpu, V_dn_gpu; cutoff = Float64(cutoff), maxdim)
 
         density_up_mpo_gpu = _mcweeny_purify_mpo_gpu(Hup_mpo_gpu, sites;
             ϵF=fermi, scale=scale_eff, center=0.0, Id_gpu=Id_gpu,

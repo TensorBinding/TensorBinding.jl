@@ -438,7 +438,7 @@ end
 """
     fibonacci_hamiltonian(L; A, B, model=:hopping, t=1.0, onsite=0.0,
                           boundary=:periodic, scale=nothing, padding=1.05,
-                          cutoff=1e-12, maxdim=200) -> TBHamiltonian
+                          cutoff=nothing, maxdim=200) -> TBHamiltonian
 
 Construct a Fibonacci chain in the projected Zeckendorf position space.
 
@@ -457,7 +457,7 @@ function fibonacci_hamiltonian(
     boundary::Symbol=:periodic,
     scale=nothing,
     padding::Real=1.05,
-    cutoff::Real=1e-12,
+    cutoff::Union{Nothing,Real}=nothing,
     maxdim::Integer=200,
 )
     L >= 2 || throw(ArgumentError("Fibonacci chains require L >= 2"))
@@ -475,6 +475,10 @@ function fibonacci_hamiltonian(
     end
 
     sites = siteinds("Qubit", L; conserve_qns=false)
+    # the rule of the term sums on the ambient site space (core/MPOTools.jl §7), or a given
+    # cutoff (used as given): a fixed relative cutoff on these 2^L-dimensional spaces lost the
+    # deep-carry bonds at large L (Fibonacci through get_Hamiltonian, 1e-8: from L = 27)
+    cutoff = _term_cutoff(cutoff, _site_space_dim(sites), "fibonacci_hamiltonian"; keyword = "cutoff")
     word_mps = _fibonacci_automaton_mps(sites; A, B)
     valid_mps = _fibonacci_automaton_mps(sites; A=1.0, B=1.0)
     word = mps_to_diagonal_mpo(word_mps, sites)
@@ -508,7 +512,7 @@ function fibonacci_hamiltonian(
 end
 
 function _build_fibonacci(params, L::Integer;
-                          scale=nothing, tol=1e-12, maxdim=200, kwargs...)
+                          scale=nothing, tol=nothing, maxdim=200, kwargs...)
     p = if params isa NamedTuple
         Dict{Symbol,Any}(pairs(params))
     elseif params isa AbstractDict

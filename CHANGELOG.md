@@ -276,6 +276,11 @@ bonds small, and the auxiliary factors live in a register. This is a breaking re
   Spin, Nambu and layer factors are refused there (the binary order does not check them
   yet). `get_valley_operator` and `valley_chern_marker` likewise (the valley operator is
   built by the layout's `add_hopping_2D!`). Test `test/layout_topology.jl`.
+- **`hopping2MPO(…; cutoff)`**: the cutoff of the final truncation of the QTCI train
+  (default `nothing`, the size-aware `min(1e-8, 0.1/N)` as before). That truncation, not
+  `tol`, usually limits a dense `f`: the twisted-bilayer coupling at `tol = 1e-6` is 1.5e-6
+  accurate before it and 2e-3 after it. The twisted builders pass their `cutoff` to it when
+  it is tighter (see **Changed results**).
 
 ### Changed
 
@@ -464,31 +469,62 @@ Each old spelling warns once per name and session (a `@warn`; under
     χ 2 instead of 4).
   - **The SCF loops** (`scf_meanfield`, `scf_magnetic_hubbard`, the s-wave and p-wave BdG
     loops, both layouts) assemble their mean-field Hamiltonians as exact sums truncated once
-    at the rule or the solver's `cutoff`, whichever is tighter: a weak Hartree correction
-    was dropped before (an on-site element 1e-5 off in the `cdw_local_mcweeny_complement`
-    golden case), and the Hamiltonians' bonds are one lower. The pair-distance kernels sum
-    exactly at their own cutoff; densities are mixed at the solver's `cutoff` as before. The
+    at the rule or the solver's `cutoff`, whichever is tighter. The density-matrix `+` at the
+    solver's cutoff dropped weak parts of the Hartree term: on a 2^10-site chain (CDW,
+    U = 1, `cutoff = 1e-8`) the mean-field H was 8e-4 from H0 + Hartree (now 4e-8), its
+    bonds 9/20/21 become 11/24/25, and the SCF history moves by up to 1.2 % (2 % for the
+    magnetic loop on 2^4 × 2^4). At the golden sizes the values move at rounding (1e-12 to
+    1e-9) but for one on-site element 1e-5 off (`cdw_local_mcweeny_complement`), and the
+    bonds are one lower. Densities are mixed at the solver's `cutoff` as before. The
     internal spin extension no longer passes the solver's `cutoff` to `add_spin!` (no
-    spurious warning at large sizes).
+    spurious warning at large sizes). The GPU loop `scf_magnetic_hubbard_gpu` sums exactly
+    too, at its `cutoff` (in single precision the rule would keep rounding).
+  - **The SCF kernels:** `pair_distance_interaction_mpo` defaults to `cutoff = nothing`, the
+    rule on its site space (a fixed 1e-8 up to 0.2, which lost the bond across the middle
+    from L = 26; a given value is used as given and warns above `0.3/D`). The loops' Hartree
+    kernels and the p-wave bond operators apply and sum at the tighter of the solver's
+    `cutoff` and the rule, exactly (the p-wave bonds used the density-matrix `+`).
   - **`bilayer_hamiltonian`, `multilayer_hamiltonian` and `tjunction_lattice_hamiltonian`**
     default to `cutoff = nothing`, the rule on their whole site space (a fixed 1e-8 up to
     0.2; a given value is used as given): exact parts, one truncation, the same bond
-    dimensions, elements to 1e-14 (1e-13 before). `monolayer_hamiltonian` defaults to the
-    rule.
-  - **Kept:** the twisted builders' `cutoff = 1e-8` (they sum exactly at it now): their QTCI
-    couplings (`tol`) limit the accuracy, and the rule kept their noise (χ 34 → 153 at
-    2^5 × 2^5 for the square bilayer, with the same 2.6e-3 error on the couplings). The
-    projected spaces' cutoffs (`1e-12` in their builders, `1e-8` through `get_Hamiltonian`;
-    their large-L behaviour is unchecked), at which they now sum exactly. The QTCI
-    tolerances and the final truncation of `hopping2MPO` and of the `"custom"`/`"haldane"`
-    builds (a numerically compressed term keeps its builder's accuracy).
-  - `_cutoff_dim` (D along the longer side) is gone.
-  - Test `test/bugfix_term_sum_elements.jl`: a given `tol` warns on the whole site space,
-    adder by adder, in both layouts (L = 8, Lx = 4, `tol = 0.003`).
+    dimensions, elements to 1e-14 (1e-13 before). The weak junction of
+    `tjunction_lattice_hamiltonian` survives: at `t_j = 0.02` on 2^4 cells of 2^16 sites its
+    couplings came out at 1e-20 (three decoupled arms). `monolayer_hamiltonian` and
+    `interlayer_mpo` default to `cutoff = nothing`, the rule (`1e-8` up to 0.2).
+  - **The projected position spaces** (`fibonacci_hamiltonian`, `metallic_mean_hamiltonian`,
+    `kbonacci_hamiltonian`) default to `cutoff = nothing`, the rule on their ambient site
+    space, for their sums, products and final truncation, and `get_Hamiltonian` passes its
+    `tol` through (default `nothing`). Up to 0.2 the builders used `1e-12` and
+    `get_Hamiltonian` `1e-8`: through `get_Hamiltonian` the Fibonacci chain lost its
+    deepest-carry hop and its wrap from L = 27, and the on-site model's wrap came out
+    non-Hermitian from L = 24; the builders' `1e-12` lost them from L = 37–40, the
+    metallic-mean chains from L = 20 (`get_Hamiltonian`) and 26 (builder), the k-bonacci
+    chains from L = 26–30 and 42. Now exact (checked to L = 60, 26 and 42) at the same bond
+    dimensions, and Hermitian to 1e-14 (6e-6 before).
+  - **The twisted builders** keep `cutoff = 1e-8` and sum exactly at it. Their accuracy is
+    set by the truncation of the couplings inside `hopping2MPO` (1.5e-6 at `tol = 1e-6`
+    before it, 2e-3 after it), which ignored the builders' `tol` and `cutoff` up to 0.2:
+    the couplings now take `cutoff` when it is tighter than `hopping2MPO`'s own (the default
+    is unchanged), and the docstring gives the trade-off (square bilayer at 2^5 × 2^5: 1e-8,
+    χ 49 and 2.5e-3 on the worst coupling; 1e-10, χ 87 and 4e-4; 1e-12, χ 129 and 2e-5).
+    The rule is not their default: it keeps the truncation noise of the couplings (about
+    four times the bonds for the same error). The exact sums move their results: at
+    2^5 × 2^5 χ 44 → 49 and the worst coupling 4.1e-3 → 2.6e-3 off.
+  - **Kept:** the QTCI tolerances and the final truncation of `hopping2MPO` and of the
+    `"custom"`/`"haldane"` builds (a numerically compressed term keeps its builder's
+    accuracy).
+  - `_cutoff_dim` (D along the longer side) and the internal `sum_mpos` are gone.
+  - Test `test/bugfix_term_sum_elements.jl`: a given `tol` or `cutoff` warns on the whole
+    site space, adder by adder and builder by builder, in both layouts (L = 8, Lx = 4,
+    `tol = 0.003`); the T-junction lattice's weak junction; the SCF Hamiltonian equals
+    H0 + Hartree on the 2^10 chain; the Fibonacci chain's deepest bond and wrap at L = 30;
+    the pair-distance kernel across the middle at L = 28.
   - **Golden data regenerated** (spliced as above): lattice (binary) the six
     `intrachain_hopping_Lx2_Ly1_*`/`kineticintra2DNN*_Lx2_Ly1_*` cases (minimal bonds, values
-    unchanged); dynamics `utils_shift_hopping_mpo` (its `maxdim = 2` field caps a χ-4
-    operator: another rank-2 approximation, 1.41 from the exact one instead of 1.45);
+    unchanged); dynamics `utils_shift_hopping_mpo`, whose `maxdim` field now caps the
+    χ-4 operator at 3 (Frobenius distance 0.26 from the exact one, of norm 5.04): its cap
+    at 2 cut a degenerate pair of singular values, which the SVD splits either way (1.79 off
+    up to 0.2, 1.28 off and not Hermitian after the exact sum);
     scftopo the SCF cases `scf/swave_profiles`, `scf/get_scf/{cdw_local_sp2,
     cdw_local_mcweeny_complement, cdw_local_kpm_chebyshev, cdw_dense_qtci_purification,
     cdw_distance_scalar, cdw_distance_terms, cdw_spectral_bounds_Nel3, cdw_stop_on_increase,

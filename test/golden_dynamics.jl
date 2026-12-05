@@ -361,7 +361,7 @@ case!("Utils", "utils_shift_hopping_mpo", 121) do
     hop = linpot(s, 0.25)
     (; default = dense(TB.shift_hopping_mpo(hop, s, 1)),
        cyclic  = dense(TB.shift_hopping_mpo(hop, s, 2; cyclic=true)),
-       maxdim  = dense(TB.shift_hopping_mpo(hop, s, 1; maxdim=2)),
+       maxdim  = dense(TB.shift_hopping_mpo(hop, s, 1; maxdim=3)),
        negative_q = dense(TB.shift_hopping_mpo(hop, s, -1)),
        apply_kwargs = dense(TB.shift_hopping_mpo(hop, s, 1; apply_kwargs=(; cutoff=1e-14))))
 end

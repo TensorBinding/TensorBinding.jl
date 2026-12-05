@@ -52,7 +52,7 @@ end
 """
     hopping2MPO(f, N, sites; tol=1e-8, initial_positions=[], type=Float64,
                 unfoldingscheme=:interleaved, nrandominitpivot=5,
-                nsearchglobalpivot=5, check=false) -> MPO
+                nsearchglobalpivot=5, check=false, cutoff=nothing) -> MPO
 
 Compress an arbitrary NxN hopping matrix `H[i,j] = f(i,j)` into an
 MPO using Quantics Tensor Cross Interpolation on a 2D quantics grid
@@ -90,14 +90,17 @@ from the RNG. `get_Hamiltonian("custom", f)`, `add_hopping!(H, f)` with a two-ar
 The QTCI output is truncated at a relative cutoff of `min(1e-8, 0.1/N)`: the fixed `1e-8`
 of v0.2.0 dropped bonds carried by a single matrix element from N = 2^26 on, such as the
 bond across the middle of a chain (see "Large systems" in [`get_Hamiltonian`](@ref)).
+`cutoff` replaces it (since 0.3). This truncation, not `tol`, usually limits the accuracy of
+a dense `f`: the twisted-bilayer coupling at `tol = 1e-6` is 1.5e-6 accurate before it and
+2e-3 after it at `1e-8`, so a smaller `tol` needs a smaller `cutoff` to help.
 """
 function hopping2MPO(f, N, sites; tol=1e-8, initial_positions=[], type=Float64,
                      unfoldingscheme=:interleaved, nrandominitpivot::Int=5,
-                     nsearchglobalpivot::Int=5, check::Bool=false)
+                     nsearchglobalpivot::Int=5, check::Bool=false, cutoff=nothing)
     _require_label_sites(sites, "hopping2MPO")
     build(pivots, nrand, nsearch) =
         _hopping2MPO(f, N, sites; tol, initial_positions=pivots, type, unfoldingscheme,
-                     nrandominitpivot=nrand, nsearchglobalpivot=nsearch)
+                     nrandominitpivot=nrand, nsearchglobalpivot=nsearch, cutoff)
     check || return build(initial_positions, nrandominitpivot, nsearchglobalpivot)
 
     samples = _hopping_samples(f, N)
@@ -126,7 +129,7 @@ end
 
 # The QTCI build of hopping2MPO (what hopping2MPO runs without `check`).
 function _hopping2MPO(f, N, sites; tol, initial_positions, type, unfoldingscheme,
-                      nrandominitpivot, nsearchglobalpivot)
+                      nrandominitpivot, nsearchglobalpivot, cutoff = nothing)
     L     = Int(log2(N))
     qgrid = QuanticsGrids.DiscretizedGrid{2}(
         L, (1, 1), (N, N);
@@ -148,8 +151,9 @@ function _hopping2MPO(f, N, sites; tol, initial_positions, type, unfoldingscheme
     mpo  = unfoldingscheme == :fused ? fused_mpo(mps, sites) : custom_mpo(mps, sites)
     @debug "hopping2MPO: MPS turned into MPO"
     # 1e-8 up to N = 2^23, 0.1/N above: the fixed 1e-8 of v0.2.0 dropped the bond across
-    # the middle of a chain from L = 26 on (see _default_mpo_cutoff)
-    ITensorMPS.truncate!(mpo; cutoff=_default_mpo_cutoff(N))
+    # the middle of a chain from L = 26 on (see _default_mpo_cutoff). A given `cutoff` replaces
+    # it (the QTCI train at tol = 1e-6 is 1.5e-6 accurate, its truncation at 1e-8 2e-3).
+    ITensorMPS.truncate!(mpo; cutoff=something(cutoff, _default_mpo_cutoff(N)))
     return mpo
 end
 

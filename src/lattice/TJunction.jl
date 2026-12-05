@@ -7,7 +7,7 @@
 #   grid LDOS maps in solvers/kpm/ldos.jl and gpu/kpm.jl).
 #
 # Depends on: core/Utils.jl (postpend_op, prepend_op), core/MPOTools.jl
-# (_site_projector_mpo, sum_mpos), core/Hamiltonian.jl (kinetic_1d_nn), core/TBSystem.jl
+# (_site_projector_mpo, _sum_terms, _dsum), core/Hamiltonian.jl (kinetic_1d_nn), core/TBSystem.jl
 # (TBHamiltonian, get_Hamiltonian, _pos_sites, _invalidate_cache!),
 # lattice/geometry.jl (tjunction_positions), lattice/masks2d.jl (_row_break_mpo)
 # and lattice/NNNeighbor.jl (_shift_mpo).

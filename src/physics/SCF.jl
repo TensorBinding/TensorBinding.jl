@@ -201,9 +201,9 @@ end
 
 """
     pair_distance_interaction_mpo(L, sites, distance, weight=1; type=Float64, tol=1e-8,
-                                  maxdim=100, cutoff=1e-8)
+                                  maxdim=100, cutoff=nothing)
     pair_distance_interaction_mpo(L, sites, terms; type=Float64, tol=1e-8,
-                                  maxdim=100, cutoff=1e-8)
+                                  maxdim=100, cutoff=nothing)
 
 Build an interaction MPO for arbitrary fixed-distance site pairs. For a bond
 weight `w(i)` on the pair `(i, i+d)`, the operator contains
@@ -214,7 +214,10 @@ function pair_distance_interaction_mpo(L::Int, sites, distance::Integer, weight=
                                            type=Float64,
                                            tol::Real=1e-8,
                                            maxdim::Int=100,
-                                           cutoff::Real=1e-8)
+                                           cutoff::Union{Nothing,Real}=nothing)
+    # the rule of the term sums on the site space (core/MPOTools.jl §7), or a given cutoff (a
+    # fixed 1e-8 up to 0.2 lost the bond across the middle from L = 26)
+    cut = _term_cutoff(cutoff, _site_space_dim(sites), "pair_distance_interaction_mpo"; keyword = "cutoff")
     N = 1 << L
     d = mod(Int(distance), N)
     (d == 0 || d >= N) && error("distance must be in 1:$(N - 1), got $distance.")
@@ -222,9 +225,9 @@ function pair_distance_interaction_mpo(L::Int, sites, distance::Integer, weight=
     D = _weight_to_mpo(L, sites, weight; type=type, tol=tol)
     K_fwd, K_bwd = shift_pair_mpos(sites, d; cyclic=false)
 
-    term_fwd = apply(K_fwd, D; maxdim=maxdim, cutoff=cutoff)
-    term_bwd = apply(D, K_bwd; maxdim=maxdim, cutoff=cutoff)
-    op = _sum_terms(term_fwd, term_bwd; cutoff, maxdim)      # exact, truncated once
+    term_fwd = apply(K_fwd, D; maxdim=maxdim, cutoff=cut)
+    term_bwd = apply(D, K_bwd; maxdim=maxdim, cutoff=cut)
+    op = _sum_terms(term_fwd, term_bwd; cutoff = cut, maxdim)      # exact, truncated once
     return op
 end
 
@@ -232,17 +235,18 @@ function pair_distance_interaction_mpo(L::Int, sites, terms::AbstractVector;
                                            type=Float64,
                                            tol::Real=1e-8,
                                            maxdim::Int=100,
-                                           cutoff::Real=1e-8)
+                                           cutoff::Union{Nothing,Real}=nothing)
     isempty(terms) && error("At least one pair-distance interaction term is required.")
+    cut = _term_cutoff(cutoff, _site_space_dim(sites), "pair_distance_interaction_mpo"; keyword = "cutoff")
     acc = nothing
     for term in terms
         d, weight = _pair_term(term)
         op = pair_distance_interaction_mpo(L, sites, d, weight;
                                                type=type, tol=tol,
-                                               maxdim=maxdim, cutoff=cutoff)
-        acc = acc === nothing ? op : _sum_terms(acc, op; cutoff, maxdim)
+                                               maxdim=maxdim, cutoff=cut)
+        acc = acc === nothing ? op : _sum_terms(acc, op; cutoff = cut, maxdim)
     end
-    ITensorMPS.truncate!(acc; maxdim=maxdim, cutoff=cutoff)
+    ITensorMPS.truncate!(acc; maxdim=maxdim, cutoff=cut)
     return acc
 end
 
@@ -262,13 +266,15 @@ function pair_distance_hartree_builder(L::Int, sites, distance_or_terms, weight=
                                            tol::Real=1e-8,
                                            maxdim::Int=100,
                                            cutoff::Real=1e-8)
+    # the kernel at the tighter of the solver's cutoff and the rule (core/MPOTools.jl §7)
+    kcut = min(cutoff, _sum_cutoff(_site_space_dim(sites)))
     interaction_op = distance_or_terms isa AbstractVector ?
                      pair_distance_interaction_mpo(L, sites, distance_or_terms;
                                                        type=type, tol=tol,
-                                                       maxdim=maxdim, cutoff=cutoff) :
+                                                       maxdim=maxdim, cutoff=kcut) :
                      pair_distance_interaction_mpo(L, sites, distance_or_terms, weight;
                                                        type=type, tol=tol,
-                                                       maxdim=maxdim, cutoff=cutoff)
+                                                       maxdim=maxdim, cutoff=kcut)
     return function (density_mps::MPS, density_sites)
         return hartree_mpo_from_density(density_mps, interaction_op, density_sites;
                                             background=background,
@@ -441,8 +447,7 @@ function _pwave_bond_mpo(delta_mps::MPS, sites, distance::Integer;
 
     upper = apply(D, K_bwd; maxdim=maxdim, cutoff=cutoff)
     lower = apply(K_fwd, D; maxdim=maxdim, cutoff=cutoff)
-    pair = +(upper, -lower; maxdim=maxdim, cutoff=cutoff)
-    ITensorMPS.truncate!(pair; maxdim=maxdim, cutoff=cutoff)
+    pair = _sum_terms(upper, -lower; cutoff, maxdim)      # exact, truncated once
     return pair
 end
 
@@ -472,9 +477,9 @@ function _triplet_equalspin_bdg(H0::TBHamiltonian, delta_up::MPS, delta_dn::MPS;
     Hkin_dn = _dsum(H_dn.mpo, (-mu) * Id)
 
     P_up = _pwave_bond_mpo(delta_up, sites, distance;
-                               maxdim=maxdim, cutoff=cutoff)
+                               maxdim=maxdim, cutoff=hcut)
     P_dn = _pwave_bond_mpo(delta_dn, sites, distance;
-                               maxdim=maxdim, cutoff=cutoff)
+                               maxdim=maxdim, cutoff=hcut)
     P_up_adj = swapprime(dag(P_up), 0, 1)
     P_dn_adj = swapprime(dag(P_dn), 0, 1)
 
@@ -1332,17 +1337,18 @@ function _layout_pwave_bond_mpo(delta_mps::MPS, Hs::TBHamiltonian, d::Tuple{Int,
                                 maxdim::Int, cutoff::Real)
     D = mps_to_diagonal_mpo(delta_mps, Hs.sites)
     S = axis_shift_mpo(Hs, d...; boundary = :open)
-    pair = +(apply(D, shift_adjoint_mpo(S); maxdim, cutoff), -apply(S, D; maxdim, cutoff);
-             maxdim, cutoff)
-    ITensorMPS.truncate!(pair; maxdim, cutoff)
+    pair = _sum_terms(apply(D, shift_adjoint_mpo(S); maxdim, cutoff), -apply(S, D; maxdim, cutoff);
+                      cutoff, maxdim)      # exact, truncated once
     return pair
 end
 
 # The triplet BdG of _triplet_equalspin_bdg: P = P_↑ ⊗ Δ_↑-bond + P_↓ ⊗ Δ_↓-bond.
 function _layout_triplet_bdg(H0::TBHamiltonian, delta_up::MPS, delta_dn::MPS, d; maxdim::Int,
                              cutoff::Real, kwargs...)
-    terms(Hs) = [(_layout_pwave_bond_mpo(delta_up, Hs, d; maxdim, cutoff), Float64[1 0; 0 0]),
-                 (_layout_pwave_bond_mpo(delta_dn, Hs, d; maxdim, cutoff), Float64[0 0; 0 1])]
+    # the bonds at the tighter of the solver's cutoff and the rule (core/MPOTools.jl §7)
+    kcut(Hs) = min(cutoff, _sum_cutoff(4 * _site_space_dim(Hs.sites)))
+    terms(Hs) = [(_layout_pwave_bond_mpo(delta_up, Hs, d; maxdim, cutoff = kcut(Hs)), Float64[1 0; 0 0]),
+                 (_layout_pwave_bond_mpo(delta_dn, Hs, d; maxdim, cutoff = kcut(Hs)), Float64[0 0; 0 1])]
     return _layout_bdg(H0, terms; maxdim, cutoff, kwargs...)
 end
 
@@ -1412,7 +1418,8 @@ function _make_cdw_builder(H0::TBHamiltonian, U;
             return hartree(op)
         elseif mode in ("distance", "pair", "pairs")
             terms = U isa AbstractVector ? U : [distance => U]
-            return hartree(_layout_pair_interaction_mpo(H0, terms; tol, maxdim, cutoff))
+            kcut = min(cutoff, _sum_cutoff(_site_space_dim(H0.sites)))   # MPOTools §7
+            return hartree(_layout_pair_interaction_mpo(H0, terms; tol, maxdim, cutoff = kcut))
         end
     end
     if mode in ("local", "onsite", "on_site")

@@ -674,7 +674,8 @@ Common keyword arguments
                 `maxdim`). For `"custom"` and `"haldane"` the default is
                 `min(1e-8, 0.1/D)`, D the dimension of the site space (see "Large systems"
                 below), and a given `tol` is also the QTCI tolerance (default `1e-8`); the
-                projected spaces keep `1e-8`
+                projected spaces take the rule of the term sums on their ambient `2^L` space
+                (`1e-8` up to 0.2, which cut their deep bonds from L ≈ 24–27)
 - `maxdim`    : maximum MPO bond dimension of a truncated MPO. By default (`nothing`)
                 15 for the models built with a truncation; the exact automata are
                 truncated only when `tol` (the cutoff, no cap) or `maxdim` (the cap) is

@@ -8,7 +8,7 @@
 # Entry points: bilayer_hamiltonian, multilayer_hamiltonian, interlayer_mpo.
 #
 # Depends on: core/Utils.jl (shift_mpo, get_diagonal_mpo, fix_sites, postpend_op,
-# prepend_layer_projector, prepend_layer_hopping), core/MPOTools.jl (sum_mpos),
+# prepend_layer_projector, prepend_layer_hopping), core/MPOTools.jl (_sum_terms, _dsum),
 # core/TBSystem.jl (TBHamiltonian), lattice/geometry.jl
 # (honeycomb_sublattice_positions), lattice/sublattice.jl
 # (honeycomb_sublattice_hamiltonian) and lattice/Twisted.jl (monolayer_hamiltonian).
@@ -29,7 +29,7 @@
 # ============================================================
 
 """
-    _bernal_interlayer_mpo(L, sites; t_inter=1.0, cutoff=1e-8) -> MPO
+    _bernal_interlayer_mpo(L, sites; t_inter=1.0, cutoff=max(1e-12/2^L, 1e-26)) -> MPO
 
 Build the interlayer coupling MPO for Bernal (AB) stacking on a honeycomb
 lattice.  In the quantics site ordering, sublattice-A sites have 1-based odd
@@ -137,7 +137,7 @@ end
 
 """
     interlayer_mpo(lattice, stacking, Lx, Ly, sites;
-                   t_inter=1.0, cutoff=1e-8) -> MPO
+                   t_inter=1.0, cutoff=nothing) -> MPO
 
 Build the position-space interlayer coupling MPO for the given `stacking`.
 The returned operator V already carries `t_inter`; the layered builders add
@@ -156,8 +156,9 @@ For general (non-commensurate) interlayer functions, pass a function
 function interlayer_mpo(lattice::Symbol, stacking::Symbol,
                         Lx::Int, Ly::Int, sites;
                         t_inter::Number = 1.0,
-                        cutoff::Real    = _sum_cutoff(2.0^(Lx + Ly)))
+                        cutoff::Union{Nothing,Real} = nothing)
     L = Lx + Ly
+    cutoff = something(cutoff, _sum_cutoff(2.0^L))   # the rule of the term sums (MPOTools §7)
 
     if stacking === :AA
         return _aa_interlayer_mpo(sites; t_inter=t_inter)
