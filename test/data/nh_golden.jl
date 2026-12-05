@@ -2,7 +2,7 @@
 # Do not edit by hand: regenerate (see the generator header).
 # Julia 1.12.3, ITensors 0.9.32, ITensorMPS 0.3.44.
 # src tree 22d7d9b27faf048655efea9200062e16c8ecae74 (DIRTY working tree)
-# Entries regenerated for the rule of the term sums (0.3) from src/ tree c13f0d21e72c: hermitized_hamiltonian_truncated, hermitize_truncated, nh_kpm_scale_truncated, nh_resolve_scale_truncated, nh_kpm_partials_truncated, nh_scalar_online_truncated, nh_diag_online_truncated, nh_stochastic_online_truncated, nh_spectrum_grid_truncated_scalar, nh_spectrum_grid_truncated_diag, nh_spectrum_grid_truncated_mps, nh_spectrum_grid_truncated_stochastic; every other entry kept as stored.
+# Entries regenerated for the rule of the term sums (0.3) from src/ tree e41cdde5dbf4: hermitized_hamiltonian_truncated, hermitize_truncated, nh_kpm_scale_truncated, nh_resolve_scale_truncated, nh_kpm_partials_truncated, nh_scalar_online_truncated, nh_diag_online_truncated, nh_stochastic_online_truncated, nh_spectrum_grid_truncated_scalar, nh_spectrum_grid_truncated_diag, nh_spectrum_grid_truncated_mps, nh_spectrum_grid_truncated_stochastic; every other entry kept as stored.
 # 65 cases.
 
 NH_GOLDEN = Pair{String,NamedTuple}[]

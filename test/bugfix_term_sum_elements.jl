@@ -2,11 +2,13 @@
 # H exactly (a direct sum of the bonds) and truncate once at max(1e-12/D, 1e-26), D the
 # whole site space. Up to 0.2 they used ITensorMPS's density-matrix `+` at min(1e-8, 0.1/D)
 # (D along the longer side in 2D), which weighs each term on its own: at large sizes the
-# bond across the y mid-line came out scaled by 0.9615 (Rashba, 2^20 × 2^20) or 0.7273
-# (nn = 2, 4 × 2^34), H non-Hermitian when one of two degenerate directions was dropped, the
-# Rashba wrap of a chain with the spin appended scrambled (from L = 21), a single impurity
-# dropped (V = 0.2 on 2^22 sites), and the compressed presets 5–10 % off per element at
-# 2^20 × 2^20. Each element is compared with its value at a bulk cell, or with the exact one.
+# bond across the y mid-line came out scaled by 0.9615 (Rashba, 2^20 × 2^20; one direction,
+# so H non-Hermitian) or 0.7273 (nn = 2, 4 × 2^34, binary; 0.81/0.91 in the anti-mirror
+# layout), the Rashba wrap of a chain with the spin appended scrambled (from L = 21), a single
+# impurity dropped (V = 0.2 on 2^22 sites), and "chern8" 5–10 % ("qc2dsquare" 2.5 %) off per
+# element at 2^20 × 2^20. Each element is compared with its value at a bulk cell, or with the
+# exact one; tolerances are what the rule guarantees (1e-6 of an element's own size) or the
+# rounding of a zero, far from the old code's errors.
 # The builds take seconds at L = 40.
 module TermSumElementTests
 
@@ -88,18 +90,21 @@ block(H, A, x, y, dx, dy, Nx) = [el(H, lin(x, y, Nx), a, lin(x + dx, y + dy, Nx)
             TB.add_spin!(H; position = lay === :binary ? :post : nothing)
             TB.add_soc!(H, λ; type = :rashba)
             N = 2^L
-            @test el(H, N - 1, spins[1], 0, spins[2]) ≈ -λ atol = tol * λ
-            @test el(H, N - 1, spins[2], 0, spins[1]) ≈ λ atol = tol * λ
+            # the rule's guarantee, 1e-6 of the element (the old code was off by 0.19 or more)
+            @test el(H, N - 1, spins[1], 0, spins[2]) ≈ -λ atol = 1e-6 * λ
+            @test el(H, N - 1, spins[2], 0, spins[1]) ≈ λ atol = 1e-6 * λ
             @test abs(el(H, N - 1, spins[1], 0, spins[1])) < tol   # a zero: rounding relative to t = 1
         end
     end
 
     @testset "a single impurity" begin
-        for (H, n) in ((get_Hamiltonian("chain_1d", 1.0; L = 22, scale = 12.0), 5),
-                       (sq(11, 11; layout = :auto), 2^21 + 2^10 - 1), (sq(11, 11; layout = :binary), 2^21 + 2^10 - 1))
-            v = zeros(H.N); v[n + 1] = 0.3
+        # the sizes and strengths the old sum dropped entirely
+        for (H, n, V) in ((get_Hamiltonian("chain_1d", 1.0; L = 22, scale = 12.0), 5, 0.2),
+                          (sq(11, 11; layout = :auto), 2^21 + 2^10 - 1, 0.3),
+                          (sq(11, 11; layout = :binary), 2^21 + 2^10 - 1, 0.3))
+            v = zeros(H.N); v[n + 1] = V
             TB.add_onsite!(H, v)
-            @test el(H, n, (;), n, (;)) ≈ 0.3 rtol = 1e-9
+            @test el(H, n, (;), n, (;)) ≈ V rtol = 1e-9
             @test abs(el(H, n + 1, (;), n + 1, (;))) < 1e-12
         end
     end

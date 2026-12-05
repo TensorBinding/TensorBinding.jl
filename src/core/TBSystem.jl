@@ -667,8 +667,9 @@ Common keyword arguments
                 models, the multi-atom lattices and `"ssh_sublattice"` are exact carry
                 automata (every matrix element kept at any size, bond dimensions
                 minimal): `tol = nothing` (the default) keeps them exact, except `"chern8"`
-                and `"qc2dsquare"`, which their builders compress at the size-aware cutoff
-                `min(1e-8, 0.1/2^max(Lx, Ly))` (their exact χ reaches 57 and ~100); a given
+                and `"qc2dsquare"`, which their builders compress at the rule of the term
+                sums, `max(1e-12/2^(Lx+Ly), 1e-26)` (their automata reach χ 57 and ~100, their
+                ranks 13 and 20; elements kept to ~1e-11); a given
                 `tol` truncates them, the value used as given (capped only by a given
                 `maxdim`). For `"custom"` and `"haldane"` the default is
                 `min(1e-8, 0.1/D)`, D the dimension of the site space (see "Large systems"
@@ -737,8 +738,9 @@ It does not keep a bond that is weak next to the rest of its rows: beside on-sit
 beyond about 4t (`"aah"` with V ≳ 4t, a large `add_onsite!` potential) or beside a much
 stronger bond (`"ssh_sublattice"` with `|t − d| < |t + d|/3`). There pass a `tol` below
 `|t|²/‖H‖²`; the fixed `1e-8` lost those bonds as well. An explicit `tol` above `0.3/D` is
-used as given and warns once. In 2D a long carry repeats along a whole row or column, so D
-is taken along the longer side: 2D models keep `1e-8` until that side has 2^23 sites.
+used as given and warns once, D the dimension of the whole site space (in 2D too: an
+element that is not repeated along the other axis, an impurity, weighs 1/D of it; a uniform
+2D model loses nothing there, but the warning cannot tell).
 
 The term adders ([`add_hopping!`](@ref), [`add_onsite!`](@ref), [`add_spin!`](@ref),
 [`add_zeeman!`](@ref), [`add_soc!`](@ref), [`add_superconductivity!`](@ref), `add_tjunction!`

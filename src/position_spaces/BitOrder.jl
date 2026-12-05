@@ -221,18 +221,21 @@ function _swap_adjacent!(W::Union{MPO,MPS}, b::Integer; cutoff::Real, maxdim)
 end
 
 """
-    permute_mpo_sites(W, target; cutoff=min(1e-16, 1e-3/D), maxdim=nothing) -> MPO or MPS
+    permute_mpo_sites(W, target; cutoff=min(1e-16, max(1e-12/D, 1e-26)), maxdim=nothing) -> MPO or MPS
 
 Reorder the sites of the MPO (or MPS) `W` into the order of `target`, a permutation of its
 ket site indices, by adjacent swaps (contract two neighbours, SVD with the legs exchanged).
 The orthogonality centre follows the swaps, so each cut drops singular values of the whole
 operator up to a relative weight `cutoff` (D is the dimension of the site space). The
 default sits at the precision floor of the package's MPO sums: their round-off goes, and a
-term of relative weight above about 1e-16 stays; a weaker one is lost (a single on-site
-deviation δ on a uniform V₀ survives when δ/V₀ ≳ 1e-8·√D), so pass a smaller `cutoff` for
-an operator that carries such a term exactly. For an operator that was itself truncated
-(a purified projector), pass its working cutoff: the default then keeps its truncation
-noise and inflates the bonds. `maxdim` caps every bond of the result (the swaps, then a
+term of relative weight above about 1e-16 stays (beyond D ≈ 1e4, above the rule of the term
+sums, `max(1e-12/D, 1e-26)`, which keeps every element to 1e-6 of the mean row norm); a weaker one
+is lost (a single on-site deviation δ on a uniform V₀ survives when δ/V₀ ≳ 1e-8·√D), so
+pass a smaller `cutoff` for an operator that carries such a term exactly. **For an operator
+that was itself truncated** (a purified projector, a power or polynomial of H), **pass its
+working cutoff**: the default keeps its truncation tail, which costs bonds and time (H³
+truncated at 1e-12 on 2^15 × 2^15 cells: χ 219 in 33 s at the default, 31 in 0.3 s at
+`cutoff = 1e-8`). `maxdim` caps every bond of the result (the swaps, then a
 final `truncate!`). `W` is not modified.
 """
 function permute_mpo_sites(W::Union{MPO,MPS}, target::AbstractVector{<:Index};
@@ -586,7 +589,7 @@ end
 # ============================================================
 
 """
-    to_layout(H, layout = :auto; cutoff=min(1e-16, 1e-3/D), maxdim=nothing) -> TBHamiltonian
+    to_layout(H, layout = :auto; cutoff=min(1e-16, max(1e-12/D, 1e-26)), maxdim=nothing) -> TBHamiltonian
     to_layout(W, from::TBHamiltonian, to::TBHamiltonian; cutoff, maxdim) -> MPO or MPS
     to_layout(W, from::AbstractSiteLayout, to::AbstractSiteLayout; cutoff, maxdim) -> MPO or MPS
 
@@ -831,7 +834,7 @@ function to_layout(W::Union{MPO, MPS}, from::TBHamiltonian, to::TBHamiltonian;
 end
 
 """
-    to_layout(W, H; cutoff=min(1e-16, 1e-3/D), maxdim=nothing) -> MPO or MPS
+    to_layout(W, H; cutoff=min(1e-16, max(1e-12/D, 1e-26)), maxdim=nothing) -> MPO or MPS
 
 A position-space operator or state built in label order, on `position_sites(H)` (the bits
 of the cell label, most significant first, as every builder of the package makes them:
@@ -866,7 +869,7 @@ to_layout(W::Union{MPO, MPS}, from::AbstractSiteLayout, to::AbstractSiteLayout; 
 # N × Q), through 0.3. Each warns once and names its replacement.
 
 """
-    to_antimirror(W::MPO, lay; cutoff=min(1e-16, 1e-3/D), maxdim=nothing) -> MPO
+    to_antimirror(W::MPO, lay; cutoff=min(1e-16, max(1e-12/D, 1e-26)), maxdim=nothing) -> MPO
     to_antimirror(ψ::MPS, lay; ...) -> MPS
     to_antimirror(H::TBHamiltonian; fuse=true, cutoff=…, maxdim=nothing) -> TBHamiltonian
 
@@ -900,7 +903,7 @@ function to_antimirror(args...; kwargs...)
 end
 
 """
-    from_antimirror(W::MPO, lay; cutoff=min(1e-16, 1e-3/D), maxdim=nothing) -> MPO
+    from_antimirror(W::MPO, lay; cutoff=min(1e-16, max(1e-12/D, 1e-26)), maxdim=nothing) -> MPO
     from_antimirror(ψ::MPS, lay; ...) -> MPS
     from_antimirror(H::TBHamiltonian; cutoff=…, maxdim=nothing) -> TBHamiltonian
 

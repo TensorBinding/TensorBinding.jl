@@ -97,7 +97,7 @@ block as written; `convention=:H_minus_z` uses `H - zI` instead.
 - `:pre`            — site order `[block_s; H.sites...]`; original layout before postpend change
 
 `scale=0.0` keeps the usual lazy KPM spectral-bound estimation. `cutoff` defaults to
-`min(1e-8, 0.1r/D)`, D the dimension of the block space and `r = min(1, ‖H‖²/‖zI − H‖²)`
+`max(1e-12 r/D, 1e-26)` (the block is an exact sum, truncated once), D the dimension of the block space and `r = min(1, ‖H‖²/‖zI − H‖²)`
 (the block grows with `|z|`; see "Large systems" in [`get_Hamiltonian`](@ref)). The
 non-Hermitian KPM entry points pass their own `cutoff` here; at large L pass a smaller one
 (an explicit value above `0.3r/D` warns).

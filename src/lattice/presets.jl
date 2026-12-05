@@ -12,8 +12,9 @@
 # Schmidt ranks, except for the plane-wave fields of HChern8 and HQC2Dsquare, whose slow
 # waves have Schmidt components below the minimisation threshold: their exact χ reaches
 # about 57 and 102 at large grids (elements good to ~1e-12), so these two are compressed by
-# default at the size-aware cutoff min(1e-8, 0.1/2^max(Lx, Ly)), which keeps every carry
-# class (`cutoff = nothing` keeps them exact). The
+# default at the rule of the term sums, max(1e-12/2^(Lx+Ly), 1e-26) (core/MPOTools.jl §7),
+# which keeps every element to ~1e-11 at their ranks, 13 and 20 (`cutoff = nothing` keeps
+# them exact). The
 # MPOs are ComplexF64, as the former QTCI builds were. Until v0.2.2 the presets were built
 # from QTCI amplitude profiles, shift MPOs and row masks, summed with fixed cutoffs, which
 # dropped the bond across the middle of each row at large Lx (see the CHANGELOG).

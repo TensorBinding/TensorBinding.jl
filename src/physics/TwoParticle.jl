@@ -57,12 +57,13 @@ TensorBinding's KPM, DMRG, and spectral tools.
                           term from `Ufunc` is interpolated at a fixed `1e-8`, see
                           `build_interaction_op_exciton`.)
 - `maxbonddim_quantics` : QTCI max bond dimension for `on_site`. Default `100`.
-- `tol`                 : MPO assembly truncation tolerance, by default
-                          `min(1e-8, 0.1/2^L)` (`1e-8` up to L = 23). The geometry
-                          method also passes it to `get_Hamiltonian` for both sectors,
-                          whose default is the same: with the fixed `1e-8` of v0.2.0 a 1D
-                          sector lost the bond across the middle of the chain from L = 26
-                          (see "Large systems" in [`get_Hamiltonian`](@ref)).
+- `tol`                 : MPO assembly truncation tolerance: the confinement is summed
+                          exactly and truncated at `max(1e-12/2^L, 1e-26)` by default
+                          (core/MPOTools.jl §7). The geometry method also passes it to
+                          `get_Hamiltonian` for both sectors, exact automata by default
+                          (with the fixed `1e-8` of v0.2.0 a 1D
+                          sector lost the bond across the middle of the chain from L = 26;
+                          see "Large systems" in [`get_Hamiltonian`](@ref)).
 - `maxdim`              : the geometry method passes it to `get_Hamiltonian` for both
                           sectors (default `200`, not `get_Hamiltonian`'s `15`); the
                           assembled exciton MPO itself is not truncated, so with
