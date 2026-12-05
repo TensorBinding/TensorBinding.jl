@@ -183,7 +183,7 @@ end
 """
     bilayer_hamiltonian(lattice, Lx, Ly;
         stacking=:AA, t_intra=1.0, t_inter=0.3, sublattice=false,
-        cutoff=1e-8, maxdim=200, layout=:binary) -> TBHamiltonian
+        cutoff=1e-8, maxdim=200, layout=:auto) -> TBHamiltonian
 
 Build a bilayer tight-binding Hamiltonian as a `TBHamiltonian`.
 
@@ -204,8 +204,9 @@ Build a bilayer tight-binding Hamiltonian as a `TBHamiltonian`.
                  (`honeycomb_sublattice_hamiltonian`); `:honeycomb` only
 - `cutoff`     : MPO truncation cutoff
 - `maxdim`     : maximum bond dimension of the final MPO
-- `layout`     : the site layout of the result, `:binary` (the default), `:auto`, `:antimirror`
-                 or `:chain`, converted with [`to_layout`](@ref) at `cutoff` and `maxdim`
+- `layout`     : the site layout of the result, `:auto` (the default since 0.3), `:binary`,
+                 `:antimirror` or `:chain`, converted with [`to_layout`](@ref) at `cutoff` and
+                 `maxdim`
 
 The assembled Hamiltonian is
 
@@ -293,7 +294,7 @@ end
 """
     multilayer_hamiltonian(lattice, Lx, Ly, n_layers;
         stacking=:AA, t_intra=1.0, t_inter=0.3, sublattice=false,
-        cutoff=1e-8, maxdim=200, layout=:binary) -> TBHamiltonian
+        cutoff=1e-8, maxdim=200, layout=:auto) -> TBHamiltonian
 
 Generalisation of `bilayer_hamiltonian` to `n_layers` layers.
 The same `stacking` and `t_inter` are used for every adjacent pair.

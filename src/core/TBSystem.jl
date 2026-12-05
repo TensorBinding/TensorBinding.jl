@@ -678,10 +678,12 @@ Common keyword arguments
                 15 for the models built with a truncation; the exact automata are
                 truncated only when `tol` (the cutoff, no cap) or `maxdim` (the cap) is
                 given
-- `layout`    : the site layout to build in: `:binary` (the default, the order of v0.2),
-                `:auto` (the chain layout in 1D, the auxiliary sites after the position bits;
-                in 2D the anti-mirror layout, y bits coarse to fine, the auxiliary factors on
-                their own sites at the centre, x bits fine to coarse), `:chain` or `:antimirror`. The
+- `layout`    : the site layout to build in: `:auto` (the default since 0.3: the chain
+                layout in 1D, the auxiliary sites after the position bits; in 2D the
+                anti-mirror layout, y bits coarse to fine, the auxiliary factors on their own
+                sites at the centre, x bits fine to coarse), `:binary` (the order of v0.2),
+                `:chain` or `:antimirror` (the default is read from the internal switch
+                `TensorBinding._DEFAULT_LAYOUT[]`, which a 0.2 script can set to `:binary`). The
                 multi-atom lattices are built in the anti-mirror layout directly (per-axis
                 shifts, no row-break masks, so no loss of the row breaks at large L); the other
                 geometries are converted from their binary build ([`to_layout`](@ref)).

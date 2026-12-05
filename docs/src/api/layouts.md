@@ -13,11 +13,13 @@ of `H`), which makes them cheaper.
 
 | layout | order of the sites | for |
 |---|---|---|
-| `BinaryLayout()`, `:binary` | the order of v0.2: the position bits most significant first (in 2D the y bits, then the x bits), the auxiliary sites at the ends | the default; every v0.2 code path |
+| `BinaryLayout()`, `:binary` | the order of v0.2: the position bits most significant first (in 2D the y bits, then the x bits), the auxiliary sites at the ends | every v0.2 code path; the default up to 0.2 |
 | `ChainLayout()`, `:chain` | 1D: the position bits, then the auxiliary sites, Nambu outermost | 1D registers |
 | `AntiMirrorLayout`, `:antimirror` | 2D: the y bits from the most to the least significant, the auxiliary sites at the centre, the x bits from the least to the most significant | 2D registers |
 
-`layout = :auto` picks the chain layout in 1D and the anti-mirror layout in 2D. In the
+`layout = :auto`, the default of the builders since 0.3, picks the chain layout in 1D and
+the anti-mirror layout in 2D. In 1D without auxiliary factors the chain layout is the
+binary order itself. In the
 anti-mirror layout each auxiliary factor has its own site at the centre, in the order Nambu,
 spin, layer, sublattice. A benchmark of KPM moments and purification found this faster and
 lighter than one fused site of all the factors. Fusing remains available
@@ -26,8 +28,8 @@ lighter than one fused site of all the factors. Fusing remains available
 
 ## Building and converting
 
-- `get_Hamiltonian(geometry, params; L, …, layout)` builds in a layout: `:binary` (the
-  default), `:auto`, `:chain` or `:antimirror`. The multi-atom lattices (honeycomb, kagome,
+- `get_Hamiltonian(geometry, params; L, …, layout)` builds in a layout: `:auto` (the
+  default), `:binary`, `:chain` or `:antimirror`. The multi-atom lattices (honeycomb, kagome,
   Lieb, dice) are built natively in the anti-mirror layout, as exact automata of their bond
   lists; the other models are converted from their binary build. `:auto` is the best layout
   a model has: the projected position spaces (`"fibonacci"`, `"metallic_mean"`,
@@ -53,11 +55,11 @@ lighter than one fused site of all the factors. Fusing remains available
   each axis on itself. In the binary and chain orders the 2D caveats of v0.2 remain: Rashba
   coupling, p-wave pairing and the non-Hermitian directional hops act along the linear
   index, with bonds across the row ends.
-- Not in another layout yet (an `ArgumentError`; convert with `to_layout(H, :binary)`):
-  the block readouts (`reduce = :block`) of `get_ldos_spatial`, its GPU twin and
-  `get_scf_magnetization_gpu`, `add_tjunction!`, the exciton
-  functions (`exciton_hamiltonian`, `get_exciton_bands`, `get_exciton_continuum`), and
-  probe states with auxiliary values. `chern_marker_gpu` takes a sublattice factor at most
+- Not in the anti-mirror layout yet (an `ArgumentError`; build with `layout = :binary`, or
+  convert with `to_layout(H, :binary)`): `add_tjunction!`, `exciton_hamiltonian(H_c, H_v, U)`
+  on two 2D sectors (`exciton_hamiltonian(geometry, …)` builds its sectors in the binary
+  order whatever the default; the two-particle register is binary), and probe states with
+  auxiliary values. `chern_marker_gpu` takes a sublattice factor at most
   there, and a few functions need a position-only Hamiltonian in the anti-mirror layout:
   `add_nh_onsite!`, `loss_profile_mpo(space = :position)`, the non-scalar modes of
   `nh_spectrum_grid`, `get_scf(…, :cdw)` with a non-local interaction,
@@ -87,9 +89,21 @@ splits a fused site back into one site per factor.
 
 ## Migrating from 0.2
 
-- Under `layout = :binary`, the default, the layout machinery changes nothing: the v0.2
-  code paths are kept (the results that changed in 0.3 for other reasons are listed in the
-  CHANGELOG, "Changed results").
+- **The default is `:auto`** (it was the binary order in 0.2): `get_Hamiltonian` and the
+  lattice builders return the chain layout in 1D and the anti-mirror layout in 2D unless
+  `layout` is given. A 0.2 script that reads `H.sites` by position, builds terms with the
+  bare helpers on `H.sites`, or must reproduce its 0.2 numbers passes `layout = :binary` to
+  its builds, or sets the default back once at its top:
+
+  ```julia
+  TensorBinding._DEFAULT_LAYOUT[] = :binary   # internal switch, read at each build
+  ```
+
+  The manuscript scripts in `examples/manuscript_files/scripts/` do so. What changes at the
+  default is listed in the CHANGELOG ("Upgrading from 0.2" and "Changed results").
+- Under `layout = :binary` the layout machinery changes nothing: the v0.2 code paths are
+  kept (the results that changed in 0.3 for other reasons are listed in the CHANGELOG,
+  "Changed results").
 - Results in another layout agree with the binary ones up to truncation. Compare them by
   label, through the `layout_*` readouts, not by site position.
 - The auxiliary fields `H.spin_s`, `H.nambu_s`, `H.layer_s` and `H.sublattice_s` are

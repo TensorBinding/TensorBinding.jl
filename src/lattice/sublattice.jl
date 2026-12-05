@@ -20,7 +20,7 @@
 # compressed at `cutoff`, which lost the row breaks at 2^14 × 2^14 cells (see the
 # CHANGELOG). A `cutoff` or `maxdim` given explicitly truncates the exact MPO.
 #
-# Every builder takes `layout = :binary` (the default), `:auto`, `:chain` or `:antimirror`: in
+# Every builder takes `layout = :auto` (the default since 0.3), `:binary`, `:chain` or `:antimirror`: in
 # 2D `:auto`/`:antimirror` builds the same automaton natively in the anti-mirror digit order
 # (y bits most significant first, the sublattice site, x bits least significant first).
 #
@@ -97,7 +97,7 @@ end
 
 """
     kagome_hamiltonian(Lx, Ly, t=1.0; t_AB=t, t_AC=t, t_BC=t,
-                       cutoff=nothing, maxdim=nothing, layout=:binary) -> TBHamiltonian
+                       cutoff=nothing, maxdim=nothing, layout=:auto) -> TBHamiltonian
 
 Build a kagomé tight-binding Hamiltonian as a `TBHamiltonian`.
 
@@ -151,7 +151,7 @@ end
 
 """
     lieb_hamiltonian(Lx, Ly, t=1.0; t_AB=t, t_AC=t, cutoff=nothing, maxdim=nothing,
-                       layout=:binary) -> TBHamiltonian
+                       layout=:auto) -> TBHamiltonian
 
 Build a Lieb tight-binding Hamiltonian as a `TBHamiltonian`.
 
@@ -199,7 +199,7 @@ end
 
 """
     honeycomb_sublattice_hamiltonian(Lx, Ly, t=1.0; cutoff=nothing, maxdim=nothing,
-                       layout=:binary) -> TBHamiltonian
+                       layout=:auto) -> TBHamiltonian
 
 Build a uniform honeycomb tight-binding Hamiltonian with an explicit 2-component
 sublattice index, as a `TBHamiltonian`.
@@ -238,7 +238,7 @@ end
 
 """
     honeycomb_nnn_hamiltonian(Lx, Ly, t=1.0, t2=0.0; cutoff=nothing, maxdim=nothing,
-                       layout=:binary) -> TBHamiltonian
+                       layout=:auto) -> TBHamiltonian
 
 Build a honeycomb tight-binding Hamiltonian with both nearest-neighbor (NN)
 and next-nearest-neighbor (NNN) hopping, as a `TBHamiltonian`.
@@ -283,7 +283,7 @@ end
 
 """
     dice_hamiltonian(Lx, Ly, t=1.0; t_AB=t, t_AC=t, cutoff=nothing, maxdim=nothing,
-                       layout=:binary) -> TBHamiltonian
+                       layout=:auto) -> TBHamiltonian
 
 Build a dice (T3) tight-binding Hamiltonian as a `TBHamiltonian`.
 
@@ -336,7 +336,7 @@ end
 
 """
     ssh_sublattice_hamiltonian(L, t=1.0, d=0.0; cutoff=nothing, maxdim=nothing,
-                       layout=:binary) -> TBHamiltonian
+                       layout=:auto) -> TBHamiltonian
 
 Build an SSH (Su-Schrieffer-Heeger) tight-binding Hamiltonian with an explicit
 2-component sublattice index, as a `TBHamiltonian`.
@@ -361,8 +361,8 @@ the binary-increment wrap-around), consistent with all other QTT Hamiltonians.
 The MPO is an exact carry automaton (`ComplexF64`): no bond is lost at any L. A `cutoff`
 given explicitly truncates it afterwards (with `maxdim`), the value used as given (a warning
 when it is large enough to drop single bonds, see "Large systems" in
-[`get_Hamiltonian`](@ref)). `layout = :auto` or `:chain` returns it in the chain layout
-(see the Site Layouts page); `:binary` is the default.
+[`get_Hamiltonian`](@ref)). `layout = :auto` (the default since 0.3) or `:chain` returns
+it in the chain layout (see the Site Layouts page); `:binary` keeps the order of v0.2.
 """
 function ssh_sublattice_hamiltonian(L::Integer, t::Number = 1.0, d::Number = 0.0;
                                     cutoff::Union{Nothing,Real} = nothing,

@@ -192,8 +192,8 @@ function _native_sublattice_hamiltonian(lattice::Symbol, Lx::Integer, Ly::Intege
                                  pos_sites, fname = "the native lattice builder")
 end
 
-# The `layout` keyword of the lattice builders: `:binary` (the default) keeps the build;
-# `:auto`, `:chain` or `:antimirror` converts it with `to_layout` (the multi-atom builders
+# The `layout` keyword of the lattice builders (default `:auto`, from _default_layout()):
+# `:binary` keeps the build; `:auto`, `:chain` or `:antimirror` converts it with `to_layout` (the multi-atom builders
 # build the anti-mirror layout natively instead, through _sublattice_automaton). The
 # stateless layouts `BinaryLayout()` and `ChainLayout()` stand for `:binary` and `:chain`; an
 # `AntiMirrorLayout` belongs to the sites of an existing Hamiltonian and is refused, as in

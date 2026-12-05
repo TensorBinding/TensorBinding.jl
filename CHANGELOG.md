@@ -7,6 +7,68 @@ bugs without breaking the API.
 
 ## [Unreleased]
 
+Site layouts: the builders now return Hamiltonians in the site order that keeps operator
+bonds small, and the auxiliary factors live in a register. This is a breaking release: read
+**Upgrading from 0.2** first. Numbers that move are listed under **Changed results**.
+
+### Upgrading from 0.2
+
+- **The builders build in `layout = :auto`** (`get_Hamiltonian`, the lattice builders, the
+  stacked and twisted builders; see **Added**): the chain layout in 1D, the anti-mirror
+  layout in 2D. One line at the top of a 0.2 script restores the binary order of 0.2 for
+  every build that passes no `layout`:
+
+  ```julia
+  TensorBinding._DEFAULT_LAYOUT[] = :binary   # internal switch, read at each build
+  ```
+
+  A single build takes `layout = :binary`. The manuscript scripts in
+  `examples/manuscript_files/scripts/` set the switch. The projected position spaces
+  (`"fibonacci"`, `"metallic_mean"`, `"kbonacci"`) stay binary and `"haldane"` gets the
+  chain layout; `exciton_hamiltonian(geometry, …)`, `tjunction_hamiltonian` and the
+  explicit-sublattice monolayer of the stacked builders build in the binary order whatever
+  the default.
+- **What stays:** a 1D chain without auxiliary factors is bit for bit the build of 0.2 (the
+  chain layout is then the binary order). Results the package reads by cell label (spectra,
+  LDOS maps, densities, markers, SCF profiles, the `layout_*` readouts) agree with those of
+  the binary order up to truncation, except the paths under **Changed results**.
+- **The site order changes, with no error:**
+  - **2D:** the y bits coarse to fine, the auxiliary factors on their own sites at the
+    centre, the x bits fine to coarse. `H.sites[1]` is no longer the spin, nor `H.sites[end]`
+    the sublattice. The position sites carry the tag `"antimirror"`, so the helpers that
+    read a bare site list as label bits (`get_matrix`, `binary_to_MPS`, `get_mps`,
+    `get_diagonal_mpo`, `shift_mpo`, `hopping2MPO`, …; see **Added**, the layout tag)
+    refuse `H.sites` with an `ArgumentError`. Use `layout_matrix(H)` for
+    `get_matrix(H.mpo, H.sites)`, `layout_state` for a basis state, and build a term on
+    `position_sites(H)` and bring it over with `to_layout(W, H)`.
+  - **1D with factors:** `[Spin, pos…]` becomes `[pos…, Spin]` and `[Nambu, Spin, pos…]`
+    becomes `[pos…, Spin, Nambu]` (`aux_side = :post`). The chain layout carries no tag:
+    `get_matrix(H.mpo, H.sites)` of a spinful chain returns the matrix in the new site order
+    without an error. Adding a spin or Nambu factor in the chain or anti-mirror layout
+    warns about this once per session.
+  - **`position`:** `add_spin!` appends the factor in the chain layout; `position = :pre`
+    there (any auxiliary mutator) is an error, and so is any `position` in 2D.
+- **1D constructions on a 2D Hamiltonian become 2D terms or errors** (in the binary order
+  they bond along the linear index, across the row ends, with a warning):
+  - Rashba (`add_soc!`) is a 2D term with x and y bonds, open by default. It is refused on
+    a lattice with a sublattice factor or non-square Bravais vectors (among the models:
+    `"chern8"`, `"chernhex"`, `"qc2dsquare"`, `"hex_2d"`, the triangular lattices, the
+    multi-atom lattices) and on a Hamiltonian without a geometry.
+  - Spinless `add_superconductivity!` needs `pairing = :px`, `:py` or `:px_ipy`.
+  - The non-Hermitian directional hops need `axis = :x` or `:y`.
+  - `add_interaction!` and `get_scf` with `interaction = :distance`, and the p-wave SCF,
+    take a displacement `distance = (dx, dy)`; an integer distance along the linear index
+    is refused.
+- **Other errors at the 2D default:** `exciton_hamiltonian(H_c, H_v, U)` on sectors in the
+  anti-mirror layout (build them with `layout = :binary`); a term built on `ref_sites`
+  added to `H.mpo` (the layout's sites are tagged twins of `ref_sites`; the error comes
+  from ITensorMPS); `TBHamiltonian(H; sites = …)` without `aux` or `layout`;
+  `chern_marker` with a spin, Nambu or layer factor (in the binary order a sublattice plus
+  a spin factor gives a `DimensionMismatch`).
+- **`show`** names the layout only where it is not the default one: a default build prints
+  as in 0.2, and a binary build ends in `| layout: binary`.
+- **The 0.1 names are gone** (see **Removed**).
+
 ### Added
 
 - **The anti-mirror bit order of 2D registers** (`position_spaces/BitOrder.jl`): the y bits
@@ -32,8 +94,8 @@ bugs without breaking the API.
   `layout_diagonal_mpo`, `layout_kspace_diagonal`, `layout_kspace_vector`, `layout_matrix`,
   `position_sites`, `auxiliary_sites`, `axis_shift_mpo`, `has_aux`, `aux_dim`, `aux_index`, the `aux_*`
   primitives and `aux_unfuse`).
-  A `TBHamiltonian` records its site order in a new field `layout` (`site_layout(H)`:
-  `BinaryLayout()`, the order of v0.2, unless converted) and its
+  A `TBHamiltonian` records its site order in a new field `layout` (`site_layout(H)`;
+  `BinaryLayout()` is the order of v0.2) and its
   auxiliary factors in `aux::AuxRegister`, which replaces the fields `spin_s`, `nambu_s`,
   `layer_s` and `sublattice_s`: each factor sits on a site of its own or in a slot of one
   fused site. The four names stay readable and writable as properties, with their v0.2
@@ -58,9 +120,10 @@ bugs without breaking the API.
   the golden tests pass, and the tensors of 50 Hamiltonians, projections and probes are
   identical bit for bit to those of the previous commit. Test `test/layout_register.jl`.
 - **Building in a site layout** (`lattice/LayoutLattices.jl`, `core/LayoutMutators.jl`,
-  `core/AuxExtend.jl`). `get_Hamiltonian(…; layout = :auto)` builds in the layout chosen from
-  the dimension: the chain layout in 1D, the anti-mirror layout in 2D (`:chain` and
-  `:antimirror` pick one; `:binary`, the default, is the order of v0.2). The multi-atom
+  `core/AuxExtend.jl`). `get_Hamiltonian(…; layout = :auto)`, the default (see **Upgrading
+  from 0.2**), builds in the layout chosen from the dimension: the chain layout in 1D, the
+  anti-mirror layout in 2D (`:chain` and `:antimirror` pick one; `:binary` is the order of
+  v0.2). The multi-atom
   lattices (honeycomb, honeycomb with NNN, kagome, Lieb, dice) are built natively there, as
   the exact carry automaton of their bond list in the layout's digit order (every hop a
   product of per-axis shifts, `axis_shift_mpo`; no row-break mask, minimal bond dimension,
@@ -77,7 +140,8 @@ bugs without breaking the API.
   (`"fibonacci"`, `"metallic_mean"`, `"kbonacci"`) stay binary, a 2D model built without
   `Lx` (`"haldane"`) gets the chain layout, where an explicit `:chain` or `:antimirror`
   errors. The default of these `layout` keywords is read from an internal switch,
-  `TensorBinding._DEFAULT_LAYOUT[]` (`:binary`, or `:auto`; a keyword given wins), and the
+  `TensorBinding._DEFAULT_LAYOUT[]` (`:auto`, or `:binary` for the order of v0.2; a keyword
+  given wins), and the
   internal builds that need the binary order ask for it (the explicit-sublattice monolayer
   of the stacked builders, the two sectors of `exciton_hamiltonian(geometry, …)`,
   `tjunction_hamiltonian`). The manuscript scripts in `examples/manuscript_files/scripts/` set
@@ -90,8 +154,8 @@ bugs without breaking the API.
   default of a run; the golden runners (each with its own `LAYOUT` switch, `:binary` for the
   stored data), the layout test files and the regression tests written for the binary order
   (`H.sites` read by position, `position = :pre`, the 1D constructions on a 2D register,
-  exact log output) run at the binary default whatever it says; under `TB_LAYOUT=auto` the
-  whole suite passes. The golden data of the `:auto` layout sit beside the binary
+  exact log output) run at the binary default whatever it says; the whole suite passes under
+  either value. The golden data of the `:auto` layout sit beside the binary
   data (`test/data/*_auto_golden.jl`, written by the generators with `TB_GOLDEN_LAYOUT=auto`,
   each case run at that layout); every golden suite checks both. `add_hopping!` on a layered Hamiltonian without a geometry gives the
   binary path's error in the anti-mirror layout too (it asked for keywords `add_hopping!`
@@ -207,6 +271,10 @@ bugs without breaking the API.
 
 ### Changed
 
+- **The builders' default site layout is `:auto`** (`TensorBinding._DEFAULT_LAYOUT[]`, was
+  the binary order): what changes for a script is under **Upgrading from 0.2**, the numbers
+  that move under **Changed results**. Test `test/layout_default.jl`; `runtests.jl` checks
+  the shipped default.
 - **The site-order guards also test the site layout.** The label-reading APIs
   (`_require_binary_position_space`, `_require_binary_site_order`) refuse a Hamiltonian in a
   layout other than the binary and chain ones; the purifications accept every layout.
@@ -297,6 +365,40 @@ Each old spelling warns once per name and session (a `@warn`; under
 
 ### Changed results
 
+- **The default layout** (`:auto`; see **Upgrading from 0.2**). At the default the
+  operators are those of the binary order in another site order (exact conversions, or
+  native builds equal to them to 1e-14), and results read by label agree up to truncation.
+  These move:
+  - **2D momenta:** `get_bands`, `get_qpi`, `get_bands_gpu`, `get_scf_bands_gpu`, the χ(q)
+    of `get_rpa_susceptibility_wynn` and the k-space diagonals of the cheb2d bubbles use
+    the per-axis transform `QFT_y ⊗ QFT_x` at the true `(k_x, k_y)`; the binary order
+    transforms the linear index. On a 2D test lattice the bands moved by 0.42 and the QPI
+    map by 0.44 (relative).
+  - **2D boundaries:** `add_hopping!(H, t; boundary = :periodic)` (also `bc = "periodic"`)
+    wraps each axis into a torus, where the binary path ignores the keyword and stays open
+    (0.13 relative). The Rashba term is 2D and open by default (0.16 relative; see
+    **Upgrading from 0.2**).
+  - **The lazily estimated KPM window:** with `scale = 0` (the state after any mutator)
+    DMRG estimates the spectral bounds, and its result depends on the site order at the
+    1e-3 level (honeycomb 32×32: 3.4583 against 3.4541 in the binary order; a spinful
+    chain at L = 10: 2.3618 against 2.3612). KPM outputs are per unit rescaled energy, so
+    every KPM result of such a Hamiltonian moves at that level, in 1D too. A given `scale`
+    gives the same window in every layout.
+  - **Stochastic probes:** `get_dos_stochastic` on a spinful 1D chain draws its probes in
+    the chain order, another draw for the same seed (0.08 at 4 samples). The 2D layout path
+    draws the binary probes.
+  - **Builds converted or compressed at a cutoff:** the stacked and twisted builders convert
+    at their own `cutoff` (default 1e-8). Against a tight reference at 8×8 the error is
+    2.5e-4 instead of 1.9e-4 (twisted honeycomb bilayer) and 2.2e-4 instead of 1.6e-4
+    (twisted square bilayer).
+    `"chern8"` and `"qc2dsquare"` are compressed once in the layout, at the cutoff the binary
+    build ends at, with an error at most twice the binary build's. `add_interaction!(H,
+    V(i, j))` keeps a kernel of χ 15 instead of 11 at 16×16 (the QTCI noise, converted at
+    the swap default).
+  - `H.scale` of `"lieb"` and `"honeycomb_nnn"` moves by one ulp.
+  - **Golden data:** the stored data (`test/data/*_golden.jl`) are those of the binary
+    order, unchanged, and are checked at `:binary`. The `:auto` data added in this release
+    (`*_auto_golden.jl`) pin the default.
 - **The direct sublattice builders set `Lx`** (`honeycomb_sublattice_hamiltonian`,
   `honeycomb_nnn_hamiltonian`, `kagome_hamiltonian`, `lieb_hamiltonian`, `dice_hamiltonian`;
   `get_Hamiltonian` set it already). On a Hamiltonian from them, later calls now take their

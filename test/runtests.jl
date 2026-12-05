@@ -20,8 +20,10 @@ if get(ENV, "TB_AUX_READS", "") == "throw"
 end
 
 # TB_LAYOUT=binary|auto: the default layout of the builders for this run
-# (TensorBinding._DEFAULT_LAYOUT; unset: the package default). The layout tests below and the
-# golden runners build their binary references at the binary default whatever it says.
+# (TensorBinding._DEFAULT_LAYOUT; unset: the package default, :auto since 0.3). The layout
+# tests below and the golden runners build their binary references at the binary default
+# whatever it says. The package default is recorded first and checked below.
+const PACKAGE_DEFAULT_LAYOUT = TensorBinding._DEFAULT_LAYOUT[]
 if haskey(ENV, "TB_LAYOUT")
     let v = Symbol(ENV["TB_LAYOUT"])
         v in (:binary, :auto) || error("TB_LAYOUT must be binary or auto, got $(ENV["TB_LAYOUT"])")
@@ -141,6 +143,9 @@ _binary_include("layout_lattices.jl")
 _binary_include("layout_mutators.jl")
 _binary_include("layout_builders.jl")
 _binary_include("layout_default.jl")
+@testset "the builders' default layout is :auto (0.3)" begin
+    @test PACKAGE_DEFAULT_LAYOUT === :auto
+end
 _binary_include("layout_spectral.jl")
 _binary_include("layout_topology.jl")
 _binary_include("layout_bare_helpers.jl")

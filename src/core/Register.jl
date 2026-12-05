@@ -76,10 +76,12 @@ _layout_name(lay::AbstractSiteLayout) = string(nameof(typeof(lay)))
 # The layout of a Hamiltonian built without a `layout` keyword: the default of
 # get_Hamiltonian, the lattice builders, the stacked and the twisted builders, which read it
 # through _default_layout() (keyword defaults are evaluated at each call, so a change takes
-# effect at once and nothing is baked into the precompile cache). `:binary` (the order of
-# v0.2) or `:auto` (the layout that minimises operator bonds; see to_layout). Internal and
-# unexported, a switch for migrations and for the test harness (`TB_LAYOUT=auto`).
-const _DEFAULT_LAYOUT = Ref(:binary)
+# effect at once and nothing is baked into the precompile cache). `:auto` (the layout that
+# minimises operator bonds, the default since 0.3; see to_layout) or `:binary` (the order of
+# v0.2). Internal and unexported, a switch for migrations (`TensorBinding._DEFAULT_LAYOUT[] =
+# :binary` at the top of a 0.2 script, documented on the Site Layouts page) and for the test
+# harness (`TB_LAYOUT=binary`).
+const _DEFAULT_LAYOUT = Ref(:auto)
 
 function _default_layout()
     v = _DEFAULT_LAYOUT[]

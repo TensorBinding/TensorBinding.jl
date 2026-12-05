@@ -46,7 +46,7 @@ end
 """
     twisted_multilayer_hamiltonian(lattice, Lx, Ly, angles_deg;
         t_intra=1.0, t_inter=0.3, α_decay=1/16.0,
-        tol=1e-6, cutoff=1e-8, maxdim=200, layout=:binary) -> TBHamiltonian
+        tol=1e-6, cutoff=1e-8, maxdim=200, layout=:auto) -> TBHamiltonian
 
 Build a twisted multilayer tight-binding Hamiltonian as a `TBHamiltonian`.
 
@@ -76,8 +76,9 @@ which is Hermitian: V_{lk}(i,j) = conj(V_{kl}(j,i)), i.e. V_{lk} = V_{kl}†, fo
 - `tol`      : QTCI tolerance passed to `hopping2MPO`
 - `cutoff`   : MPO truncation cutoff used throughout assembly
 - `maxdim`   : maximum bond dimension of the final MPO
-- `layout`   : the site layout of the result, `:binary` (the default), `:auto`, `:antimirror`
-               or `:chain`, converted with [`to_layout`](@ref) at `cutoff` and `maxdim`
+- `layout`   : the site layout of the result, `:auto` (the default since 0.3), `:binary`,
+               `:antimirror` or `:chain`, converted with [`to_layout`](@ref) at `cutoff` and
+               `maxdim`
 
 Returns a `TBHamiltonian` with `H.Lx = Lx` and `H.scale = 0.0`, so the spectral bounds are
 estimated on first use; no geometry is set. In the binary layout `H.sites = [layer_s;
@@ -145,7 +146,7 @@ end
 """
     twisted_bilayer_hamiltonian(lattice, Lx, Ly, θ_deg;
         t_intra=1.0, t_inter=0.3, α_decay=1/16.0,
-        tol=1e-6, cutoff=1e-8, maxdim=200, layout=:binary) -> TBHamiltonian
+        tol=1e-6, cutoff=1e-8, maxdim=200, layout=:auto) -> TBHamiltonian
 
 Convenience wrapper: two layers, layer 1 at 0° and layer 2 at `θ_deg`.
 Equivalent to `twisted_multilayer_hamiltonian(lattice, Lx, Ly, [0.0, θ_deg]; …)`.

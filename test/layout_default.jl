@@ -32,12 +32,16 @@ end
 @testset "the default layout of the builders" begin
 
     @testset "the switch" begin
-        @test TB._DEFAULT_LAYOUT[] === :binary
-        @test TB._default_layout() === :binary
+        d = TB._DEFAULT_LAYOUT[]        # the run's (runtests.jl includes this file at :binary)
+        @test d in (:binary, :auto)
+        @test TB._default_layout() === d
         @test with_default(TB._default_layout, :auto) === :auto
+        @test with_default(TB._default_layout, :binary) === :binary
+        @test TB._with_default_layout(TB._default_layout, :auto) === :auto
         @test_throws ArgumentError with_default(TB._default_layout, :antimirror)
         @test_throws ArgumentError with_default(() -> get_Hamiltonian("chain_1d", 1.0; L = 3), :chain)
-        @test TB._DEFAULT_LAYOUT[] === :binary          # restored after the error
+        @test_throws ArgumentError TB._with_default_layout(() -> nothing, :chain)
+        @test TB._DEFAULT_LAYOUT[] === d                # restored after the errors
     end
 
     rs4 = TB.honeycomb_positions(4)
