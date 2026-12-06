@@ -671,6 +671,26 @@ Each old spelling warns once per name and session (a `@warn`; under
     `maxdim = 40` whose valley operator gets exact hops now. It was regenerated; nothing
     else moved.
   - Test `test/bugfix_add_hopping_exact.jl`.
+- **High-symmetry points of `hsk_honeycomb` and `hsk_triangular`** (and so the `kpath`
+  shortcut of `get_bands`/`get_bands_gpu` for `:honeycomb` and `:triangular`). A label
+  `(kx, ky)` has the reduced phases `(k·a1, k·a2) = 2π (kx/2^Lx, ky/2^Ly)`, with
+  `a1 = (1, 0)` and `a2 = (1/2, √3/2)`:
+  - `hsk_honeycomb`: M is `(Nx÷2, Ny÷2)`, the zone-edge midpoint between K and K'
+    (Cartesian `(π, π/√3)`). Up to 0.2 it was `(Nx÷2, Ny÷4)`, the Cartesian point `(π, 0)`,
+    3/4 of the way from Γ to K' and not on the zone edge, so a `[:G, :M, :Kp, :G]` path ran
+    from Γ towards K' and back.
+  - `hsk_triangular`: K is `(round(Nx/3), round(2Ny/3))`, the zone corner where
+    `ε = 2t[cos θ1 + cos θ2 + cos(θ1 − θ2)]` reaches `−3t`, and M is `(Nx÷2, Ny÷2)`, the
+    midpoint of the edge that ends there. Up to 0.2 K was `(Nx÷3, Ny÷3)`, where `ε = 0`
+    (not a corner), and M `(Nx÷2, 0)`, an M point of another edge.
+  - Found and fixed by Tiago Antão (APSOS shared copy, 5 Dec 2026).
+  - **Golden data:** qft `hsk_points`, `hsk_dispatch`, `kpath_setup_honeycomb_GMKpG`,
+    `kpath_setup_triangular_GMKG`, `bandsH_square4_kpath_triangular` and
+    `bandsH_honeycomb4_kpath_honeycomb` (new points only), in both data sets.
+    sampling: the 31 `kpath_setup`/`kspace_override` entries of honeycomb and triangular
+    paths (`kpath_honeycomb_*`, `kpath_triangular_*`, and the manuscript and notebook
+    `GMKpG` paths).
+  - Test `test/bugfix_hsk_points.jl`.
 
 ### Fixed
 

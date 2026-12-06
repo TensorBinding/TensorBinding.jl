@@ -23,9 +23,11 @@
 #
 #   hsk_honeycomb / hsk_square / hsk_triangular(Lx, Ly)
 #       Named-tuple dictionaries of standard high-symmetry k-points in
-#       quantics integer units (0-based; verified analytically for honeycomb,
-#       approximate for triangular).  Use Latin symbol names (G, M, K, Kp, X)
-#       — no non-ASCII input required.
+#       quantics integer units (0-based): the label (kx, ky) is the momentum of
+#       reduced phases (k·a1, k·a2) = 2π (kx/2^Lx, ky/2^Ly), the Bloch wave that
+#       get_bands reads out. K points are rounded to the grid (2^L is never a
+#       multiple of 3).  Use Latin symbol names (G, M, K, Kp, X) — no non-ASCII
+#       input required.
 
 """
     kpath_2d(hs_points, Lx; npts_per_segment=20) -> (k_groups, tick_positions)
@@ -81,28 +83,32 @@ end
 
 High-symmetry k-points for the honeycomb sublattice Hamiltonian
 (`honeycomb_sublattice_hamiltonian`) in quantics integer units
-(kx_idx ∈ [0, 2^Lx−1], ky_idx ∈ [0, 2^Ly−1]).
+(kx_idx ∈ [0, 2^Lx−1], ky_idx ∈ [0, 2^Ly−1]); the label (kx, ky) has the reduced
+phases (θ1, θ2) = (k·a1, k·a2) = 2π (kx/Nx, ky/Ny), with a1 = (1, 0) and
+a2 = (1/2, √3/2).
 
 **Derivation.**  The Bloch off-diagonal element is
-    h(k) = t ( 1 + e^{2πi kx/Nx} + e^{2πi ky/Ny} )
-Dirac points h=0 require θx = 2π/3 AND θy = 4π/3 (or their conjugates):
+    h(k) = t ( 1 + e^{−iθ1} + e^{−iθ2} )
+Dirac points h=0 require {θ1, θ2} = {2π/3, 4π/3}:
     K  : (kx_idx, ky_idx) = (Nx/3, 2Ny/3)  →  Cartesian (2π/3, 2π/√3)
     K' : (kx_idx, ky_idx) = (2Nx/3, Ny/3)  →  Cartesian (4π/3, 0)
+The M points (zone-edge midpoints, |k| = 2π/√3, saddle points with |h| = t) are
+(θ1, θ2) = (π, 0), (0, π) and (π, π); the one between K and K' is (π, π):
+    M  : (Nx/2, Ny/2)  →  Cartesian (π, π/√3)
 
 Because Nx = 2^Lx is never divisible by 3, the K/K' indices are rounded
 to the nearest integer.  Use a large Lx (≥4) for a good approximation.
+(Up to 0.2 M was (Nx/2, Ny/4), the reduced phases (π, π/2): a point on the
+line from Γ to a zone corner, not an M point.)
 
-M is the edge midpoint adjacent to K' along the kx axis:
-    M  : (Nx/2, Ny/4)  →  Cartesian (π, 0)   — |h|=1, saddle point
-
-| Point | Symbol | Cartesian (b₁/b₂ frame)  | Quantics index             |
+| Point | Symbol | Cartesian                | Quantics index             |
 |-------|--------|--------------------------|----------------------------|
 | Γ     | `G`    | (0, 0)                   | (0, 0)                     |
-| M     | `M`    | (π, 0)                   | (Nx÷2, Ny÷4)              |
+| M     | `M`    | (π, π/√3)                | (Nx÷2, Ny÷2)               |
 | K     | `K`    | (2π/3, 2π/√3)            | (round(Nx/3), round(2Ny/3))|
 | K'    | `Kp`   | (4π/3, 0)                | (round(2Nx/3), round(Ny/3))|
 
-Standard G–M–Kp–G path (along the kx direction, K' corner at (4π/3,0)):
+Standard G–M–Kp–G path (M lies on the zone edge between K and K'):
 ```julia
 hs = hsk_honeycomb(Lx, Ly)
 kg, ticks = kpath_2d([hs.G, hs.M, hs.Kp, hs.G], Lx; npts_per_segment=30)
@@ -116,7 +122,7 @@ function hsk_honeycomb(Lx::Int, Ly::Int)
     Nx, Ny = 2^Lx, 2^Ly
     return (
         G  = (0,                       0                      ),   # Gamma — zone centre
-        M  = (Nx ÷ 2,                  Ny ÷ 4                 ),   # (π,  0)         Cartesian
+        M  = (Nx ÷ 2,                  Ny ÷ 2                 ),   # (π, π/√3)       Cartesian
         K  = (round(Int, Nx / 3),      round(Int, 2Ny / 3)    ),   # (2π/3, 2π/√3)  Cartesian
         Kp = (round(Int, 2Nx / 3),     round(Int, Ny / 3)     ),   # (4π/3, 0)       Cartesian
     )
@@ -149,14 +155,20 @@ end
 """
     hsk_triangular(Lx, Ly) -> NamedTuple
 
-Approximate high-symmetry k-points for a 2D triangular lattice in quantics
-integer units.
+High-symmetry k-points for the 2D triangular lattice of the package (bonds a1, a2
+and a1 − a2, i.e. a1 = (1, 0), a2 = (1/2, √3/2)) in quantics integer units; the
+label (kx, ky) has the reduced phases (k·a1, k·a2) = 2π (kx/Nx, ky/Ny). The band is
+ε(k) = 2t [cos θ1 + cos θ2 + cos(θ1 − θ2)]; M = (π, π) is the midpoint of the zone
+edge that ends at the corner K = (2π/3, 4π/3) (rounded to the grid), so the segments
+of G–M–K–G run along Γ–M, the zone edge and K–Γ. (Up to 0.2 M was (Nx÷2, 0), the
+reduced phases (π, 0), an M point on another edge, and K was (Nx÷3, Ny÷3), the
+reduced phases (2π/3, 2π/3), where ε = 0: not a zone corner.)
 
-| Point | Symbol | Quantics index   |
-|-------|--------|------------------|
-| Γ     | `G`    | (0, 0)           |
-| M     | `M`    | (Nx÷2, 0)       |
-| K     | `K`    | (Nx÷3, Ny÷3)   |
+| Point | Symbol | Cartesian      | Quantics index              |
+|-------|--------|----------------|-----------------------------|
+| Γ     | `G`    | (0, 0)         | (0, 0)                      |
+| M     | `M`    | (π, π/√3)      | (Nx÷2, Ny÷2)                |
+| K     | `K`    | (2π/3, 2π/√3)  | (round(Nx/3), round(2Ny/3)) |
 
 Standard path: `[:G, :M, :K, :G]`
 """
@@ -164,8 +176,8 @@ function hsk_triangular(Lx::Int, Ly::Int)
     Nx, Ny = 2^Lx, 2^Ly
     return (
         G = (0,      0     ),   # Gamma — zone centre
-        M = (Nx÷2,   0     ),
-        K = (Nx÷3,   Ny÷3  ),
+        M = (Nx÷2,   Ny÷2  ),   # (π, π/√3)      Cartesian
+        K = (round(Int, Nx / 3), round(Int, 2Ny / 3)),   # (2π/3, 2π/√3) Cartesian
     )
 end
 

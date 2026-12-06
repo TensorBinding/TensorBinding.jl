@@ -203,6 +203,7 @@ _binary_include("bugfix_onsite_aux.jl")
 include("bugfix_green_krylov_start.jl")
 include("bugfix_green_krylov_size.jl")
 include("bugfix_rpa_dyson_residual.jl")
+include("bugfix_hsk_points.jl")             # the high-symmetry points (0.3)
 
 # The lattice builders as exact carry automata (src/lattice/automata.jl).
 _binary_include("automata.jl")
