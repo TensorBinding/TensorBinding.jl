@@ -808,6 +808,23 @@ Each old spelling warns once per name and session (a `@warn`; under
 
 ### Fixed
 
+- **`tjunction_lattice_hamiltonian` could build a non-Hermitian Hamiltonian, at random.**
+  - **The cause:** its six inter-cell shifts were each a shift of the linear index times a
+    QTCI validity mask (`_shift_mpo`). That is the mask whose random misses left
+    one-directional wrap-around bonds in the Haldane builds of `add_hopping_2D!` (see the
+    exact-hops entry above).
+  - **Measured:**
+    - on 2^6 to 2^10 cells per side (three builds each), 6 of 9 builds were non-Hermitian
+      (‖H − H†‖/‖H‖ = 2e-3 to 8e-3), with ‖H‖_F² 2e-6 to 3e-5 above the bond count
+      enumerated by hand;
+    - at 2^3 every build was exact.
+  - **The fix:** the shifts are now the exact per-axis automata of `add_hopping_2D!`. Every
+    build is Hermitian to 6e-15, with ‖H‖_F² equal to the bond count to 2e-15, at the same
+    bond dimension.
+  - **Golden data:** none moves; the lattice and dynamics goldens (small lattices, where the
+    mask was reliable) pass unchanged.
+  - Test `test/bugfix_tjunction_exact.jl`. `_shift_mpo` has no caller left and is kept for
+    its golden cases.
 - **`get_Hamiltonian("kbonacci"; k ≥ 5)` returned a wrong, non-Hermitian Hamiltonian.** It
   passed its implicit `maxdim = 15` (the cap of the models built with a truncation) to the
   projected builders, whose intermediates need more from k = 5: at L = 10 the result was

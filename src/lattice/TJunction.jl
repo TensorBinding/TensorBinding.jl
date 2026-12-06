@@ -9,8 +9,8 @@
 # Depends on: core/Utils.jl (postpend_op, prepend_op), core/MPOTools.jl
 # (_site_projector_mpo, _sum_terms, _dsum), core/Hamiltonian.jl (kinetic_1d_nn), core/TBSystem.jl
 # (TBHamiltonian, get_Hamiltonian, _pos_sites, _invalidate_cache!),
-# lattice/geometry.jl (tjunction_positions), lattice/masks2d.jl (_row_break_mpo)
-# and lattice/NNNeighbor.jl (_shift_mpo).
+# lattice/geometry.jl (tjunction_positions) and lattice/automata.jl (_automaton_mpo, _aut_hop,
+# _rowmajor_layout: the exact inter-cell shifts since 0.3; up to then NNNeighbor.jl's _shift_mpo).
 #
 # A T-junction (Y-junction) connects three 1D chains at a common site.
 # The spin-1 index (dim-3) postpended to the MPO labels the branch:
@@ -339,17 +339,16 @@ function tjunction_lattice_hamiltonian(Lx::Int, Ly::Int, L::Int,
     # End-of-arm projector extended to [lat..., chain]
     P_end_lc = extend_chain(_site_projector_mpo(L, chain_sites, Nchain - 1))
 
-    # Direct shifts on lat_sites with exact per-cell valid-source masking.
-    # Composing binary shift MPOs (as was done before) leaks carry-bits across
-    # row boundaries and generates spurious intra-cell hoppings.
-    Id_lat     = MPO(lat_sites, "Id")
-    brk_xp_lat = _row_break_mpo(Lx, Ly, lat_sites; which=:xplus)
-    K1 = _shift_mpo(-1,  0, Id_lat, Id_lat, Id_lat, brk_xp_lat, Nx; apkw=apkw)
-    K2 = _shift_mpo( 0,  1, Id_lat, Id_lat, Id_lat, brk_xp_lat, Nx; apkw=apkw)
-    K3 = _shift_mpo(-1,  1, Id_lat, Id_lat, Id_lat, brk_xp_lat, Nx; apkw=apkw)
-    D1 = _shift_mpo( 1,  0, Id_lat, Id_lat, Id_lat, brk_xp_lat, Nx; apkw=apkw)
-    D2 = _shift_mpo( 0, -1, Id_lat, Id_lat, Id_lat, brk_xp_lat, Nx; apkw=apkw)
-    D3 = _shift_mpo( 1, -1, Id_lat, Id_lat, Id_lat, brk_xp_lat, Nx; apkw=apkw)
+    # The six inter-cell shifts on lat_sites, (ix, iy) → (ix + dx, iy + dy): exact open shifts,
+    # one carry automaton per axis on the row-major register (lattice/automata.jl), as
+    # add_hopping_2D! builds them since 0.3. Up to 0.3 a shift of the linear index times a
+    # QTCI validity mask (_shift_mpo), whose random misses left one-directional wrap-around
+    # bonds: a non-Hermitian H in 6 of 9 builds on 2^6 to 2^10 cells per side.
+    lay_lat = _rowmajor_layout(Lx, Ly)
+    lat_shift(dx, dy) = _automaton_mpo(lat_sites, lay_lat, [Lx, Ly],
+                                       [_aut_hop([dx, dy], 1.0; hermitian = false)])
+    K1, K2, K3 = lat_shift(-1, 0), lat_shift(0, 1), lat_shift(-1, 1)
+    D1, D2, D3 = lat_shift(1, 0), lat_shift(0, -1), lat_shift(1, -1)
 
     # inter_hop: forward hop is K_f ⊗ P_end ⊗ |arm_dst><arm_src|; h.c. uses K_b
     function inter_hop(Kf, Kb, arm_dst, arm_src)

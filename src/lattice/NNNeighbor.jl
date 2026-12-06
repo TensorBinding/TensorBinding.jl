@@ -9,7 +9,9 @@
 #                                                f(ix,iy,dx,dy,fs,ts)
 #   get_shell_disps(H, nn; Lx, Ly)             - inspect canonical displacements
 # Internals:
-#   _shift_mpo               - kinetic MPO for displacement (dx, dy); TJunction.jl uses it too
+#   _shift_mpo               - kinetic MPO for displacement (dx, dy) (shift times a QTCI validity
+#                              mask; no caller since 0.3, kept for its golden cases — the builders
+#                              take the exact automaton shifts of lattice/automata.jl)
 #   _nth_shell_disps         - canonical displacement vectors for the nn-th shell
 #   _check_bravais_layout    - rejects geometries that are not Bravais in the cell index
 #   _resolve_layer_selection - the `layer` keyword of add_hopping_2D! as a list of layers
