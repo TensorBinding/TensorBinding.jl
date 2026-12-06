@@ -142,9 +142,10 @@ end
         W = TB.aux_embed(foldl((a, b) -> +(a, b; cutoff = 1e-14), terms), Hs)
         d = TB.layout_kspace_diagonal(Hs, W; tol = 1e-14, maxdim = 400)
         Nx, Ny = 2^Lx, 2^Ly
-        # the sign convention of conjugate_by_qft (a 1D chain gives 2t cos k − 2s sin k)
-        want = [2tx * cos(2π * mx / Nx) + 2ty * cos(2π * my / Ny) -
-                2sx * sin(2π * mx / Nx) - 2sy * sin(2π * my / Ny) for my in 0:Ny-1 for mx in 0:Nx-1]
+        # the momentum convention of conjugate_by_qft (0.3: label = +k, so a 1D chain with
+        # t(S + S†) + is(S − S†), S|x⟩ = |x+1⟩, gives 2t cos k + 2s sin k; up to 0.2 − 2s sin k)
+        want = [2tx * cos(2π * mx / Nx) + 2ty * cos(2π * my / Ny) +
+                2sx * sin(2π * mx / Nx) + 2sy * sin(2π * my / Ny) for my in 0:Ny-1 for mx in 0:Nx-1]
         @test vec(d) ≈ want atol = 1e-12
     end
 end
@@ -170,7 +171,7 @@ end
     Wk, dk = TB._kpm_weight_matrix(Ncheb, ω ./ sc), TB._kpm_denominator(Ncheb, ω ./ sc)
     for (ik, grp) in enumerate(kg)
         kx, ky = grp[1] & (2^Lx - 1), grp[1] >> Lx
-        ε = 2tx * cos(2π * kx / 2^Lx) + 2ty * cos(2π * ky / 2^Ly) - 2sx * sin(2π * kx / 2^Lx)
+        ε = 2tx * cos(2π * kx / 2^Lx) + 2ty * cos(2π * ky / 2^Ly) + 2sx * sin(2π * kx / 2^Lx)   # label = +k
         want = [sum(sum(Wk[n, iω] * cos((n - 1) * acos((ε + h) / sc)) for n in 1:Ncheb)
                     for h in (0.2, -0.2)) / dk[iω] for iω in eachindex(ω)]
         @test A[:, ik] ≈ want atol = 1e-10

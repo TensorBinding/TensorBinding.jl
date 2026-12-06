@@ -69,6 +69,12 @@ bonds small, and the auxiliary factors live in a register. This is a breaking re
   :binary`); `Exciton_Hamiltonian` and `qtt_mpo` on the sites of such a Hamiltonian. A few
   functions need a position-only Hamiltonian in the anti-mirror layout (listed on the Site
   Layouts page).
+- **A momentum label `k` is the momentum `+k`** (the Bloch wave `e^{+2πi k·r}`), in every
+  site order and function that reads momenta (`get_bands`, `conjugate_by_qft`,
+  `get_spect_k`, the χ(q) of the RPA drivers, the exciton bands); in 0.2 it was `−k`. A
+  model symmetric under `k → −k` (time-reversal symmetric, real `H`) gives the same numbers;
+  otherwise a 0.2 result at `k` is the 0.3 result at `−k`. The 2D bands of the binary order
+  now transform each axis separately (see **Changed results**).
 - **`show`** names the layout only where it is not the default one: a default build prints
   as in 0.2, and a Hamiltonian in the binary order ends in `| layout: binary`, including
   those that have no other layout (the T-junction builders, the BdG Hamiltonian of
@@ -556,7 +562,9 @@ Each old spelling warns once per name and session (a `@warn`; under
     of `get_rpa_susceptibility_wynn` and the k-space diagonals of the cheb2d bubbles use
     the per-axis transform `QFT_y ⊗ QFT_x` at the true `(k_x, k_y)`; the binary order
     transforms the linear index. On a 2D test lattice the bands moved by 0.42 and the QPI
-    map by 0.44 (relative).
+    map by 0.44 (relative). (Since the momentum-basis entry below, `get_bands` and
+    `get_bands_gpu` transform each axis in the binary order too, and agree between the two
+    orders.)
   - **2D boundaries:** `add_hopping!(H, t; boundary = :periodic)` (also `bc = "periodic"`)
     wraps each axis into a torus, where the binary path ignores the keyword and stays open
     (0.13 relative). The Rashba term is 2D and open by default (0.16 relative; see
@@ -691,6 +699,57 @@ Each old spelling warns once per name and session (a `@warn`; under
     paths (`kpath_honeycomb_*`, `kpath_triangular_*`, and the manuscript and notebook
     `GMKpG` paths).
   - Test `test/bugfix_hsk_points.jl`.
+- **The momentum basis: labels are momenta `+k`, and the 2D bands of the binary order are
+  a 2D transform** (`physics/qft/conjugation.jl` §4: `_bands_qft_mpos`, `_bands_qft_conj`,
+  `_bands_readout_index`).
+  - **The sign.** Every transform now conjugates as `F⁻ᵀ·W·F⁺` (`F±` the QFT of sign ±1),
+    so the diagonal at the label `k` is `⟨k|W|k⟩` for the Bloch wave
+    `e^{+2πi k·r}`: `conjugate_by_qft` (both methods), `conjugate_by_qft_exciton`,
+    `get_spect_k`, the anti-mirror layout's `QFT_y ⊗ QFT_x` (`layout_kspace_diagonal`),
+    and through them `get_bands`, `get_bands_gpu`, the χ(q) of
+    `get_rpa_susceptibility_wynn`, `get_magnon_susceptibility_wynn` and
+    `rpa_wynn_from_bubbles`, the cheb2d k-space bubbles and the exciton bands. Up to 0.2
+    the signs were the other way round and a label read `−k`. Every RPA entry that moved
+    is the 0.2 entry at `−q` to 5e-12, apart from one deliberately truncated transform.
+    The QPI map `|δA(q)|²` of a real `δA` is even in `q` and does not move.
+  - **The 2D bands of the binary order.** `get_bands` and `get_bands_gpu` ran one QFT over
+    the linear index `n = ix + iy·2^Lx`: the label `(ky << Lx) | kx` then read the
+    components exchanged, a shear of less than one grid step and the opposite momentum, so
+    the `kpath` points were not the points they name (warned since 0.2.1). They now run
+    one QFT over the iy bits and one over the ix bits, with `Lx = H.Lx` (new `Lx` keyword of
+    the low-level method and of `kspace_sampling_plan`, default `L_pos ÷ 2`; `kpath_Lx`
+    defaults to `H.Lx`), and read the label at `(kx << Ly) | ky`. The binary and the
+    anti-mirror orders now give the same `A(k, ω)`, equal to the dense reference
+    `Σ_n w_n ⟨k|T_n(H̃)|k⟩` with exact Bloch waves to 1e-8 on an anisotropic chiral
+    square lattice (CPU and GPU). The 1D bands of a `k → −k` symmetric chain do not move.
+  - Found and fixed by Tiago Antão (APSOS shared copy, 5 Dec 2026, checked against exact
+    diagonalisation with exact Bloch waves); the sign carried over to the other transforms
+    so that a label means one momentum package-wide.
+  - **Golden data**, in both data sets unless stated:
+    - qft (37): `qft_chain3_H`, `qft_chain3_nonsymmetric`,
+      `qft_chain3_nonsymmetric_truncated_tol1e-2_maxdim2`, `qft_square4_H`,
+      `qftH_chain3_noaux`, `qftH_spin3_pre`, `qftH_spinpost3`, `qftH_honeycomb4_post`,
+      `qftH_bdgspin3_nonsymmetric`, `qftH_bilayer_hc_pre_post_summary`, `qftexc_exc2_H`,
+      `qftexc_exc2_nonsymmetric`, `qftexc_exc3_H_summary`, `qftexc_exc3_H_maxdim4_summary`
+      (the whole transformed operator), and the 2D bands `bands_low_2d_default_grid`,
+      `bands_low_2d_numx3_navg2_numy3`, `bands_low_2d_narrow_window`,
+      `bands_low_2d_numx_exceeds_grid`, `bands_low_2d_sublattice_mask_both`,
+      `bands_low_2d_sublattice_mask_B`, `bands_low_sublat_proj_post`,
+      `bandsH_square4_numx4`, `bandsH_square4_kpath_square`,
+      `bandsH_square4_kpath_square_Lx1`, `bandsH_square4_kpath_triangular`,
+      `bandsH_honeycomb4_kpath_honeycomb`, `bandsH_square4_sublattice_mask_both`,
+      `bandsH_square4_sublattice_mask_A`, `bandsH_spinsq4_auto_2d`,
+      `bandsH_bilayer_hc_auto`, `bandsH_bilayer_hc_layer1_sl2`, `bandsH_honeycomb4_auto`,
+      `bandsH_honeycomb4_sl1_navg2`, `bandsH_kagome4_auto`, `bandsH_kagome4_sl3`,
+      `bands3_honeycomb4_D_inferred_2`, `bands3_square4_kpath_forwarded`;
+    - rpa (25): `spect_k_chain3_cplx_H`, `spect_k_det_mpo`, `spect_k_det_mpo_truncated`,
+      the `wynn_charge_*` (5), `magnon_wynn_*` (3) and `wynn_from_bubbles_*` (3) cases and
+      the cheb2d diagonals `cheb2d_diag_*` (7), `cheb2d_svd_*` (4) — `wynn_charge_chain2_defaults`
+      and `magnon_wynn_spin2_z_defaults` by 6e-7 and 2e-8 only (their χ(q) and χ(−q)
+      differ at that level);
+    - gpu (binary data only): `bands_square_kpath_c64`, `bands_honeycomb_projsl_grid2d_c64`,
+      `bands_bilayer_projlayer_c64`.
+  - Test `test/bugfix_bands_momentum.jl`.
 
 ### Fixed
 

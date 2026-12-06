@@ -22,6 +22,13 @@ CurrentModule = TensorBinding
   kernel for `Ncheb − 1` moments, whose weight on the last moment is zero, so its
   resolution is that of `Ncheb − 1` moments. The non-Hermitian KPM and the low-rank
   `cheb2d` bubbles use the kernel for all `N` moments.
+- **Momenta.** A momentum label `k` (`get_bands`, `get_bands_gpu`, `conjugate_by_qft`,
+  `get_spect_k`, the χ(q) readouts of the RPA drivers, the exciton bands) is the Bloch
+  wave `e^{+2πi k·r}` of crystal momentum `+k`. In 2D the label is `(ky << Lx) | kx`
+  ([`kpath_2d`](@ref)) and `get_bands` transforms each axis separately in both site
+  orders; the other readers transform each axis in the anti-mirror layout and the
+  linear index in the binary order. Up to 0.2 a label read the momentum `−k`, and the
+  2D bands of the binary order mixed `kx` and `ky`.
 
 ```@autodocs
 Modules = [TensorBinding]

@@ -65,9 +65,14 @@
 #   # res.Ak, res.ticks, res.labels  ← all path metadata included
 #
 # == Encoding conventions ==
-# 1D  — sites 1…L hold x bits, LSB at site 1 (quantics QFT convention).
-# 2D  — sites 1…Ly hold iy bits (MSB first), sites Ly+1…L hold ix bits
-#        (MSB first); linear index n = ix + iy·2^Lx (row-major).
+# Real space (binary order): sites 1…L hold the position bits MSB first; in 2D
+#   sites 1…Ly hold the iy bits and sites Ly+1…L the ix bits (linear index
+#   n = ix + iy·2^Lx, row-major).
+# Momentum: the label of a k-group is k (1D) or (ky << Lx) | kx (2D), and its
+#   state is the Bloch wave e^{+2πi k·r} (1D: k x/2^L; 2D: kx ix/2^Lx + ky iy/2^Ly).
+#   In 2D the QFT runs separately over the iy and the ix bits; see section 4 of
+#   conjugation.jl (_bands_qft_mpos). The anti-mirror layout (layout_qft.jl) reads
+#   the same momenta.
 #
 # == Dependencies of physics/qft/ outside the folder ==
 # fix_sites, _mpo_ket_sites, extract_diagonal_to_mps,
@@ -93,6 +98,8 @@
 #                                        _embed_displacement_in_full_sites
 #   2. Exciton QFT conjugation           conjugate_by_qft_exciton
 #   3. k-space diagonal of an MPO        get_spect_k
+#   4. Momentum basis of get_bands       _bands_qft_mpos, _bands_qft_conj,
+#                                        _bands_readout_index (separable in 2D)
 # bands.jl (this file)
 #   1. Online band structure             get_bands (low-level MPO method)
 #   2. High-level overloads              get_bands(H, Ncheb, D, ω), get_bands(H, Ncheb, ω);
@@ -153,9 +160,10 @@
 #       Use this when H has no sublattice factor.  kwarg: proj_sl (shared).
 #
 #   Step 3  QFT + diagonal extraction + KPM weight accumulation  (always)
-#       T_k   = conjugate_by_qft(T_proj)
+#       T_k   = _bands_qft_conj(T_proj, F⁺, F⁻)     (separable QFT in 2D)
 #       A_mps = extract_diagonal_to_mps(T_k)
-#       for each k-group:  s = mean(_eval_diag_mps(A_mps, x) for x in group)
+#       for each k-group:  s = mean(_eval_diag_mps(A_mps, r(x)) for x in group),
+#                          r = _bands_readout_index
 #       ak_accum[iω, ik] += W[n, iω] * s
 #
 # == k-point groups ==
@@ -238,6 +246,9 @@ an `ArgumentError` instead.
 - `num_avg`      : number of offset points averaged around each center (default 1).
 - `k_groups_override` : explicit k-point groups (e.g. from `kpath_2d`); bypasses
                    the grid parameters above (default `nothing`).
+- `Lx`           : 2D only, the number of ix bits (the last `Lx` position sites; default
+                   `L_pos ÷ 2`). It sets the separable QFT, the readout of the labels
+                   `(ky << Lx) | kx`, the 2D grid and the sublattice masks.
 
 # Truncation and performance
 - `kernel`       : KPM broadening kernel (`:jackson`, `:lorentz`, `:fejer` or
@@ -249,18 +260,15 @@ an `ArgumentError` instead.
 # Returns
 `Matrix{Float64}` of shape `(Nω, num_x)`.
 
-!!! warning "2D: one QFT over the linear index"
-    In 2D the momenta come from one QFT over all position qubits (`conjugate_by_qft`),
-    i.e. over the linear index `n = ix + iy·2^Lx`, not from a QFT along x times one along
-    y. The label `(ky << Lx) | kx` of a k-group is then misread: its low `Ly` bits are the
-    true ky and its high bits the true kx, plus a shear of `(label mod 2^Ly)/2^Ly` (for
-    `Lx = Ly`, ky comes from the x bits and kx from the y bits), so 2D bands are not
-    resolved by `(kx, ky)`. Along Γ → X an anisotropic 8×8 torus (`tx = 1`, `ty = 0.3`)
-    follows the `ty` band, and on 4×4 to 8×8 tori the off-diagonal part of the conjugated
-    Hamiltonian is 0.5–0.7 of its diagonal in Frobenius norm; that part decays with size,
-    the relabelling and the shear do not (checked against dense diagonalisation). 1D is not
-    affected. Until a separable 2D transform is added, use 1D cuts or a dense calculation
-    for 2D bands.
+# Momentum states
+The label `k` of a k-group is the Bloch wave of crystal momentum `+k`:
+`⟨x|k⟩ = e^{2πi k x/2^L}` in 1D and, for the label `(ky << Lx) | kx` of
+[`kpath_2d`](@ref), `⟨ix,iy|k⟩ = e^{2πi (kx ix/2^Lx + ky iy/2^Ly)}` in 2D, where one
+QFT runs over the iy bits (sites `1…Ly`) and one over the ix bits (sites `Ly+1…L`);
+`Lx` defaults to `L_pos ÷ 2`. Up to 0.2 one QFT ran over the linear index
+`n = ix + iy·2^Lx` with the opposite sign: in 2D a label then stood for the
+exchanged components plus a shear of less than one grid step, and in 1D and 2D for
+the opposite crystal momentum (see section 4 of `physics/qft/conjugation.jl`).
 """
 function get_bands(H_mpo::MPO, scale::Real, center::Real, sites,
                           Ncheb::Int, D::Int, ω_vals;
@@ -294,7 +302,8 @@ function get_bands(H_mpo::MPO, scale::Real, center::Real, sites,
                           tol::Real       = 1e-9,
                           maxdim::Int     = 100,
                           cutoff::Real    = 1e-10,
-                          printinfo::Bool = false)
+                          printinfo::Bool = false,
+                          Lx::Union{Nothing,Int} = nothing)
     _require_label_sites(sites, "get_bands(H_mpo, scale, center, sites, …)")
 
     # An aux index is counted out of the position qubits (L_pos below) whether or
@@ -328,14 +337,16 @@ function get_bands(H_mpo::MPO, scale::Real, center::Real, sites,
     Nω    = length(ω_vals)
     _, W, denom, valid = _kpm_energy_grid(Ncheb, ω_vals; kernel = kernel, lambda = lambda)
 
-    # Lx is needed for both the 2D k-group builder and the sublattice mask builder;
-    # compute it unconditionally so it is always in scope when D==2.
-    Lx = D == 2 ? div(L_pos, 2) : 0
+    # Lx (ix bits, the last Lx position sites) is needed by the 2D k-groups, the
+    # sublattice masks and the separable QFT; compute it unconditionally so it is
+    # always in scope.
+    Lx = D == 2 ? something(Lx, div(L_pos, 2)) : 0
 
     # ── Build k-point groups (shared planner in core/Utils.jl) ────────────────
     # k_groups_override (from kpath_2d) bypasses the grid sampling entirely.
     kplan    = kspace_sampling_plan(L_pos, D; num_x, num_y, num_avg,
-                                    xmin, xmax, ymin, ymax, k_groups_override)
+                                    xmin, xmax, ymin, ymax, k_groups_override,
+                                    Lx = D == 2 ? Lx : nothing)
     k_groups = kplan.k_groups
     num_x    = kplan.num_x
 
@@ -385,6 +396,8 @@ function get_bands(H_mpo::MPO, scale::Real, center::Real, sites,
                         AuxDOFProjection(spin_proj,   proj_s,     spin_s_aux, spin_side),
                         AuxDOFProjection(layer_proj,  proj_layer, layer_s,    layer_side),
                         AuxDOFProjection(sublat_proj, proj_sl,    sublat_s,   sublat_side))
+    # The momentum basis (F⁺, F⁻) on the position sites, built at the first step.
+    qft_mpos = Ref{Any}(nothing)
     function accumulate_Tn!(ak_accum, Tn, n)
         # Steps 0, 1, 1c, 1b: proj_*=nothing sums every sector, an integer selects one.
         after_sl_aux = _project_aux_sectors(Tn, aux; spin_index=_spin_idx)
@@ -402,12 +415,20 @@ function get_bands(H_mpo::MPO, scale::Real, center::Real, sites,
             sl_mpas = (T for (T, _) in after_sl_aux)
         end
 
-        # Step 3: QFT + diagonal sample + accumulate for every MPO in the list
+        # Step 3: QFT (separable in 2D) + diagonal sample + accumulate for every MPO
+        # in the list; the label x of a k-group is read at _bands_readout_index(x).
         for T in sl_mpas
-            Tn_k  = conjugate_by_qft(T; tol=tol, maxdim=maxdim)
+            if isnothing(qft_mpos[])
+                ps = _mpo_ket_sites(T)
+                _require_label_sites(ps, "get_bands")
+                qft_mpos[] = _bands_qft_mpos(ps, D, Lx)
+            end
+            Fplus, Fminus = qft_mpos[]
+            Tn_k  = _bands_qft_conj(T, Fplus, Fminus; tol=tol, maxdim=maxdim)
             A_mps = ITensorMPS.truncate!(extract_diagonal_to_mps(Tn_k); cutoff=cutoff)
             for (ik, xs) in enumerate(k_groups)
-                s = sum(_eval_diag_mps(A_mps, x) for x in xs) / length(xs)
+                s = sum(_eval_diag_mps(A_mps, _bands_readout_index(x, D, Lx, L_pos - Lx))
+                        for x in xs) / length(xs)
                 for ie in 1:Nω
                     ak_accum[ie, ik] += W[n, ie] * s
                 end
@@ -499,7 +520,7 @@ res = get_bands(H, Ncheb, 2, omega;
 - `kpath`         : symbol vector defining the path.  Use Latin aliases:
                     `G`=Γ, `M`, `K`, `Kp`=K', `X` — no special characters needed.
 - `kpath_lattice` : `:honeycomb`, `:square`, or `:triangular`.
-- `kpath_Lx`      : Lx for the 2D grid; defaults to `H.L ÷ 2`.
+- `kpath_Lx`      : Lx for the 2D grid; defaults to `H.Lx`, or `H.L ÷ 2` when unset.
 - `num_x`         : **reused as `npts_per_segment`** when `kpath` is given.
 
 When `kpath` is set the return value is a `NamedTuple`:
@@ -517,14 +538,14 @@ result is the spectral density per unit rescaled energy `(ω − H.center)/H.sca
 `1/π`, so each momentum state integrates to `1/π`; multiply by `π/H.scale` for physical
 units.
 
-!!! warning "2D bands in the binary order"
-    On a 2D Hamiltonian in the binary order (`layout = :binary`) the momenta are not those
-    of a 2D Fourier transform: one QFT runs over the linear index `n = ix + iy·2^Lx`, which
-    mixes kx and ky (see the low-level method), and the `kpath` labels are not the
-    high-symmetry points they name. In the anti-mirror layout, the default of the 2D
-    builders since 0.3, the transform is `QFT_y ⊗ QFT_x` and the momenta are the true
-    `(k_x, k_y)` (`D` must be 2 there, and the mask projection `sublattice = true` is
-    refused). 1D is not affected.
+**Momentum states:** the label `k` is the Bloch wave `e^{2πi k·r}` of crystal momentum
+`+k`; in 2D the label `(ky << Lx) | kx` is `e^{2πi (kx ix/2^Lx + ky iy/2^Ly)}`: the
+transform is `QFT_y ⊗ QFT_x` in the binary order (with `Lx = H.Lx`, or `L_pos ÷ 2` when
+`H.Lx` is not set) as in the anti-mirror layout, the default of the 2D builders since
+0.3 (`D` must be 2 there, and the mask projection `sublattice = true` is refused), so the
+`kpath` points are the high-symmetry points they name. Up to 0.2 they were not: the
+binary order transformed the linear index `n = ix + iy·2^Lx`, and in 1D and 2D a label
+read the opposite momentum (see the low-level method).
 """
 function get_bands(H::TBHamiltonian, Ncheb::Int, D::Int, ω_phys_vals;
                           kpath             = nothing,
@@ -593,7 +614,7 @@ function get_bands(H::TBHamiltonian, Ncheb::Int, D::Int, ω_phys_vals;
     if !isnothing(kpath)
         isnothing(kpath_lattice) && error(
             "kpath requires kpath_lattice (:honeycomb, :square, or :triangular).")
-        Lx_kp = isnothing(kpath_Lx) ? H.L ÷ 2 : Int(kpath_Lx)
+        Lx_kp = Int(something(kpath_Lx, H.Lx, H.L ÷ 2))
         Ly_kp = H.L - Lx_kp
         k_groups_override, kpath_ticks, kpath_labels =
             kpath_setup(kpath_lattice, Lx_kp, Ly_kp, kpath;
@@ -626,7 +647,8 @@ function get_bands(H::TBHamiltonian, Ncheb::Int, D::Int, ω_phys_vals;
                             ymin = ymin, ymax = ymax, num_y = num_y,
                             kernel = kernel, lambda = lambda,
                             tol = tol, maxdim = maxdim, cutoff = cutoff,
-                            printinfo = printinfo)
+                            printinfo = printinfo,
+                            Lx = D == 2 ? H.Lx : nothing)
 
     # When kpath was used, return a NamedTuple carrying the tick info so the
     # caller can use result.Ak, result.ticks, result.labels directly in plots.

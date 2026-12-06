@@ -1139,7 +1139,7 @@ QFT register labels `k in 0:2^L_pos-1`.
   (`xmax` defaults to `2^L_pos - 1`); with `num_avg > 1` each centre is widened
   to `num_avg` equidistant offsets within half a step on either side, clamped
   to the register.
-- `D == 2`: `Lx = L_pos ÷ 2`; `nx = min(num_x, xmax - xmin + 1, ymax - ymin + 1)`
+- `D == 2`: `Lx` ix bits (keyword, default `L_pos ÷ 2`); `nx = min(num_x, xmax - xmin + 1, ymax - ymin + 1)`
   points of the diagonal cut from `(xmin, ymin)` to `(xmax, ymax)` (`xmax`, `ymax`
   default to the last label of each axis): the `ilinspace` grids of `nx` points in
   `x` and in `y`, zipped into row-major labels `(y << Lx) | x`, again with optional
@@ -1154,7 +1154,8 @@ function kspace_sampling_plan(L_pos::Int, D::Int;
                               xmax = nothing,
                               ymin::Int = 0,
                               ymax = nothing,
-                              k_groups_override = nothing)
+                              k_groups_override = nothing,
+                              Lx::Union{Nothing,Int} = nothing)
     if !isnothing(k_groups_override)
         return (; k_groups = k_groups_override, num_x = length(k_groups_override))
     end
@@ -1167,7 +1168,7 @@ function kspace_sampling_plan(L_pos::Int, D::Int;
         k_groups  = [clamp.(xcenters[i] .+ offsets, 0, N - 1) for i in 1:num_x]
         return (; k_groups, num_x)
     elseif D == 2
-        Lx     = div(L_pos, 2)
+        Lx     = something(Lx, div(L_pos, 2))
         Nx_loc = 2^Lx
         Ny_loc = 2^(L_pos - Lx)
         _xmax  = xmax === nothing ? Nx_loc - 1 : Int(xmax)

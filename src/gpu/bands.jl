@@ -55,12 +55,11 @@ result is the spectral density per unit rescaled energy `(ω − H.center)/H.sca
 `1/π`, so each momentum state integrates to `1/π`; multiply by `π/H.scale` for physical
 units.
 
-!!! warning "2D bands in the binary order"
-    As in [`get_bands`](@ref): on a 2D Hamiltonian in the binary order one QFT runs over
-    the linear index `n = ix + iy·2^Lx`, which mixes kx and ky, so 2D bands are not
-    resolved by `(kx, ky)` and the `kpath` labels are not the points they name. In the
-    anti-mirror layout, the default of the 2D builders since 0.3, the momenta are the true
-    `(k_x, k_y)`. 1D is not affected.
+**Momentum states:** as in [`get_bands`](@ref), the label `k` is the Bloch wave
+`e^{2πi k·r}` of crystal momentum `+k`; in 2D the QFT runs separately over the iy and
+the ix bits (`Lx = H.Lx`, or `L_pos ÷ 2`) in the binary order, as in the anti-mirror
+layout, so the `kpath` points are the points they name (up to 0.2 they were not, and a
+label read the opposite momentum).
 """
 function get_bands_gpu(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
                        kpath             = nothing,
@@ -154,7 +153,7 @@ function get_bands_gpu(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
     kpath_ticks = nothing; kpath_labels = nothing
     if !isnothing(kpath)
         isnothing(kpath_lattice) && error("get_bands_gpu: kpath requires kpath_lattice.")
-        Lx_kp = isnothing(kpath_Lx) ? H.L ÷ 2 : Int(kpath_Lx)
+        Lx_kp = Int(something(kpath_Lx, H.Lx, H.L ÷ 2))
         Ly_kp = H.L - Lx_kp
         k_groups_override, kpath_ticks, kpath_labels =
             kpath_setup(kpath_lattice, Lx_kp, Ly_kp, kpath;
@@ -165,9 +164,10 @@ function get_bands_gpu(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
     num_x = _bands_num_x(num_x, D, L_pos, xmin, xmax, kpath)
 
     # ── k-groups (shared planner in core/Utils.jl, same as CPU get_bands) ────
-    Lx_pos   = D == 2 ? div(L_pos, 2) : 0
+    Lx_pos   = D == 2 ? Int(something(H.Lx, div(L_pos, 2))) : 0
     kplan    = kspace_sampling_plan(L_pos, D; num_x, num_y, num_avg,
-                                    xmin, xmax, ymin, ymax, k_groups_override)
+                                    xmin, xmax, ymin, ymax, k_groups_override,
+                                    Lx = D == 2 ? Lx_pos : nothing)
     k_groups = kplan.k_groups
     num_x    = kplan.num_x
 
@@ -203,15 +203,12 @@ function get_bands_gpu(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
     I_mpo_gpu = _to_gpu(I_mpo_cpu, gpu_type)
     Ham_n_gpu = _to_gpu(Ham_n_cpu, gpu_type)
 
-    # QFT operators sized for pos_sites_cpu (the post-projection site list).
-    # Calling fix_sites maps the abstract QFT indices onto the actual pos_sites.
-    R_pos      = length(pos_sites_cpu)
-    FTirev_gpu = _to_gpu(fix_sites(
-        MPO(TCI.reverse(QuanticsTCI.quanticsfouriermpo(R_pos; sign=-1.0, normalize=true))),
-        pos_sites_cpu), gpu_type)
-    FTrev_gpu  = _to_gpu(fix_sites(
-        MPO(TCI.reverse(QuanticsTCI.quanticsfouriermpo(R_pos; sign=+1.0, normalize=true))),
-        pos_sites_cpu), gpu_type)
+    # Momentum basis (separable QFT in 2D; physics/qft/conjugation.jl, section 4),
+    # built on the post-projection position sites and moved to the GPU once.
+    Fplus_cpu, Fminus_cpu = _bands_qft_mpos(pos_sites_cpu, D, Lx_pos)
+    Fplus_gpu  = _to_gpu(Fplus_cpu,  gpu_type)
+    Fminus_gpu = _to_gpu(Fminus_cpu, gpu_type)
+    Ly_read    = L_pos - Lx_pos
 
     printinfo && _gpu_log("bands dtype=$gpu_type  eltype(H)=$(eltype(Ham_n_gpu[1]))")
 
@@ -246,11 +243,12 @@ function get_bands_gpu(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
 
         # Step 3: QFT (GPU) → diagonal MPS (GPU) → scalar sampling (GPU)
         for T_gpu in sl_mpas
-            Tn_k_gpu = _apply_qft_conj_gpu(T_gpu, FTirev_gpu, FTrev_gpu;
+            Tn_k_gpu = _apply_qft_conj_gpu(T_gpu, Fplus_gpu, Fminus_gpu;
                                             tol=tol, maxdim=maxdim)
             A_mps_gpu = ITensorMPS.truncate!(extract_diagonal_to_mps_gpu(Tn_k_gpu); cutoff=cutoff)
             for (ik, xs) in enumerate(k_groups)
-                s = sum(_eval_diag_mps_gpu(A_mps_gpu, x) for x in xs) / length(xs)
+                s = sum(_eval_diag_mps_gpu(A_mps_gpu, _bands_readout_index(x, D, Lx_pos, Ly_read))
+                        for x in xs) / length(xs)
                 for ie in 1:Nω
                     ak_accum[ie, ik] += W_kpm[n, ie] * s
                 end

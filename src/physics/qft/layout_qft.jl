@@ -15,7 +15,10 @@
 # The momentum label k = k_x + k_y·2^Lx (k_α in units of 2π/N_α) is then read off with
 # `_kspace_bits`, as a cell label is with `_position_bits`; `_label_diagonal` and the
 # product-state probes work on it unchanged. The auxiliary sites (the fused centre) carry the
-# identity.
+# identity. The momentum convention is that of conjugate_by_qft (0.3): the transform of sign
+# +1 is applied first and that of sign −1 from the left, so the label k is the Bloch wave
+# e^{+2πi(k_x x/N_x + k_y y/N_y)}, the same momentum as get_bands in the binary order (up
+# to 0.2 the signs were exchanged and a label read −k).
 #
 # Contents: _layout_qft_mpo, _layout_conjugate_by_qft, _kspace_bits, layout_kspace_diagonal.
 #
@@ -49,18 +52,16 @@ end
 """
     _layout_conjugate_by_qft(H, W; tol=1e-9, maxdim=100) -> MPO
 
-`U·W·U†` with `U = QFT_y ⊗ QFT_x` on the position sites of `H` (anti-mirror layout), the
-identity on the auxiliary sites: the 2D Fourier transform of the operator `W`, in the
-conventions of `conjugate_by_qft` applied to each axis. Read its diagonal with
-`_kspace_bits(H)`.
+`Fminusᵀ·W·Fplus` with `F = QFT_y ⊗ QFT_x` of sign ±1 on the position sites of `H`
+(anti-mirror layout), the identity on the auxiliary sites: the 2D Fourier transform of the
+operator `W`, in the conventions of `conjugate_by_qft` applied to each axis (the label `k`
+is the momentum `+k`). Read its diagonal with `_kspace_bits(H)`.
 """
 function _layout_conjugate_by_qft(H::TBHamiltonian, W::MPO; tol = 1e-9, maxdim::Int = 100,
                                   to_device = identity)
-    FTirev = to_device(_layout_qft_mpo(H; sign = -1.0))
-    FTrev  = to_device(_layout_qft_mpo(H; sign = +1.0))
-    Op1 = apply(W, FTirev; cutoff = tol, maxdim)
-    Op2 = apply(swapprime(FTrev, 0 => 1), Op1; cutoff = tol, maxdim)
-    return TCI.truncate(Op2; cutoff = tol, maxdim)
+    Fplus  = to_device(_layout_qft_mpo(H; sign = +1.0))
+    Fminus = to_device(_layout_qft_mpo(H; sign = -1.0))
+    return _bands_qft_conj(W, Fplus, Fminus; tol, maxdim)
 end
 
 # Site => bit of the momentum label k = k_x + k_y·2^Lx after _layout_conjugate_by_qft.

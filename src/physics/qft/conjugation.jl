@@ -2,13 +2,23 @@
 #
 # Contains conjugate_by_qft (plain and TBHamiltonian-aware), the aux-site
 # embedding helpers _embed_in_full_sites / _embed_displacement_in_full_sites,
-# the two-particle conjugate_by_qft_exciton and the k-space diagonal get_spect_k.
-# Split from the former physics/QFT_tk.jl (get_spect_k from the former
-# physics/RPA_tk.jl); the overview and file map of physics/qft/ are at the top
-# of bands.jl.
+# the two-particle conjugate_by_qft_exciton, the k-space diagonal get_spect_k and
+# the momentum basis of get_bands (_bands_qft_mpos, _bands_qft_conj,
+# _bands_readout_index; separable in 2D). Split from the former physics/QFT_tk.jl
+# (get_spect_k from the former physics/RPA_tk.jl); the overview and file map of
+# physics/qft/ are at the top of bands.jl.
+#
+# == The momentum convention (0.3) ==
+# Every transform here conjugates as Fminusᵀ · W · Fplus, where Fplus is the QFT MPO
+# of sign +1 and Fminus that of sign −1 (QuanticsTCI.quanticsfouriermpo, reversed), so
+# the diagonal element at the label k is ⟨k|W|k⟩ for the Bloch wave
+#     ⟨x|k⟩ = e^{+2πi k x / 2^L} / 2^{L/2}
+# of crystal momentum +k (in 2D, per axis; see section 4). Up to 0.2 the signs were
+# the other way round, so a label k read the momentum −k.
 #
 # Entry points: conjugate_by_qft, conjugate_by_qft_exciton, get_spect_k.
-# Depends on: core/Utils.jl, core/MPOTools.jl, core/TBSystem.jl.
+# Depends on: core/Utils.jl, core/MPOTools.jl, core/TBSystem.jl,
+#   _axis_qft_mpo (physics/qft/layout_qft.jl).
 
 # ============================================================
 # 1. Single-particle QFT conjugation
@@ -17,49 +27,45 @@
 """
     conjugate_by_qft(W; tol=1e-9, maxdim=100) -> MPO
 
-Return `U · W · U†` where `U` is the Quantum Fourier Transform MPO built from
-`QuanticsTCI.quanticsfouriermpo` (normalised, with `TCI.reverse` applied).
+The operator `W` in momentum space: `Fminusᵀ · W · Fplus`, with `Fplus` and `Fminus` the
+Quantum Fourier Transform MPOs of sign `+1` and `−1` built from
+`QuanticsTCI.quanticsfouriermpo` (normalised, with `TCI.reverse` applied), over all
+sites of `W` read as one binary label.
 
-`TCI.reverse` places the LSB at site 1, matching the quantics encoding used
-throughout this codebase.  The resulting k-space MPO has the same site
-structure as `W` but with momenta as the diagonal degree of freedom.
+`TCI.reverse` places the LSB of the momentum at site 1 (read the diagonal with the
+LSB-first `_eval_diag_mps`). The diagonal element at the label `k` is `⟨k|W|k⟩` for the
+Bloch wave `⟨x|k⟩ = e^{+2πi k x/2^L}/2^{L/2}` of crystal momentum `+k`. Up to 0.2 the two
+signs were exchanged, so that a label `k` read the momentum `−k` (the same values for an
+operator symmetric under `k → −k`).
 
 Calling this on the Chebyshev spectral MPO T_n and then extracting the
-diagonal gives the k-resolved contribution to A(k,ω).
+diagonal gives the k-resolved contribution to A(k,ω) of a chain; `get_bands` uses the
+same basis (separable in 2D, see `_bands_qft_mpos`).
 """
 function conjugate_by_qft(W; tol=1e-9, maxdim::Int=100)
     sites  = _mpo_ket_sites(W)
     # one QFT over the sites read as the bits of the label: refused on a layout's sites
     _require_label_sites(sites, "conjugate_by_qft / get_spect_k")
-    R      = length(sites)
-    FTirev = fix_sites(MPO(TCI.reverse(QuanticsTCI.quanticsfouriermpo(R; sign=-1.0, normalize=true))), sites)
-    FTrev  = fix_sites(MPO(TCI.reverse(QuanticsTCI.quanticsfouriermpo(R; sign=+1.0, normalize=true))), sites)
-    Op1    = apply(W,                        FTirev; cutoff=tol, maxdim=maxdim)
-    Op2    = apply(swapprime(FTrev, 0 => 1), Op1;   cutoff=tol, maxdim=maxdim)
-    return TCI.truncate(Op2; cutoff=tol, maxdim=maxdim)
+    Fplus, Fminus = _bands_qft_mpos(sites, 1, 0)
+    return _bands_qft_conj(W, Fplus, Fminus; tol, maxdim)
 end
 
 
 """
     conjugate_by_qft(H::TBHamiltonian, W::MPO; tol=1e-9, maxdim=100) -> MPO
 
-TBHamiltonian-aware version of `conjugate_by_qft`.  Applies `U·W·U†` where
-`U` is the QFT acting **only on the position (Qubit) sites** of `H`, with
-identity operators at all auxiliary sites (Layer, spin, sublattice, Nambu).
+TBHamiltonian-aware version of `conjugate_by_qft`: the same transform (momentum
+convention `+k`, one QFT over the linear index) acting **only on the position (Qubit)
+sites** of `H`, with identity operators at all auxiliary sites (Layer, spin,
+sublattice, Nambu).
 
 Use this overload whenever `W` lives on the full `H.sites` space (including
 aux indices), as is the case in the bubble pipeline after `replace_sites`.
 """
 function conjugate_by_qft(H::TBHamiltonian, W::MPO; tol=1e-9, maxdim::Int=100)
-    pos_s = _pos_sites(H)
-    R     = length(pos_s)
-    FTirev_pos = fix_sites(MPO(TCI.reverse(QuanticsTCI.quanticsfouriermpo(R; sign=-1.0, normalize=true))), pos_s)
-    FTrev_pos  = fix_sites(MPO(TCI.reverse(QuanticsTCI.quanticsfouriermpo(R; sign=+1.0, normalize=true))), pos_s)
-    FTirev = _embed_in_full_sites(H, FTirev_pos)
-    FTrev  = _embed_in_full_sites(H, FTrev_pos)
-    Op1    = apply(W,                        FTirev; cutoff=tol, maxdim=maxdim)
-    Op2    = apply(swapprime(FTrev, 0 => 1), Op1;   cutoff=tol, maxdim=maxdim)
-    return TCI.truncate(Op2; cutoff=tol, maxdim=maxdim)
+    Fplus_pos, Fminus_pos = _bands_qft_mpos(_pos_sites(H), 1, 0)
+    return _bands_qft_conj(W, _embed_in_full_sites(H, Fplus_pos),
+                           _embed_in_full_sites(H, Fminus_pos); tol, maxdim)
 end
 
 
@@ -145,8 +151,9 @@ The construction mirrors the single-particle `conjugate_by_qft` but builds the
 full two-particle transform first:
 
 1. Two single-particle QFT cores from `QuanticsTCI.quanticsfouriermpo`
-   (`TCI.reverse`, `normalize=true`) — `sign=-1` and `sign=+1`, identical to
-   `conjugate_by_qft` so the per-carrier convention matches.
+   (`TCI.reverse`, `normalize=true`) — `sign=+1` applied first and `sign=-1` from the
+   left, as in `conjugate_by_qft`, so each carrier's label `k` is its momentum `+k`
+   (up to 0.2: `−k`, as the single-particle transform).
 2. The same core is interleaved onto both carrier registers — the even sites
    (`interleave_mpo(…, 0)`) and the odd sites (`interleave_mpo(…, 1)`) — and the
    two halves are multiplied into the full transforms `U` and `U†` (`= U_e ⊗ U_h`).
@@ -172,26 +179,24 @@ function conjugate_by_qft_exciton(H::TBHamiltonian, W; tol=1e-9, maxdim::Int=100
                         "(2L interleaved electron/hole qubits); got $L2.")
     R = L2 ÷ 2
 
-    # Single-particle QFT cores, identical to conjugate_by_qft.
-    FT1  = MPO(TCI.reverse(QuanticsTCI.quanticsfouriermpo(R; sign=-1.0, normalize=true)))  # U†-side
-    FT1i = MPO(TCI.reverse(QuanticsTCI.quanticsfouriermpo(R; sign=+1.0, normalize=true)))  # U-side
+    # Single-particle QFT cores, as in conjugate_by_qft (momentum convention +k).
+    FTp = MPO(TCI.reverse(QuanticsTCI.quanticsfouriermpo(R; sign=+1.0, normalize=true)))  # applied first
+    FTm = MPO(TCI.reverse(QuanticsTCI.quanticsfouriermpo(R; sign=-1.0, normalize=true)))  # from the left
 
     # Interleave the same core onto both registers (even sites via n=0, odd via
     # n=1), multiply the two halves into the full two-particle transform / inverse
     # and fix_sites onto the physical sites. interleave_mpo reads the core's legs as
     # fix_sites does (first leg of a tensor-train core = bra), so these match the
     # single-particle convention with no transpose to undo.
-    FTirev = fix_sites(apply(interleave_mpo(FT1,  sites, 0),
-                             interleave_mpo(FT1,  sites, 1);
-                             cutoff=tol, maxdim=maxdim), sites)  # U†  (sign -1)
-    FTrev  = fix_sites(apply(interleave_mpo(FT1i, sites, 0),
-                             interleave_mpo(FT1i, sites, 1);
-                             cutoff=tol, maxdim=maxdim), sites)  # U   (sign +1)
+    Fplus  = fix_sites(apply(interleave_mpo(FTp, sites, 0),
+                             interleave_mpo(FTp, sites, 1);
+                             cutoff=tol, maxdim=maxdim), sites)  # sign +1
+    Fminus = fix_sites(apply(interleave_mpo(FTm, sites, 0),
+                             interleave_mpo(FTm, sites, 1);
+                             cutoff=tol, maxdim=maxdim), sites)  # sign −1
 
-    # U · W · U†  — identical structure to single-particle conjugate_by_qft.
-    Op1 = apply(W, FTirev; cutoff=tol, maxdim=maxdim)
-    Op2 = apply(swapprime(FTrev, 0 => 1), Op1; cutoff=tol, maxdim=maxdim)
-    return TCI.truncate(Op2; cutoff=tol, maxdim=maxdim)
+    # Fminusᵀ · W · Fplus — the structure of the single-particle conjugate_by_qft.
+    return _bands_qft_conj(W, Fplus, Fminus; tol, maxdim)
 end
 
 
@@ -204,8 +209,11 @@ end
 
 Extract the k-space diagonal of MPO `W` as a dense vector of 2^L values.
 
-Conjugates `W` by the QFT (giving W̃ = QFT·W·QFT†), extracts the diagonal
-as an MPS, then evaluates each ⟨k|W̃|k⟩ for the 2^L quantics k-indices.
+Conjugates `W` by the QFT ([`conjugate_by_qft`](@ref)), extracts the diagonal
+as an MPS, then evaluates each ⟨k|W|k⟩ for the 2^L quantics k-indices, `|k⟩` the
+Bloch wave of momentum `+k` (up to 0.2: `−k`). One QFT over the linear index: on a 2D
+register in the binary order the labels mix kx and ky (the anti-mirror layout reads
+true 2D momenta, `layout_kspace_diagonal`).
 Uses LSB-first quantics convention (site 1 = least significant bit).
 """
 function get_spect_k(W::MPO; tol::Real=1e-9, maxdim::Int=100)
@@ -216,4 +224,71 @@ function get_spect_k(W::MPO; tol::Real=1e-9, maxdim::Int=100)
     sd   = siteinds(diag)
     return ComplexF64[inner(MPS(sd, [string((k >> (i-1)) & 1) for i in 1:L]), diag)
                       for k in 0:N-1]
+end
+
+
+# ============================================================
+# 4. Momentum basis of get_bands (separable in 2D)
+# ============================================================
+#
+# get_bands and get_bands_gpu read A(k,ω) = ⟨k|T_n|k⟩ off the diagonal of
+# Fminusᵀ·T_n·Fplus, with the two MPOs of _bands_qft_mpos. Column r of Fplus (sign +1)
+# is a Bloch wave and Fminus (sign −1) is its complex conjugate, so the label k of a
+# k-group is the state
+#
+#   1D:  ⟨x|k⟩     = e^{+2πi k x / 2^L} / 2^{L/2}
+#   2D:  ⟨ix,iy|k⟩ = e^{+2πi (kx ix / 2^Lx + ky iy / 2^Ly)} / 2^{L/2},
+#        label k = (ky << Lx) | kx  (the format of kpath_2d),
+#
+# of crystal momentum +k. In 2D (binary order) one QFT runs over the iy bits (sites
+# 1..Ly, MSB first) and one over the ix bits (sites Ly+1..L, MSB first), so kx and ky
+# are not mixed; each block comes out LSB first, and the readout index of the diagonal
+# MPS (LSB first at site 1, _eval_diag_mps) is (kx << Ly) | ky (_bands_readout_index).
+# Up to 0.2 one QFT ran over all position bits with the opposite signs: in 2D the label
+# (kx, ky) was then the wave e^{−2πi[(ky + kx/2^Lx) ix/2^Lx + kx iy/2^Ly]} (Lx = Ly;
+# components exchanged, a shear of less than one grid step and the opposite crystal
+# momentum), in 1D the wave e^{−2πi k x/2^L}. (Tiago Antão's fix in the APSOS shared
+# copy, 5 Dec 2026; the anti-mirror layout's transform, layout_qft.jl, follows the same
+# convention.)
+
+"""
+    _bands_qft_mpos(pos_sites, D, Lx) -> (Fplus, Fminus)
+
+The two QFT MPOs of the momentum basis of `get_bands` (see the block comment of
+section 4): `D = 1`, one transform over `pos_sites`; `D = 2`, the product of a
+transform over the iy bits `pos_sites[1:end-Lx]` and one over the ix bits
+`pos_sites[end-Lx+1:end]`. Conjugate with [`_bands_qft_conj`](@ref) and read the
+label `k` at `_bands_readout_index(k, D, Lx, Ly)`.
+"""
+function _bands_qft_mpos(pos_sites, D::Int, Lx::Int)
+    L = length(pos_sites)
+    D == 2 && !(1 <= Lx < L) && throw(ArgumentError(
+        "get_bands: 2D needs 1 ≤ Lx < $L position qubits (got Lx = $Lx)"))
+    block(s, sign) = _axis_qft_mpo(length(s), sign, s)
+    mk(sign) = D == 2 ?
+        mpo_kron(block(pos_sites[1:L-Lx], sign), block(pos_sites[L-Lx+1:L], sign)) :
+        block(pos_sites, sign)
+    return mk(+1.0), mk(-1.0)
+end
+
+# Readout index, in the diagonal MPS of the conjugated MPO, of the label k:
+# k itself in 1D; in 2D the label (ky << Lx) | kx is read at (kx << Ly) | ky.
+function _bands_readout_index(k::Integer, D::Int, Lx::Int, Ly::Int)
+    D == 2 || return Int(k)
+    kx = k & ((1 << Lx) - 1)
+    ky = k >> Lx
+    return Int((kx << Ly) | ky)
+end
+
+"""
+    _bands_qft_conj(T, Fplus, Fminus; tol=1e-9, maxdim=100) -> MPO
+
+`Fminusᵀ · T · Fplus`: its diagonal element at `_bands_readout_index(k, …)` is
+`⟨k|T|k⟩` for the Bloch wave `|k⟩` of section 4 (with the 1D basis, the transform of
+[`conjugate_by_qft`](@ref)).
+"""
+function _bands_qft_conj(T::MPO, Fplus::MPO, Fminus::MPO; tol::Real=1e-9, maxdim::Int=100)
+    Op1 = apply(T, Fplus; cutoff=tol, maxdim=maxdim)
+    Op2 = apply(swapprime(Fminus, 0 => 1), Op1; cutoff=tol, maxdim=maxdim)
+    return TCI.truncate(Op2; cutoff=tol, maxdim=maxdim)
 end

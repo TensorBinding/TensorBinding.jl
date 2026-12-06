@@ -232,8 +232,9 @@ function get_qpi(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
 
     # sign=+1 → U_{kr} = e^{+2πikr/N}/√N  (physics forward QFT).
     # TCI.reverse places LSB at site 1, matching the quantics QFT convention.
-    # (in the layout: U = FTrevᵀ, the unitary _layout_conjugate_by_qft conjugates with, so
-    # that the momenta read with _kspace_bits are those of get_bands)
+    # (in the layout: the per-axis transform of _layout_conjugate_by_qft, read with
+    # _kspace_bits. The map is |δA(q)|² of a real δA, even in q, so the sign of this
+    # transform does not change it.)
     FT_mpo = lay_mode ? swapprime(_layout_qft_mpo(H; sign = +1.0), 0 => 1) : fix_sites(
         MPO(QuanticsTCI.quanticsfouriermpo(L_pos; sign=+1.0, normalize=true)),
         pos_s)

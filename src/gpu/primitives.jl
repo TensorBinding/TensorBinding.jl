@@ -17,12 +17,14 @@
 # 1. QFT sandwich
 # ============================================================
 
-# Apply the QFT sandwich U·W·U† on GPU using pre-built GPU QFT operators.
+# Apply the QFT sandwich Gᵀ·W·F on GPU with pre-built GPU operators: F is applied
+# first, G transposed from the left. get_bands_gpu passes the momentum basis
+# (F⁺, F⁻) of _bands_qft_mpos (physics/qft/conjugation.jl, section 4).
 # Returns a GPU MPO with the element type of its inputs.
-function _apply_qft_conj_gpu(W::MPO, FTirev_gpu::MPO, FTrev_gpu::MPO;
+function _apply_qft_conj_gpu(W::MPO, F_gpu::MPO, G_gpu::MPO;
                               tol::Real = 1e-9, maxdim::Int = 100)
-    Op1 = apply(W, FTirev_gpu; cutoff=tol, maxdim=maxdim)
-    Op2 = apply(swapprime(FTrev_gpu, 0 => 1), Op1; cutoff=tol, maxdim=maxdim)
+    Op1 = apply(W, F_gpu; cutoff=tol, maxdim=maxdim)
+    Op2 = apply(swapprime(G_gpu, 0 => 1), Op1; cutoff=tol, maxdim=maxdim)
     return ITensorMPS.truncate!(Op2; cutoff=tol, maxdim=maxdim)
 end
 
