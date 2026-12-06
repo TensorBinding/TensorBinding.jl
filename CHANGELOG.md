@@ -780,9 +780,11 @@ Each old spelling warns once per name and session (a `@warn`; under
 - **The SCF readouts are exact at every size** (`pwave_equalspin_anomalous_profiles`,
   `swave_anomalous_profile`, `swave_normal_profiles`, binary and anti-mirror, and so the
   `:swave`/`:triplet` SCF loops).
-  - **Up to 0.2** the p-wave bond profile took the zip-up `apply(F, K)`, which picks each
-    new bond from its left factor alone. The s-wave singlet summed its two blocks with
-    the density-matrix `+`, and every readout truncated at the solver's relative cutoff.
+  - **Up to 0.2** the p-wave bond profile took the zip-up `apply(F, K)`, which truncates
+    each new bond in the non-orthonormal product basis of the two right blocks, so a single
+    bond's pairing is weighed down by up to the right block's dimension. The s-wave singlet
+    summed its two blocks with the density-matrix `+`, and every readout truncated at the
+    solver's relative cutoff.
   - **Measured on a BdG Hamiltonian's own blocks:**
     - binary p-wave: a 0.1 bump on the middle bond of a 0.2 profile was read as 0.2 from
       L = 20 at the default cutoff, and from L = 24 even at `cutoff = 1e-14`;

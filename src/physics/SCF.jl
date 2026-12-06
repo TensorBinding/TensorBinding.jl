@@ -507,11 +507,13 @@ end
 
 # The readouts of a BdG density matrix (0.3): the block products are exact and every
 # truncation runs at the tighter of the solver's cutoff and the rule of the term sums on the
-# position register (core/MPOTools.jl §7). Up to 0.2 they used the zip-up `apply`, which picks
-# each new bond from its left factor alone and dropped a single bond's pairing whatever the
-# cutoff (a 0.1 bump on the middle bond of a 0.2 profile: lost from L = 20 at 1e-8, from L = 24
-# at 1e-14), and truncated at the solver's relative cutoff, which drops one site's feature once
-# its weight ~1/N falls below it (the s-wave singlet bump, from L = 24 at 1e-8).
+# position register (core/MPOTools.jl §7). Up to 0.2 they used the zip-up `apply`, which
+# truncates each new bond in the product basis of the two factors' right blocks, not an
+# orthonormal one: a single bond's pairing is weighed down by up to the right block's
+# dimension, so it was dropped at cutoffs ~1/N² (a 0.1 bump on the middle bond of a 0.2
+# profile: lost from L = 20 at 1e-8, from L = 24 at 1e-14, kept there only at 1e-16). They also
+# truncated at the solver's relative cutoff, which drops one site's feature once its weight
+# ~1/N falls below it (the s-wave singlet bump, from L = 24 at 1e-8).
 _readout_cutoff(cutoff::Real, sites) = min(cutoff, _sum_cutoff(_site_space_dim(collect(sites))))
 
 # A·B contracted exactly (no zip-up), then one truncate! (canonical SVD) at `cutoff`/`maxdim`.
