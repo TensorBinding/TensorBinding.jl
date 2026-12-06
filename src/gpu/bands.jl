@@ -110,7 +110,7 @@ function get_bands_gpu(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
         ticks_l = labels_l = nothing
         if !isnothing(kpath)
             isnothing(kpath_lattice) && error("get_bands_gpu: kpath requires kpath_lattice.")
-            Lx_kp = something(kpath_Lx, H.Lx)
+            Lx_kp = _bands_Lx(H, kpath_Lx, "get_bands_gpu")
             k_groups_override, ticks_l, labels_l =
                 kpath_setup(kpath_lattice, Lx_kp, H.L - Lx_kp, kpath;
                             npts_per_segment = something(num_x, _BANDS_NUM_X))
@@ -151,9 +151,11 @@ function get_bands_gpu(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
 
     # ── k-path shortcut ──────────────────────────────────────────────────────
     kpath_ticks = nothing; kpath_labels = nothing
+    # the ix bits of the transform and of the kpath labels (nothing: L_pos ÷ 2 below)
+    Lx_t = D == 2 ? _bands_Lx(H, kpath_Lx, "get_bands_gpu") : nothing
     if !isnothing(kpath)
         isnothing(kpath_lattice) && error("get_bands_gpu: kpath requires kpath_lattice.")
-        Lx_kp = Int(something(kpath_Lx, H.Lx, H.L ÷ 2))
+        Lx_kp = Int(something(Lx_t, H.L ÷ 2))
         Ly_kp = H.L - Lx_kp
         k_groups_override, kpath_ticks, kpath_labels =
             kpath_setup(kpath_lattice, Lx_kp, Ly_kp, kpath;
@@ -164,7 +166,7 @@ function get_bands_gpu(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
     num_x = _bands_num_x(num_x, D, L_pos, xmin, xmax, kpath)
 
     # ── k-groups (shared planner in core/Utils.jl, same as CPU get_bands) ────
-    Lx_pos   = D == 2 ? Int(something(H.Lx, div(L_pos, 2))) : 0
+    Lx_pos   = D == 2 ? Int(something(Lx_t, div(L_pos, 2))) : 0
     kplan    = kspace_sampling_plan(L_pos, D; num_x, num_y, num_avg,
                                     xmin, xmax, ymin, ymax, k_groups_override,
                                     Lx = D == 2 ? Lx_pos : nothing)

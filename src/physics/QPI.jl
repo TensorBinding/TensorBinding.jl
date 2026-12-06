@@ -119,7 +119,8 @@ qpi   = get_qpi(H, 80, ωlist; V=2.0, window_fraction=0.8)
 times `1/π`; multiply by `π/H.scale` for physical units.
 
 !!! warning "2D maps in the binary order"
-    As in [`get_bands`](@ref): on a 2D Hamiltonian in the binary order the momenta come
+    As in `get_bands` up to 0.2 (which transforms each axis in both orders since 0.3): on a
+    2D Hamiltonian in the binary order the momenta come
     from one QFT over the linear index `n = ix + iy·2^Lx`, not from a QFT along x times one
     along y, so the reshape above does not give a `(kx, ky)` map: a modulation along x
     shows up along y, with a shear, and for `Lx ≠ Ly` the map is scrambled. 1D is not
@@ -233,8 +234,9 @@ function get_qpi(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
     # sign=+1 → U_{kr} = e^{+2πikr/N}/√N  (physics forward QFT).
     # TCI.reverse places LSB at site 1, matching the quantics QFT convention.
     # (in the layout: the per-axis transform of _layout_conjugate_by_qft, read with
-    # _kspace_bits. The map is |δA(q)|² of a real δA, even in q, so the sign of this
-    # transform does not change it.)
+    # _kspace_bits.) This sums e^{+iqr} δA(r), the coefficient at −q in the momentum
+    # convention of get_bands (0.3); the map is |δA(q)|² of a real δA, even in q, so the
+    # sign does not change it.
     FT_mpo = lay_mode ? swapprime(_layout_qft_mpo(H; sign = +1.0), 0 => 1) : fix_sites(
         MPO(QuanticsTCI.quanticsfouriermpo(L_pos; sign=+1.0, normalize=true)),
         pos_s)

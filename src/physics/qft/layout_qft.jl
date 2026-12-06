@@ -107,8 +107,9 @@ function _layout_kspace_state(H::TBHamiltonian, k::Integer)
     return _product_mps(sites, vecs)
 end
 
-# The k-point groups of the 2D branch of kspace_sampling_plan, with the Lx of H (the plan
-# takes L ÷ 2): labels (k_y << Lx) | k_x on the diagonal cut, num_avg points per group.
+# The k-point groups of the 2D branch of kspace_sampling_plan with the Lx of H (the plan
+# defaults to L ÷ 2 unless given Lx): labels (k_y << Lx) | k_x on the diagonal cut,
+# num_avg points per group.
 function _layout_k_groups(H::TBHamiltonian; num_x::Int, num_y::Int = 10, num_avg::Int = 1,
                           xmin::Int = 0, xmax = nothing, ymin::Int = 0, ymax = nothing,
                           k_groups_override = nothing)
@@ -137,8 +138,8 @@ end
 A(k, ω) of a 2D Hamiltonian in the anti-mirror layout: the online Chebyshev recursion of
 `get_bands`, each T_n projected on the requested auxiliary sectors (`aux_blocks`, summed),
 conjugated by the 2D transform QFT_y ⊗ QFT_x, its diagonal read at the momentum labels
-`(k_y << Lx) | k_x` of `k_groups` (averaged per group). Unlike the binary order (one QFT
-over the linear index), the labels are the true (k_x, k_y). Shape `(Nω, length(k_groups))`.
+`(k_y << Lx) | k_x` of `k_groups` (averaged per group): the true momenta (k_x, k_y), as in
+the binary order since 0.3 (`_bands_qft_mpos`). Shape `(Nω, length(k_groups))`.
 """
 function _layout_get_bands(H::TBHamiltonian, Ncheb::Int, ω_resc; aux::AuxProjection, k_groups,
                            kernel::Symbol = :jackson, lambda::Real = 4.0, tol::Real = 1e-9,

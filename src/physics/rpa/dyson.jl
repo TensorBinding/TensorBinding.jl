@@ -476,6 +476,10 @@ by per-k-point Wynn ε-acceleration of the partial-sum sequence.
 - `chi_partial[k+1, iω, q]` : partial sum Σₙ₌₀ᵏ (−Im⟨q|Tₙ(ω)|q⟩)
 - `chi_wynn[m, iω, q]`      : Wynn ε_{2m}(0) estimate
 
+**Momenta:** `q` is the label of a Bloch wave of momentum `+q` (0.3; `−q` up to 0.2).
+In 2D the anti-mirror layout reads the true `(q_x, q_y)`; the binary order transforms
+the linear index `n = ix + iy·2^Lx` (`get_spect_k`), not each axis.
+
 **Keyword arguments**
 - `K_max`         : series order (K_max+1 terms). Default `6`.
 - `maxdim_apply`  : bond dim for Tₙ·V·Π₀ products. Default `200`.
@@ -515,6 +519,10 @@ Wynn ε to the partial-sum sequence per (q,ω) for fast convergence.
 **Returns**
 - `chi_partial[k+1, i_ω, q]` : partial sum Σₙ₌₀ᵏ sₙ(q,ω)
 - `chi_wynn[m, i_ω, q]`      : Wynn ε_{2m}(0) estimate (uses 2m+1 terms)
+
+**Momenta:** `q` is the label of a Bloch wave of momentum `+q` (0.3; `−q` up to 0.2).
+In 2D the anti-mirror layout reads the true `(q_x, q_y)`; the binary order transforms
+the linear index `n = ix + iy·2^Lx` (`get_spect_k`), not each axis.
 
 **Keyword arguments**
 - `mode`          : `:charge` (default) or `:magnetic`.

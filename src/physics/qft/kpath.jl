@@ -155,8 +155,11 @@ end
 """
     hsk_triangular(Lx, Ly) -> NamedTuple
 
-High-symmetry k-points for the 2D triangular lattice of the package (bonds a1, a2
-and a1 − a2, i.e. a1 = (1, 0), a2 = (1/2, √3/2)) in quantics integer units; the
+High-symmetry k-points for the Bravais triangular lattice of the package,
+`"triangular_bravais"` (bonds a1, a2 and a1 − a2, i.e. a1 = (1, 0), a2 = (1/2, √3/2)), in
+quantics integer units. The brick layout `"triangular_2d"` (like `"hex_2d"`) is not a
+Bravais lattice in the cell index: two rows make one true cell, so its labels are not
+crystal momenta and these points do not apply to it. The
 label (kx, ky) has the reduced phases (k·a1, k·a2) = 2π (kx/Nx, ky/Ny). The band is
 ε(k) = 2t [cos θ1 + cos θ2 + cos(θ1 − θ2)]; M = (π, π) is the midpoint of the zone
 edge that ends at the corner K = (2π/3, 4π/3) (rounded to the grid), so the segments

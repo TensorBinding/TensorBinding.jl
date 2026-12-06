@@ -708,7 +708,9 @@ case!("bandsH_square4_numx4") do; hbands(:square4, 2; num_x=4) end
 case!("bandsH_square4_kpath_square") do
     hbands_nt(:square4, 2; kpath=[:G, :X, :M, :G], kpath_lattice=:square, num_x=2)
 end
-case!("bandsH_square4_kpath_square_Lx1") do
+# kpath_Lx = 1 on an H with Lx = 2: since 0.3 an error (the labels and the transform
+# would use different grids; up to 0.3 the labels were read on the L ÷ 2 transform)
+case!("bandsH_square4_kpath_square_Lx1"; throws=true) do
     hbands_nt(:square4, 2; kpath=[:G, :X, :M], kpath_lattice=:square, kpath_Lx=1, num_x=2)
 end
 case!("bandsH_square4_kpath_triangular") do

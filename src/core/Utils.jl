@@ -1127,7 +1127,7 @@ end
 """
     kspace_sampling_plan(L_pos, D; num_x, num_y=10, num_avg=1,
                          xmin=0, xmax=nothing, ymin=0, ymax=nothing,
-                         k_groups_override=nothing) -> (; k_groups, num_x)
+                         k_groups_override=nothing, Lx=nothing) -> (; k_groups, num_x)
 
 Momentum-space sampling plan shared by `get_bands` and `get_bands_gpu`, the
 k-space counterpart of [`spatial_sampling_plan`](@ref). Momenta are 0-indexed

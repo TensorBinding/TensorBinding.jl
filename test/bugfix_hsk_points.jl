@@ -18,12 +18,26 @@ const TB_hsk = TensorBinding
     cart(p, Nx, Ny) = A \ (2π .* [p[1] / Nx, p[2] / Ny])
     θ(p, Nx, Ny) = 2π .* (p[1] / Nx, p[2] / Ny)
 
-    # the package's honeycomb and triangular lattices have these lattice vectors and bonds
-    for (name, nsub) in (("honeycomb", 2), ("triangular_2d", 1))
+    # the lattices hsk_honeycomb and hsk_triangular describe: "honeycomb" and
+    # "triangular_bravais", Bravais in the cell index (r = r0 + ix a1 + iy a2 over every row).
+    # The brick layouts "triangular_2d" and "hex_2d" are not (two rows per true cell), so
+    # their labels are not crystal momenta and the hsk points do not apply to them.
+    for (name, nsub) in (("honeycomb", 2), ("triangular_bravais", 1))
         H = get_Hamiltonian(name, (t = 1.0,); L = 4, Lx = 2, Ly = 2, layout = :binary)
         c(ix, iy) = (ix + iy * 4) * nsub + 1
-        @test H.geometry(c(1, 0)) .- H.geometry(c(0, 0)) ≈ a1
-        @test H.geometry(c(0, 1)) .- H.geometry(c(0, 0)) ≈ a2
+        r0 = H.geometry(c(0, 0))
+        @test all(H.geometry(c(ix, iy)) ≈ r0 .+ ix .* a1 .+ iy .* a2 for ix in 0:3, iy in 0:3)
+    end
+    # the triangular bonds are a1, a2 and a1 − a2 (so ε = 2t[cos θ1 + cos θ2 + cos(θ1 − θ2)])
+    let H = get_Hamiltonian("triangular_bravais", (t = 1.0,); L = 6, Lx = 3, Ly = 3, layout = :binary)
+        M = TB_hsk._mpo_dense_matrix(H.mpo)
+        c(ix, iy) = ix + iy * 8 + 1
+        nb = Set((ix - 3, iy - 3) for ix in 0:7, iy in 0:7 if abs(M[c(ix, iy), c(3, 3)]) > 1e-9)
+        @test nb == Set([(1, 0), (-1, 0), (0, 1), (0, -1), (1, -1), (-1, 1)])
+    end
+    let H = get_Hamiltonian("triangular_2d", (t = 1.0,); L = 4, Lx = 2, Ly = 2, layout = :binary)
+        c(ix, iy) = ix + iy * 4 + 1
+        @test !(H.geometry(c(0, 2)) .- H.geometry(c(0, 0)) ≈ 2 .* a2)   # brick: not Bravais
     end
 
     for (Lx, Ly) in ((4, 4), (6, 6), (5, 3))

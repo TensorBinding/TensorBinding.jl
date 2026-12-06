@@ -200,7 +200,7 @@ bonds small, and the auxiliary factors live in a register. This is a breaking re
   `QFT_y ⊗ QFT_x` (`layout_kspace_diagonal`), a true 2D transform with the momentum label
   k = k_x + k_y·2^Lx (the binary `conjugate_by_qft` transforms the linear index), and
   `get_bands` uses it there: A(k, ω) at the true (k_x, k_y) of each k-group label
-  `(k_y << Lx) | k_x`, with `H.Lx` (the binary sampling plan takes `L ÷ 2`), k-paths
+  `(k_y << Lx) | k_x`, with `H.Lx` (as the binary path does since the momentum-basis entry), k-paths
   included (`D` must be 2 there). `get_qpi` likewise: in the layout its map is `|QFT_y ⊗ QFT_x δA|²` at the true
   `k = k_x + k_y·2^Lx` (the impurity and window built in label order and converted). An axis
   of one bit (2 cells) gets the 2-point DFT, where QuanticsTCI's QFT builder fails.
@@ -697,7 +697,10 @@ Each old spelling warns once per name and session (a `@warn`; under
   - `hsk_triangular`: K is `(round(Nx/3), round(2Ny/3))`, the zone corner where
     `ε = 2t[cos θ1 + cos θ2 + cos(θ1 − θ2)]` reaches `−3t`, and M is `(Nx÷2, Ny÷2)`, the
     midpoint of the edge that ends there. Up to 0.2 K was `(Nx÷3, Ny÷3)`, where `ε = 0`
-    (not a corner), and M `(Nx÷2, 0)`, an M point of another edge.
+    (not a corner), and M `(Nx÷2, 0)`, an M point of another edge. These are the points of
+    the Bravais triangular lattice `"triangular_bravais"`; the brick layouts
+    `"triangular_2d"` and `"hex_2d"` are not Bravais in the cell index (two rows per true
+    cell), so their labels are not crystal momenta and no `hsk_*` point applies to them.
   - Found and fixed by Tiago Antão (APSOS shared copy, 5 Dec 2026).
   - **Golden data:** qft `hsk_points`, `hsk_dispatch`, `kpath_setup_honeycomb_GMKpG`,
     `kpath_setup_triangular_GMKG`, `bandsH_square4_kpath_triangular` and
@@ -730,8 +733,17 @@ Each old spelling warns once per name and session (a `@warn`; under
     `Σ_n w_n ⟨k|T_n(H̃)|k⟩` with exact Bloch waves to 1e-8 on an anisotropic chiral
     square lattice (CPU and GPU). The 1D bands of a `k → −k` symmetric chain do not move.
   - Found and fixed by Tiago Antão (APSOS shared copy, 5 Dec 2026, checked against exact
-    diagonalisation with exact Bloch waves); the sign carried over to the other transforms
-    so that a label means one momentum package-wide.
+    diagonalisation with exact Bloch waves); the sign carried over to the other transforms,
+    so that every reader uses one sign. In the binary order the 2D readers other than
+    `get_bands`/`get_bands_gpu` (`conjugate_by_qft`, `get_spect_k`, the Wynn drivers, the
+    cheb2d k-diagonals, `get_qpi`) still transform the linear index (their docstrings say
+    so); the anti-mirror layout transforms each axis for all of them.
+  - **`kpath_Lx` and `H.Lx`:** the k-path labels and the transform now use the same `Lx`
+    (`H.Lx`, else `kpath_Lx`, else `L ÷ 2`); a `kpath_Lx` that differs from a set `H.Lx`
+    is an `ArgumentError`. Up to this entry the labels were built on `kpath_Lx` and read
+    on the transform of `H.Lx` or `L ÷ 2`, without an error. Golden case qft
+    `bandsH_square4_kpath_square_Lx1` (`kpath_Lx = 1` on an `Lx = 2` fixture) now pins
+    that error, in both data sets.
   - **Golden data**, in both data sets unless stated:
     - qft (37): `qft_chain3_H`, `qft_chain3_nonsymmetric`,
       `qft_chain3_nonsymmetric_truncated_tol1e-2_maxdim2`, `qft_square4_H`,

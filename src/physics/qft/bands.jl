@@ -471,6 +471,19 @@ _bands_L_pos(H::TBHamiltonian, aux::AuxProjection) =
     length(H.sites) - (aux.spin.on ? 1 : 0) - (!isnothing(aux.nambu.index) ? 1 : 0) -
     (!isnothing(aux.layer.index) ? 1 : 0) - (!isnothing(aux.sublat.index) ? 1 : 0)
 
+# The ix bits of a 2D H for the TBHamiltonian methods of get_bands and get_bands_gpu, used
+# by both the kpath labels and the transform: H.Lx, else kpath_Lx (a hint for an H built
+# without one); both set and different is an error, since the labels would then be read on
+# another grid than they were built on. nothing: the low-level default (L_pos ÷ 2).
+function _bands_Lx(H::TBHamiltonian, kpath_Lx, fname::AbstractString)
+    kpath_Lx === nothing && return H.Lx
+    k = Int(kpath_Lx)
+    H.Lx === nothing || H.Lx == k || throw(ArgumentError(
+        "$fname: kpath_Lx = $k differs from H.Lx = $(H.Lx), the x bits of the 2D " *
+        "transform; omit kpath_Lx (it is only needed for a Hamiltonian without Lx)"))
+    return k
+end
+
 # num_x as the TBHamiltonian methods pass it on: an explicit value unchanged; by
 # default _BANDS_NUM_X, clamped in 1D (without kpath, where num_x counts the points
 # per segment) to the momenta of the window [xmin, xmax] of the 2^L_pos register,
@@ -520,7 +533,11 @@ res = get_bands(H, Ncheb, 2, omega;
 - `kpath`         : symbol vector defining the path.  Use Latin aliases:
                     `G`=Γ, `M`, `K`, `Kp`=K', `X` — no special characters needed.
 - `kpath_lattice` : `:honeycomb`, `:square`, or `:triangular`.
-- `kpath_Lx`      : Lx for the 2D grid; defaults to `H.Lx`, or `H.L ÷ 2` when unset.
+- `kpath_Lx`      : the number of ix bits, for the k-path labels and the 2D transform alike;
+                    defaults to `H.Lx`, or `H.L ÷ 2` when `H.Lx` is unset. Needed only for a
+                    Hamiltonian without `Lx`; a value different from a set `H.Lx` is an
+                    `ArgumentError` (up to 0.3 the labels used `kpath_Lx` while the transform
+                    used `H.L ÷ 2`).
 - `num_x`         : **reused as `npts_per_segment`** when `kpath` is given.
 
 When `kpath` is set the return value is a `NamedTuple`:
@@ -589,7 +606,7 @@ function get_bands(H::TBHamiltonian, Ncheb::Int, D::Int, ω_phys_vals;
         if !isnothing(kpath)
             isnothing(kpath_lattice) && error(
                 "kpath requires kpath_lattice (:honeycomb, :square, or :triangular).")
-            Lx_kp = something(kpath_Lx, H.Lx)
+            Lx_kp = _bands_Lx(H, kpath_Lx, "get_bands")
             k_groups_override, ticks_l, labels_l =
                 kpath_setup(kpath_lattice, Lx_kp, H.L - Lx_kp, kpath;
                             npts_per_segment = something(num_x, _BANDS_NUM_X))
@@ -611,10 +628,12 @@ function get_bands(H::TBHamiltonian, Ncheb::Int, D::Int, ω_phys_vals;
     # When `kpath` is provided, build k_groups_override from symbols and use
     # num_x as npts_per_segment.  Returns a NamedTuple with tick info.
     kpath_ticks = nothing; kpath_labels = nothing
+    # the ix bits of the transform and of the kpath labels (nothing: L_pos ÷ 2 below)
+    Lx_t = D == 2 ? _bands_Lx(H, kpath_Lx, "get_bands") : nothing
     if !isnothing(kpath)
         isnothing(kpath_lattice) && error(
             "kpath requires kpath_lattice (:honeycomb, :square, or :triangular).")
-        Lx_kp = Int(something(kpath_Lx, H.Lx, H.L ÷ 2))
+        Lx_kp = Int(something(Lx_t, H.L ÷ 2))
         Ly_kp = H.L - Lx_kp
         k_groups_override, kpath_ticks, kpath_labels =
             kpath_setup(kpath_lattice, Lx_kp, Ly_kp, kpath;
@@ -648,7 +667,7 @@ function get_bands(H::TBHamiltonian, Ncheb::Int, D::Int, ω_phys_vals;
                             kernel = kernel, lambda = lambda,
                             tol = tol, maxdim = maxdim, cutoff = cutoff,
                             printinfo = printinfo,
-                            Lx = D == 2 ? H.Lx : nothing)
+                            Lx = Lx_t)
 
     # When kpath was used, return a NamedTuple carrying the tick info so the
     # caller can use result.Ak, result.ticks, result.labels directly in plots.
