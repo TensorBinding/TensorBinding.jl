@@ -68,3 +68,30 @@ end
     @test el((Nx ÷ 2, 1), (Nx ÷ 2 - 1, 1)) ≈ 1.0 atol = 1e-12   # the first shell untouched
     @test maximum(ITensorMPS.linkdims(H.mpo)) <= 8
 end
+
+# The Haldane model as the APSOS manuscript builds it (honeycomb + add_hopping_2D!(nn = 2)
+# with the chirality phases, uniform or modulated t2·cos(4πx/Nx)). Up to 0.2 the QTCI
+# validity mask of each shifted hop kept, at random from build to build, a one-directional
+# wrap-around second-neighbour bond: on 2^6 to 2^10 cells per side 15 of 18 builds were off
+# the exact Hamiltonian by 0.4–1 %, non-Hermitian by as much, at bond dimension 8–13 (found by
+# Tiago Antão; measured 6 Dec 2026 against his exact automaton). The exact hops give the
+# exact operator in every build: Hermitian, at the exact bond dimension (7 uniform, 11
+# modulated, those of the automaton reference).
+@testset "the Haldane builds are exact (no random wrap-around bond)" begin
+    phases = Dict((1, 0, 1, 1) => 1, (0, 1, 1, 1) => -1, (1, -1, 1, 1) => -1,
+                  (1, 0, 2, 2) => -1, (0, 1, 2, 2) => 1, (1, -1, 2, 2) => 1)
+    for Lxy in (6, 8, 10), modulated in (false, true), rep in 1:2
+        Nx = 2^Lxy
+        H = get_Hamiltonian("honeycomb", (t = 1.0,); L = 2Lxy, Lx = Lxy, Ly = Lxy, scale = 4.0,
+                            layout = :binary)
+        prof(ix) = modulated ? 0.2 * cos(4π * ix / Nx) : 0.2
+        add_hopping_2D!(H, (ix, iy, dx, dy, fs, ts) ->
+                            prof(ix) * cis(π / 2 * get(phases, (dx, dy, fs, ts), 0));
+                        Lx = Lxy, Ly = Lxy, nn = 2, maxdim = 200, tol = 1e-8)
+        add_onsite!(H, 0.1; sublat = 1)
+        add_onsite!(H, -0.1; sublat = 2)
+        herm = _TBh._mpo_distance(H.mpo, swapprime(dag(H.mpo), 0 => 1)) / norm(H.mpo)
+        @test herm < 1e-12
+        @test maxlinkdim(H.mpo) == (modulated ? 11 : 7)
+    end
+end

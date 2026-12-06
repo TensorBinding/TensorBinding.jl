@@ -673,6 +673,13 @@ Each old spelling warns once per name and session (a `@warn`; under
     (`"square_2d"` plus `add_hopping!(H, 0.5; nn = 2)`), the diagonal bonds across the
     middle of a row came out as 0 instead of 0.5; they are now 0.5 to 1e-10, the residue of
     the sum into H at the size-aware cutoff.
+  - **The random wrap-around bond is gone.** The same QTCI mask also kept, at random from
+    build to build, a one-directional second-neighbour bond across the boundary: the
+    Haldane model built as the APSOS manuscript does (`"honeycomb"` plus
+    `add_hopping_2D!(…; nn = 2)` with the chirality phases, uniform or modulated) was off
+    the exact operator by 0.4–1 % and non-Hermitian by as much in 15 of 18 builds on 2^6
+    to 2^10 cells per side (found by Tiago Antão; measured on 6 Dec 2026 against his exact
+    automaton). Every build is now exact: Hermitian to 1e-14, at the exact bond dimension.
   - **Element types** are unchanged: complex with a sublattice index, as the amplitudes
     without one.
   - **Golden data:** scftopo `topology/valley/C_K` moves by 1.2e-6 relative, a marker at
