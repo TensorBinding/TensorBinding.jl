@@ -90,8 +90,11 @@ a2 = (1/2, √3/2).
 **Derivation.**  The Bloch off-diagonal element is
     h(k) = t ( 1 + e^{−iθ1} + e^{−iθ2} )
 Dirac points h=0 require {θ1, θ2} = {2π/3, 4π/3}:
-    K  : (kx_idx, ky_idx) = (Nx/3, 2Ny/3)  →  Cartesian (2π/3, 2π/√3)
-    K' : (kx_idx, ky_idx) = (2Nx/3, Ny/3)  →  Cartesian (4π/3, 0)
+    K  : (kx_idx, ky_idx) = (2Nx/3, Ny/3)  →  Cartesian (4π/3, 0)
+    K' : (kx_idx, ky_idx) = (Nx/3, 2Ny/3)  →  Cartesian (2π/3, 2π/√3)
+K and K' are named as the valleys of [`get_valley_operator`](@ref) and
+[`valley_chern_marker`](@ref): the valley operator V is +1 at K and −1 at K'
+(`get_valley_projectors`: `PK = (I + V)/2`).
 The M points (zone-edge midpoints, |k| = 2π/√3, saddle points with |h| = t) are
 (θ1, θ2) = (π, 0), (0, π) and (π, π); the one between K and K' is (π, π):
     M  : (Nx/2, Ny/2)  →  Cartesian (π, π/√3)
@@ -99,14 +102,15 @@ The M points (zone-edge midpoints, |k| = 2π/√3, saddle points with |h| = t) a
 Because Nx = 2^Lx is never divisible by 3, the K/K' indices are rounded
 to the nearest integer.  Use a large Lx (≥4) for a good approximation.
 (Up to 0.2 M was (Nx/2, Ny/4), the reduced phases (π, π/2): a point on the
-line from Γ to a zone corner, not an M point.)
+line from Γ to a zone corner, not an M point; and K was (Nx/3, 2Ny/3), K' (2Nx/3, Ny/3),
+which in the 0.2 reading of a label as −k were the corners named here.)
 
 | Point | Symbol | Cartesian                | Quantics index             |
 |-------|--------|--------------------------|----------------------------|
 | Γ     | `G`    | (0, 0)                   | (0, 0)                     |
 | M     | `M`    | (π, π/√3)                | (Nx÷2, Ny÷2)               |
-| K     | `K`    | (2π/3, 2π/√3)            | (round(Nx/3), round(2Ny/3))|
-| K'    | `Kp`   | (4π/3, 0)                | (round(2Nx/3), round(Ny/3))|
+| K     | `K`    | (4π/3, 0)                | (round(2Nx/3), round(Ny/3))|
+| K'    | `Kp`   | (2π/3, 2π/√3)            | (round(Nx/3), round(2Ny/3))|
 
 Standard G–M–Kp–G path (M lies on the zone edge between K and K'):
 ```julia
@@ -123,8 +127,8 @@ function hsk_honeycomb(Lx::Int, Ly::Int)
     return (
         G  = (0,                       0                      ),   # Gamma — zone centre
         M  = (Nx ÷ 2,                  Ny ÷ 2                 ),   # (π, π/√3)       Cartesian
-        K  = (round(Int, Nx / 3),      round(Int, 2Ny / 3)    ),   # (2π/3, 2π/√3)  Cartesian
-        Kp = (round(Int, 2Nx / 3),     round(Int, Ny / 3)     ),   # (4π/3, 0)       Cartesian
+        K  = (round(Int, 2Nx / 3),     round(Int, Ny / 3)     ),   # (4π/3, 0)       Cartesian; V = +1
+        Kp = (round(Int, Nx / 3),      round(Int, 2Ny / 3)    ),   # (2π/3, 2π/√3)  Cartesian; V = −1
     )
 end
 
@@ -162,16 +166,17 @@ Bravais lattice in the cell index: two rows make one true cell, so its labels ar
 crystal momenta and these points do not apply to it. The
 label (kx, ky) has the reduced phases (k·a1, k·a2) = 2π (kx/Nx, ky/Ny). The band is
 ε(k) = 2t [cos θ1 + cos θ2 + cos(θ1 − θ2)]; M = (π, π) is the midpoint of the zone
-edge that ends at the corner K = (2π/3, 4π/3) (rounded to the grid), so the segments
-of G–M–K–G run along Γ–M, the zone edge and K–Γ. (Up to 0.2 M was (Nx÷2, 0), the
-reduced phases (π, 0), an M point on another edge, and K was (Nx÷3, Ny÷3), the
-reduced phases (2π/3, 2π/3), where ε = 0: not a zone corner.)
+edge that ends at the corner K = (4π/3, 2π/3) (rounded to the grid; the K of
+[`hsk_honeycomb`](@ref), the same Brillouin zone), so the segments of G–M–K–G run along
+Γ–M, the zone edge and K–Γ. (Up to 0.2 M was (Nx÷2, 0), the reduced phases (π, 0), an M
+point on another edge, and K was (Nx÷3, Ny÷3), the reduced phases (2π/3, 2π/3), where
+ε = 0: not a zone corner.)
 
 | Point | Symbol | Cartesian      | Quantics index              |
 |-------|--------|----------------|-----------------------------|
 | Γ     | `G`    | (0, 0)         | (0, 0)                      |
 | M     | `M`    | (π, π/√3)      | (Nx÷2, Ny÷2)                |
-| K     | `K`    | (2π/3, 2π/√3)  | (round(Nx/3), round(2Ny/3)) |
+| K     | `K`    | (4π/3, 0)      | (round(2Nx/3), round(Ny/3)) |
 
 Standard path: `[:G, :M, :K, :G]`
 """
@@ -180,7 +185,7 @@ function hsk_triangular(Lx::Int, Ly::Int)
     return (
         G = (0,      0     ),   # Gamma — zone centre
         M = (Nx÷2,   Ny÷2  ),   # (π, π/√3)      Cartesian
-        K = (round(Int, Nx / 3), round(Int, 2Ny / 3)),   # (2π/3, 2π/√3) Cartesian
+        K = (round(Int, 2Nx / 3), round(Int, Ny / 3)),   # (4π/3, 0)      Cartesian
     )
 end
 

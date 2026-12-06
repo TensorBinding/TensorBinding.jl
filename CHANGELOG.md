@@ -74,7 +74,9 @@ bonds small, and the auxiliary factors live in a register. This is a breaking re
   `get_spect_k`, the χ(q) of the RPA drivers, the exciton bands); in 0.2 it was `−k`. A
   model symmetric under `k → −k` (time-reversal symmetric, real `H`) gives the same numbers;
   otherwise a 0.2 result at `k` is the 0.3 result at `−k`. The 2D bands of the binary order
-  now transform each axis separately (see **Changed results**).
+  now transform each axis separately (see **Changed results**). `hsk_honeycomb` (and
+  `hsk_triangular`) give K and K' each other's 0.2 indices, so that `:K` and `:Kp` keep
+  naming the corners they named in 0.2's reading, the K and K' of the valley operator.
 - **`show`** names the layout only where it is not the default one: a default build prints
   as in 0.2, and a Hamiltonian in the binary order ends in `| layout: binary`, including
   those that have no other layout (the T-junction builders, the BdG Hamiltonian of
@@ -694,7 +696,13 @@ Each old spelling warns once per name and session (a `@warn`; under
     (Cartesian `(π, π/√3)`). Up to 0.2 it was `(Nx÷2, Ny÷4)`, the Cartesian point `(π, 0)`,
     3/4 of the way from Γ to K' and not on the zone edge, so a `[:G, :M, :Kp, :G]` path ran
     from Γ towards K' and back.
-  - `hsk_triangular`: K is `(round(Nx/3), round(2Ny/3))`, the zone corner where
+  - `hsk_honeycomb`: K is `(round(2Nx/3), round(Ny/3))` (Cartesian `(4π/3, 0)`) and K'
+    `(round(Nx/3), round(2Ny/3))` (Cartesian `(2π/3, 2π/√3)`), the indices exchanged from
+    0.2, so that they are the valleys of `get_valley_operator` and `valley_chern_marker`
+    (`V = +1` at K, `−1` at K'; `PK = (I + V)/2`) under the momentum convention of the
+    entry below. In 0.2's reading of a label as `−k` the old indices named these same corners.
+    A `[:G, :M, :Kp, :G]` path is then the Γ–M–K'–Γ path of the APSOS Fig. 3(c) rerun.
+  - `hsk_triangular`: K is `(round(2Nx/3), round(Ny/3))` (the K of `hsk_honeycomb`), the zone corner where
     `ε = 2t[cos θ1 + cos θ2 + cos(θ1 − θ2)]` reaches `−3t`, and M is `(Nx÷2, Ny÷2)`, the
     midpoint of the edge that ends there. Up to 0.2 K was `(Nx÷3, Ny÷3)`, where `ε = 0`
     (not a corner), and M `(Nx÷2, 0)`, an M point of another edge. These are the points of

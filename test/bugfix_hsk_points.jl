@@ -58,10 +58,31 @@ const TB_hsk = TensorBinding
         @test ht.M == (Nx ÷ 2, Ny ÷ 2)
         @test ε(ht.M) ≈ -2.0
         @test ε(ht.K) < -3 + 0.1                             # the band minimum −3t (rounded)
-        @test norm(cart(ht.K, Nx, Ny) .- [2π / 3, 2π / sqrt(3)]) < 2π * 2 / min(Nx, Ny)
+        @test norm(cart(ht.K, Nx, Ny) .- [4π / 3, 0.0]) < 2π * 2 / min(Nx, Ny)
+        # honeycomb K at Cartesian (4π/3, 0), K' at (2π/3, 2π/√3) (the valley operator's names)
+        @test norm(cart(hs.K, Nx, Ny) .- [4π / 3, 0.0]) < 2π * 2 / min(Nx, Ny)
+        @test norm(cart(hs.Kp, Nx, Ny) .- [2π / 3, 2π / sqrt(3)]) < 2π * 2 / min(Nx, Ny)
         # the old honeycomb M, (Nx/2, Ny/4), is the Cartesian point (π, 0): 3/4 of the way
         # from Γ to K' = (4π/3, 0), inside the zone (|k| = π < 2π/√3)
         @test cart((Nx ÷ 2, Ny ÷ 4), Nx, Ny) ≈ [π, 0.0] atol = 1e-12
         @test cart((Nx ÷ 2, Ny ÷ 4), Nx, Ny) ≈ 0.75 .* [4π / 3, 0.0] atol = 1e-12
+    end
+
+    # K and K' of hsk_honeycomb are the valleys of get_valley_operator / valley_chern_marker
+    # (PK = (I + V)/2): V = +1 at hs.K and −1 at hs.Kp, on Bloch waves of momentum +k (the
+    # convention of get_bands), in both site orders
+    Lx = Ly = 4; Nx, Ny = 2^Lx, 2^Ly
+    hs = TB_hsk.hsk_honeycomb(Lx, Ly)
+    for lay in (:binary, :auto)
+        H = get_Hamiltonian("honeycomb", (t = 1.0,); L = Lx + Ly, Lx = Lx, Ly = Ly, layout = lay)
+        Vd = TB_hsk.layout_matrix(H, TB_hsk.get_valley_operator(H); order = :geometry)
+        vexp(p, α) = (v = zeros(ComplexF64, 2Nx * Ny);
+                      for iy in 0:Ny-1, ix in 0:Nx-1
+                          v[2 * (ix + iy * Nx) + α] = cispi(2 * (p[1] * ix / Nx + p[2] * iy / Ny)) / sqrt(Nx * Ny)
+                      end; real(v' * Vd * v))
+        for α in 1:2
+            @test vexp(hs.K, α) > 0.8
+            @test vexp(hs.Kp, α) < -0.8
+        end
     end
 end

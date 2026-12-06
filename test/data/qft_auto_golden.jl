@@ -2,6 +2,7 @@
 #
 # Pinned outputs of src/physics/qft/, checked by test/golden_qft.jl.
 # Generated from src/ tree 6675f6e4aaa5
+# Entries regenerated for K and K' named as the valley operator does (0.3) from src/ tree 5a2e516d244d: hsk_points, hsk_dispatch, kpath_setup_honeycomb_GMKpG, kpath_setup_triangular_GMKG; every other entry kept as stored.
 # Entry regenerated for kpath_Lx: a value different from H.Lx is an ArgumentError (0.3) from src/ tree fb8a728b1ca5: bandsH_square4_kpath_square_Lx1; every other entry kept as stored.
 # Entries regenerated for the momentum basis (0.3: labels are momenta +k, separable 2D bands in the binary order) from src/ tree 4afd2aba2b25: qft_chain3_H, qft_chain3_nonsymmetric, qft_chain3_nonsymmetric_truncated_tol1e-2_maxdim2, qft_square4_H, qftH_chain3_noaux, qftH_spin3_pre, qftH_spinpost3, qftH_honeycomb4_post, qftH_bdgspin3_nonsymmetric, qftH_bilayer_hc_pre_post_summary, qftexc_exc2_H, qftexc_exc2_nonsymmetric, qftexc_exc3_H_summary, qftexc_exc3_H_maxdim4_summary, bands_low_2d_default_grid, bands_low_2d_numx3_navg2_numy3, bands_low_2d_narrow_window, bands_low_2d_numx_exceeds_grid, bands_low_2d_sublattice_mask_both, bands_low_2d_sublattice_mask_B, bands_low_sublat_proj_post, bandsH_square4_numx4, bandsH_square4_kpath_square, bandsH_square4_kpath_square_Lx1, bandsH_square4_kpath_triangular, bandsH_honeycomb4_kpath_honeycomb, bandsH_square4_sublattice_mask_both, bandsH_square4_sublattice_mask_A, bandsH_spinsq4_auto_2d, bandsH_bilayer_hc_auto, bandsH_bilayer_hc_layer1_sl2, bandsH_honeycomb4_auto, bandsH_honeycomb4_sl1_navg2, bandsH_kagome4_auto, bandsH_kagome4_sl3, bands3_honeycomb4_D_inferred_2, bands3_square4_kpath_forwarded; every other entry kept as stored.
 # Entries regenerated for the corrected high-symmetry points of hsk_honeycomb and hsk_triangular (0.3) from src/ tree afe9ae288684: hsk_points, hsk_dispatch, kpath_setup_honeycomb_GMKpG, kpath_setup_triangular_GMKG, bandsH_square4_kpath_triangular, bandsH_honeycomb4_kpath_honeycomb; every other entry kept as stored.
@@ -117,13 +118,13 @@ push!(QFT_GOLDEN_CASES, (name = "kpm_weights_unknown_kernel", throws = ErrorExce
     expected = (message_prefix = "Unknown KPM kernel: hodc. Choose :jackson, :lorentz, :fejer,",)))
 
 push!(QFT_GOLDEN_CASES, (name = "hsk_points", throws = nothing,
-    expected = (honeycomb = [(G = (0, 0), M = (1, 1), K = (1, 1), Kp = (1, 1)), (G = (0, 0), M = (2, 2), K = (1, 3), Kp = (3, 1)), (G = (0, 0), M = (4, 4), K = (3, 5), Kp = (5, 3)), (G = (0, 0), M = (8, 4), K = (5, 5), Kp = (11, 3)), (G = (0, 0), M = (16, 2), K = (11, 3), Kp = (21, 1))], square = [(G = (0, 0), X = (1, 0), M = (1, 1)), (G = (0, 0), X = (2, 0), M = (2, 2)), (G = (0, 0), X = (4, 0), M = (4, 2))], triangular = [(G = (0, 0), M = (1, 1), K = (1, 1)), (G = (0, 0), M = (2, 2), K = (1, 3)), (G = (0, 0), M = (8, 4), K = (5, 5))], stdout = "")))
+    expected = (honeycomb = [(G = (0, 0), M = (1, 1), K = (1, 1), Kp = (1, 1)), (G = (0, 0), M = (2, 2), K = (3, 1), Kp = (1, 3)), (G = (0, 0), M = (4, 4), K = (5, 3), Kp = (3, 5)), (G = (0, 0), M = (8, 4), K = (11, 3), Kp = (5, 5)), (G = (0, 0), M = (16, 2), K = (21, 1), Kp = (11, 3))], square = [(G = (0, 0), X = (1, 0), M = (1, 1)), (G = (0, 0), X = (2, 0), M = (2, 2)), (G = (0, 0), X = (4, 0), M = (4, 2))], triangular = [(G = (0, 0), M = (1, 1), K = (1, 1)), (G = (0, 0), M = (2, 2), K = (3, 1)), (G = (0, 0), M = (8, 4), K = (11, 3))], stdout = "")))
 
 push!(QFT_GOLDEN_CASES, (name = "hs_labels", throws = nothing,
     expected = (labels = ["Γ", "M", "K", "K'", "X", "R", "A", "Y", "Gamma"], stdout = "")))
 
 push!(QFT_GOLDEN_CASES, (name = "hsk_dispatch", throws = nothing,
-    expected = (honeycomb = (G = (0, 0), M = (4, 2), K = (3, 3), Kp = (5, 1)), square = (G = (0, 0), X = (4, 0), M = (4, 2)), triangular = (G = (0, 0), M = (4, 2), K = (3, 3)), stdout = "")))
+    expected = (honeycomb = (G = (0, 0), M = (4, 2), K = (5, 1), Kp = (3, 3)), square = (G = (0, 0), X = (4, 0), M = (4, 2)), triangular = (G = (0, 0), M = (4, 2), K = (5, 1)), stdout = "")))
 
 push!(QFT_GOLDEN_CASES, (name = "hsk_dispatch_unknown_lattice", throws = ErrorException,
     expected = (message_prefix = "Unknown kpath_lattice :kagome.  Use :honeycomb, :square, or ",)))
@@ -141,13 +142,13 @@ push!(QFT_GOLDEN_CASES, (name = "kpath_2d_single_vertex", throws = nothing,
     expected = (kg = [[6]], ticks = [1], stdout = "")))
 
 push!(QFT_GOLDEN_CASES, (name = "kpath_setup_honeycomb_GMKpG", throws = nothing,
-    expected = (kg = [[0], [9], [18], [27], [36], [36], [36], [29], [29], [20], [18], [9], [0]], ticks = [1, 5, 9, 13], labels = ["Γ", "M", "K'", "Γ"], stdout = "")))
+    expected = (kg = [[0], [9], [18], [27], [36], [36], [36], [43], [43], [34], [18], [9], [0]], ticks = [1, 5, 9, 13], labels = ["Γ", "M", "K'", "Γ"], stdout = "")))
 
 push!(QFT_GOLDEN_CASES, (name = "kpath_setup_square_GXMG_default", throws = nothing,
     expected = (kg = [[0], [0], [0], [0], [0], [0], [1], [1], [1], [1], [1], [1], [1], [1], [1], [2], [2], [2], [2], [2], [2], [2], [2], [2], [2], [2], [6], [6], [6], [6], [6], [6], [6], [6], [6], [10], [10], [10], [10], [10], [10], [10], [10], [10], [10], [10], [5], [5], [5], [5], [5], [5], [5], [5], [5], [0], [0], [0], [0], [0], [0]], ticks = [1, 21, 41, 61], labels = ["Γ", "X", "M", "Γ"], stdout = "")))
 
 push!(QFT_GOLDEN_CASES, (name = "kpath_setup_triangular_GMKG", throws = nothing,
-    expected = (kg = [[0], [10], [20], [20], [27], [18], [0]], ticks = [1, 3, 5, 7], labels = ["Γ", "M", "K", "Γ"], stdout = "")))
+    expected = (kg = [[0], [10], [20], [20], [13], [2], [0]], ticks = [1, 3, 5, 7], labels = ["Γ", "M", "K", "Γ"], stdout = "")))
 
 push!(QFT_GOLDEN_CASES, (name = "kpath_setup_unknown_symbol", throws = (isdefined(Core, :FieldError) ? Core.FieldError : ErrorException),
     expected = (message_prefix = nothing,)))
