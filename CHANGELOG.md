@@ -777,6 +777,34 @@ Each old spelling warns once per name and session (a `@warn`; under
     - gpu (binary data only): `bands_square_kpath_c64`, `bands_honeycomb_projsl_grid2d_c64`,
       `bands_bilayer_projlayer_c64`.
   - Test `test/bugfix_bands_momentum.jl`.
+- **The SCF readouts are exact at every size** (`pwave_equalspin_anomalous_profiles`,
+  `swave_anomalous_profile`, `swave_normal_profiles`, binary and anti-mirror, and so the
+  `:swave`/`:triplet` SCF loops).
+  - **Up to 0.2** the p-wave bond profile took the zip-up `apply(F, K)`, which picks each
+    new bond from its left factor alone. The s-wave singlet summed its two blocks with
+    the density-matrix `+`, and every readout truncated at the solver's relative cutoff.
+  - **Measured on a BdG Hamiltonian's own blocks:**
+    - binary p-wave: a 0.1 bump on the middle bond of a 0.2 profile was read as 0.2 from
+      L = 20 at the default cutoff, and from L = 24 even at `cutoff = 1e-14`;
+    - binary s-wave singlet and normal densities: a one-site bump was lost from L = 24;
+    - anti-mirror p-wave: 0.200024 for 0.3 at L = 24;
+    - anti-mirror s-wave singlet: the bump was lost at L = 24 and 28.
+  - **The fix:** exact products (`_exact_product`) and sums (`_sum_terms`), and one
+    truncation at the tighter of the solver's cutoff and the rule of the term sums on the
+    position register (`_readout_cutoff`). Every readout then returns its bump exactly from
+    L = 20 to 30, in both orders.
+  - **Small systems move too:** the normal-density readout at the solver's cutoff erased a
+    density change of about 1e-4. In `scf/scf_swave_hubbard/direct` (two sites, one
+    iteration) the first density change was read as 2.1e-8 and is now 5.5e-5, which equals
+    the dense density matrix to 3e-16.
+  - **Golden data:**
+    - scftopo `scf/scf_swave_hubbard/direct` (that change) in both data sets;
+    - `scf/get_scf/swave_hubbard` (binary), `scf/get_scf/swave_hole_complement_mu_seed` and
+      `scf/get_scf/pwave_eta_initial_dn` (both), and
+      `scf/scf_swave_superconducting/pairing_only_sp2` (`:auto`), all at 1e-12 to 1e-9;
+    - regenerated with `--only`.
+  - Test `test/bugfix_scf_readouts.jl` (L = 28, both orders). Measurement scripts in the
+    untracked `examples/nontracked/layout_api/release_030/step2/`.
 
 ### Fixed
 

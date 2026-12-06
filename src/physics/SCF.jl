@@ -396,8 +396,9 @@ function swave_anomalous_profile(density_mpo::MPO, Hbdg::TBHamiltonian;
     ph = _project_aux_block(density_mpo, _aux_index(Hbdg, :nambu), 1, 2; tag="Nambu")
     f_ud = _project_aux_block(ph, _aux_index(Hbdg, :spin), 1, 2; tag="Spin")
     f_du = _project_aux_block(ph, _aux_index(Hbdg, :spin), 2, 1; tag="Spin")
-    singlet = +(0.5 * f_ud, -0.5 * f_du; maxdim=maxdim, cutoff=cutoff)
-    ITensorMPS.truncate!(singlet; maxdim=maxdim, cutoff=cutoff)
+    # an exact sum, truncated once at the readout cutoff (see _readout_cutoff)
+    singlet = _sum_terms(0.5 * f_ud, -0.5 * f_du; maxdim,
+                         cutoff = _readout_cutoff(cutoff, Hbdg.sites[3:end]))
     return extract_diagonal_to_mps(singlet)
 end
 
@@ -430,8 +431,9 @@ function swave_normal_profiles(density_mpo::MPO, Hbdg::TBHamiltonian;
 
     rho_up_mpo = _project_aux_block(block, _aux_index(Hbdg, :spin), 1, 1; tag="Spin")
     rho_dn_mpo = _project_aux_block(block, _aux_index(Hbdg, :spin), 2, 2; tag="Spin")
-    ITensorMPS.truncate!(rho_up_mpo; maxdim=maxdim, cutoff=cutoff)
-    ITensorMPS.truncate!(rho_dn_mpo; maxdim=maxdim, cutoff=cutoff)
+    rc = _readout_cutoff(cutoff, Hbdg.sites[3:end])     # see _readout_cutoff
+    ITensorMPS.truncate!(rho_up_mpo; maxdim=maxdim, cutoff=rc)
+    ITensorMPS.truncate!(rho_dn_mpo; maxdim=maxdim, cutoff=rc)
     return density_profile_from_dm(rho_up_mpo, Hbdg.sites[3:end]; mode=rho_mode),
            density_profile_from_dm(rho_dn_mpo, Hbdg.sites[3:end]; mode=rho_mode)
 end
@@ -503,12 +505,27 @@ function _triplet_equalspin_bdg(H0::TBHamiltonian, delta_up::MPS, delta_dn::MPS;
         nambu_s=nambu_s, aux_side=:pre, layout=BinaryLayout())
 end
 
+# The readouts of a BdG density matrix (0.3): the block products are exact and every
+# truncation runs at the tighter of the solver's cutoff and the rule of the term sums on the
+# position register (core/MPOTools.jl §7). Up to 0.2 they used the zip-up `apply`, which picks
+# each new bond from its left factor alone and dropped a single bond's pairing whatever the
+# cutoff (a 0.1 bump on the middle bond of a 0.2 profile: lost from L = 20 at 1e-8, from L = 24
+# at 1e-14), and truncated at the solver's relative cutoff, which drops one site's feature once
+# its weight ~1/N falls below it (the s-wave singlet bump, from L = 24 at 1e-8).
+_readout_cutoff(cutoff::Real, sites) = min(cutoff, _sum_cutoff(_site_space_dim(collect(sites))))
+
+# A·B contracted exactly (no zip-up), then one truncate! (canonical SVD) at `cutoff`/`maxdim`.
+function _exact_product(A::MPO, B::MPO; maxdim, cutoff::Real)
+    P = apply(A, B; alg = "naive", truncate = false)
+    ITensorMPS.truncate!(P; maxdim, cutoff)
+    return P
+end
+
 function _pwave_bond_profile(anom_mpo::MPO, sites, distance::Integer;
                                  maxdim::Int=100,
                                  cutoff::Real=1e-8)
     K_fwd = shift_mpo(sites, distance; cyclic=false)
-    bond_diag = apply(anom_mpo, K_fwd; maxdim=maxdim, cutoff=cutoff)
-    ITensorMPS.truncate!(bond_diag; maxdim=maxdim, cutoff=cutoff)
+    bond_diag = _exact_product(anom_mpo, K_fwd; maxdim, cutoff = _readout_cutoff(cutoff, sites))
     return extract_diagonal_to_mps(bond_diag)
 end
 
@@ -1357,8 +1374,8 @@ function _layout_pwave_profiles(ρ::MPO, Hbdg::TBHamiltonian, d; maxdim::Int, cu
     S = axis_shift_mpo(Hbdg, d...; boundary = :open)
     prof(s) = begin
         F = aux_block(ρ, Hbdg, :nambu => (1, 2), :spin => (s, s))
-        B = apply(F, S; maxdim, cutoff)
-        ITensorMPS.truncate!(B; maxdim, cutoff)
+        # exact product, one truncation at the readout cutoff (see _readout_cutoff)
+        B = _exact_product(F, S; maxdim, cutoff = _readout_cutoff(cutoff, _chain_sites(F)))
         extract_diagonal_to_mps(B)
     end
     return prof(1), prof(2)
@@ -1370,8 +1387,9 @@ end
 function _layout_swave_anomalous(ρ::MPO, Hbdg::TBHamiltonian; maxdim::Int, cutoff::Real)
     f_ud = aux_block(ρ, Hbdg, :nambu => (1, 2), :spin => (1, 2))
     f_du = aux_block(ρ, Hbdg, :nambu => (1, 2), :spin => (2, 1))
-    singlet = +(0.5 * f_ud, -0.5 * f_du; maxdim, cutoff)
-    ITensorMPS.truncate!(singlet; maxdim, cutoff)
+    # an exact sum, truncated once at the readout cutoff (see _readout_cutoff)
+    singlet = _sum_terms(0.5 * f_ud, -0.5 * f_du; maxdim,
+                         cutoff = _readout_cutoff(cutoff, _chain_sites(f_ud)))
     return extract_diagonal_to_mps(singlet)
 end
 
@@ -1382,8 +1400,9 @@ function _layout_swave_normal(ρ::MPO, Hbdg::TBHamiltonian; mode::Symbol, maxdim
                   error("Unsupported s-wave normal density mode :$mode. Use :particle or :hole_complement.")
     up = aux_block(ρ, Hbdg, :nambu => (a, a), :spin => (1, 1))
     dn = aux_block(ρ, Hbdg, :nambu => (a, a), :spin => (2, 2))
-    ITensorMPS.truncate!(up; maxdim, cutoff)
-    ITensorMPS.truncate!(dn; maxdim, cutoff)
+    rc = _readout_cutoff(cutoff, _chain_sites(up))      # see _readout_cutoff
+    ITensorMPS.truncate!(up; maxdim, cutoff = rc)
+    ITensorMPS.truncate!(dn; maxdim, cutoff = rc)
     return density_profile_from_dm(up, _chain_sites(up); mode = rho_mode),
            density_profile_from_dm(dn, _chain_sites(dn); mode = rho_mode)
 end
