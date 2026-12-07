@@ -397,11 +397,14 @@ end
 #   :densitymatrix  truncations from the reduced density matrices of A·B, built on exact left
 #                   environments of (AB)(AB)†: the true metric at about the zip-up's time
 #                   (O(d²χ_A²χ_B³ + d³χ_A³χ_B²) per site) but environments of χ_A²χ_B² numbers
-#                   per bond (~0.8 GB at χ_A = 12, χ_B = 600 in ComplexF64). Eigen-based: below
-#                   ~1e-15 (Float64) the cutoff is beyond its resolution, use :exact there;
-#   :wide           a zip-up loosened to `cutoff/D` (D the site-space dimension, the largest
-#                   inflation) and `4·maxdim`, then one `truncate!(cutoff, maxdim)`: close to
-#                   the true metric at ~16× the zip-up's time and 4× its memory; for the GPU.
+#                   per bond (~0.8 GB at χ_A = 12, χ_B = 600 in ComplexF64; warned above half
+#                   the free memory). Its eigen step stops at 1e-15, its resolution; the
+#                   closing truncate! applies the cutoff in full;
+#   :wide           a zip-up loosened to `min(cutoff/D, 1e-12)` (D the site-space dimension,
+#                   the largest inflation; at most 1e-12 so that ITensors factorises by SVD, which
+#                   resolves it in single precision too) and `4·maxdim`, then one
+#                   `truncate!(cutoff, maxdim)`: close to the true metric at ~16× the zip-up's
+#                   time and 4× its memory; for the GPU.
 # The cutoff of :exact, :densitymatrix and :wide is relative to ‖AB‖².
 function _mpo_product(A::MPO, B::MPO; alg::Symbol = :zipup, cutoff::Real, maxdim = nothing)
     mkw = maxdim === nothing ? (;) : (; maxdim)
@@ -413,7 +416,7 @@ function _mpo_product(A::MPO, B::MPO; alg::Symbol = :zipup, cutoff::Real, maxdim
         P = _densitymatrix_product(A, B; cutoff, maxdim)
     elseif alg === :wide
         D = _site_space_dim(_mpo_ket_sites(A))
-        P = apply(A, B; cutoff = cutoff / D,
+        P = apply(A, B; cutoff = min(cutoff / D, 1e-12),
                   (maxdim === nothing ? (;) : (; maxdim = 4 * maxdim))...)
     else
         throw(ArgumentError("the MPO product is :zipup, :exact, :densitymatrix or :wide, " *
@@ -427,10 +430,23 @@ end
 # ITensorMPS's apply(MPO, MPS; alg = "densitymatrix"), with an MPO as second factor). The left
 # environments E[j] of (AB)(AB)† are exact; the sweep from the right builds ρ at each bond
 # from E[j−1] and the already truncated right part, and keeps its leading eigenvectors.
+# As upstream, each bond is capped at its exact rank bound, the product of the two left link
+# dimensions. The eigen step is floored at a relative weight of 1e-15, the resolution of an
+# eigendecomposition of ρ in Float64 (below it it keeps rounding noise up to the bond cap); the
+# caller's cutoff still applies in full in the truncate! that _mpo_product runs afterwards (the
+# recipe validated on Triton, 6 Dec 2026). The N − 1 environments hold Σ_j (χ_A,j χ_B,j)²
+# numbers: a warning (once) when that exceeds half of the free memory; nothing is clamped.
 function _densitymatrix_product(A::MPO, B::MPO; cutoff::Real, maxdim = nothing, mindim::Int = 1)
     N = length(A)
     N == 1 && return apply(A, B; alg = "naive", truncate = false)
     md = something(maxdim, typemax(Int))
+    ecut = max(Float64(cutoff), 1e-15)
+    env_bytes = 16.0 * sum((Float64(dim(something(linkind(A, j), Index(1)))) *
+                            dim(something(linkind(B, j), Index(1))))^2 for j in 1:(N - 1))
+    env_bytes > 0.5 * Sys.free_memory() &&
+        @warn "the density-matrix MPO product holds environments of about " *
+              "$(round(env_bytes / 2^30; digits = 1)) GB here, more than half of the free " *
+              "memory; product = :wide or :zipup needs far less." maxlog=1 _id=:dm_product_memory
     Ap = sim(linkinds, prime(A))                 # A on (s'', s'); B is on (s', s)
     sA = siteinds(uniqueinds, Ap, B)             # s'', the outer legs of A
     sB = siteinds(uniqueinds, B, Ap)             # s, the outer legs of B
@@ -454,8 +470,9 @@ function _densitymatrix_product(A::MPO, B::MPO; cutoff::Real, maxdim = nothing, 
         ρ = (E[j - 1] * R) * Rc
         Lis = l === nothing ? Index[sA[j]..., sB[j]...] : Index[sA[j]..., sB[j]..., l]
         Ris = r === nothing ? Index[sAs[j]..., sBs[j]...] : Index[sAs[j]..., sBs[j]..., r]
-        F = eigen(ρ, Lis, Ris; ishermitian = true, cutoff, maxdim = md, mindim,
-                  tags = "Link,l=$(j - 1)")
+        rank_bound = dim(commoninds(B[j], E[j - 1])) * dim(commoninds(Ap[j], E[j - 1]))
+        F = eigen(ρ, Lis, Ris; ishermitian = true, cutoff = ecut,
+                  maxdim = min(md, rank_bound), mindim, tags = "Link,l=$(j - 1)")
         U, Ut = F.V, F.Vt; l, r = F.l, F.r
         C[j] = Ut
         R = ((R * dag(Ut)) * B[j - 1]) * Ap[j - 1]

@@ -305,10 +305,11 @@ bonds small, and the auxiliary factors live in a register. This is a breaking re
     - `:exact` multiplies exactly, then truncates once;
     - `:wide` is a zip-up loosened to `cutoff/D` and `4·maxdim`, then one `truncate!`. It is
       meant for the GPU, where the density-matrix environments do not fit.
-  - **Measured:** with `:densitymatrix` both systems above are exact to below 1e-6. On a
-    2^12 × 2^12 Chern insulator over 48 orders the edge-block moments are off by 3.7e-6
-    (binary) and 2.5e-6 (anti-mirror), against 3.4e-3 to 1.7e-2 for the GPU policy's zip-up
-    at χ 150–600; the exact edge contrast is 1.3e-2.
+  - **Measured:** with `:densitymatrix` both systems above are exact to below 1e-6 over the
+    first six orders. On a 2^12 × 2^12 Chern insulator over 48 orders the edge-block
+    moments are off by 3.7e-6 (binary) and 2.5e-6 (anti-mirror), against 3.4e-3 to 1.7e-2
+    for the GPU policy's zip-up at χ 150–600; the exact edge contrast is 1.3e-2. Edge sites
+    are off by at most 3e-5 and corner sites by at most 6e-4, set by the cutoff.
   - **Cutoffs:**
     - `cutoff = nothing` is the 0.2 value with `:zipup` (`1e-8`, `1e-10` for the bands);
     - with the other products it is `min(that, 1e-4/D)`, D the dimension of the site
@@ -848,7 +849,7 @@ Each old spelling warns once per name and session (a `@warn`; under
 - **The Chebyshev argument H̃ = (H − center)/scale keeps H and the centre exactly**
   (`_scaled_hamiltonian`: every KPM solver, CPU and GPU, the exciton KPM and the QFT exciton
   spectra included).
-  - **Up to 0.3** the shift was added with the density-matrix `+` at the solver's
+  - **Up to 0.2** the shift was added with the density-matrix `+` at the solver's
     relative cutoff. That re-truncated H itself, also at `center = 0`, and dropped every
     term of weight ~1/D below the cutoff:
     - the middle bond of a 2^28 chain at the default `1e-8` (from 2^24 at `1e-6`);

@@ -106,6 +106,7 @@ function get_bands_gpu(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
     cut  = _kpm_cutoff(cutoff, product, D_sp, "get_bands_gpu"; default = 1e-10)
     dcut = _kpm_diag_cutoff(cut, product, D_sp, gpu_type)
     _warn_gpu_cutoff("get_bands_gpu", gpu_type, cut)
+    _warn_gpu_boundary("get_bands_gpu", gpu_type, D_sp, product)
 
     # the anti-mirror layout: the CPU kernel _layout_get_bands (physics/qft/layout_qft.jl),
     # the per-axis transform at the true (k_x, k_y), with GPU operators and probes

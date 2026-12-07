@@ -537,7 +537,7 @@ function _density_matrix(H::TBHamiltonian, method::Symbol;
     elseif method == :kpm
         if Tn === nothing
             if H._tn_cache === nothing || _tn_order(H._tn_cache) < Ncheb
-                KPM_Tn(H, Ncheb; maxdim=maxdim, cutoff=cutoff, verbose=verbose)
+                KPM_Tn(H, Ncheb; maxdim=maxdim, cutoff=cutoff, product = :zipup, verbose=verbose)
             end
             Tn = (H._tn_cache, _tn_order(H._tn_cache))
         end

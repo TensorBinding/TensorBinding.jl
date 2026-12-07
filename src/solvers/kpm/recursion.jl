@@ -35,7 +35,7 @@ A GPU recursion passes its element type as `float_type`: the truncation then sto
 resolution of that type, `10·eps(T)²` in relative weight (`_kpm_shift_cutoff`).
 `cutoff` is accepted from the solvers and not used.
 
-Up to 0.3 the shift was the density-matrix `+` at the solver's relative cutoff, which
+Up to 0.2 the shift was the density-matrix `+` at the solver's relative cutoff, which
 re-truncated H itself, also at `center = 0`. That dropped every term of weight ~1/D below
 the cutoff: the middle bond of a 2^28 chain at the default `1e-8` (from 2^24 at `1e-6`),
 the electron–hole contact term of a 1D exciton register from L = 25 at `1e-8`, and a
@@ -75,7 +75,7 @@ _kpm_shift_cutoff(D::Real, float_type::Type) =
 """
     chebyshev_foreach(f!, H̃::MPO, T₀, N::Integer; maxdim, cutoff, T1=nothing,
                       apply_trunc=(:cutoff, :maxdim), add_trunc=(:cutoff, :maxdim),
-                      post_trunc=(), two=2, negone=nothing) -> T_last
+                      post_trunc=(), two=2, negone=nothing, product=:zipup) -> T_last
 
 Run the Chebyshev recursion
 
@@ -206,10 +206,13 @@ The truncation cutoff of an operator Chebyshev recursion on a site space of dime
 With `product = :zipup` (the 0.2 step) `cutoff = nothing` is the solver's 0.2 default
 (`default`: `1e-8`, `1e-10` for the bands), as before. With a product that truncates in the
 true metric it is `min(default, 1e-4/D)`: a boundary row carries
-~1/√D of the norm of `T_n`, and the review of 6 Dec 2026 kept the ends of a 2^24 chain and the
-edges of a 2^12 × 2^12 lattice to 1e-11 at this value, where `1e-8` left 4e-2 at the chain
-ends. An explicit `cutoff` is used as given, with a warning (once per function) above
-`1e-2/D`, where it can lose the boundary.
+~1/√D of the norm of `T_n`. At this value the review of 6 Dec 2026 kept the ends of a 2^24
+chain and the edges of a 2^12 × 2^12 lattice to 1e-11 over the first 6–8 orders, where `1e-8`
+left 4e-2 at the chain ends. Over 48 orders on a 2^12 × 2^12 Chern insulator (Triton job
+22143184, χ ≥ 300) the edge blocks were off by 3e-6, edge sites by at most 3e-5 and corner
+sites by at most 6e-4, the same at every χ (the cutoff sets them). An explicit `cutoff` is
+used as given, with a warning (once per function) above `1e-2/D`, where it can lose the
+boundary.
 """
 function _kpm_cutoff(cutoff, product::Symbol, D::Real, fname::AbstractString;
                      default::Real = 1e-8)

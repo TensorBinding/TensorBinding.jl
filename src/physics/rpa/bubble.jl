@@ -63,7 +63,7 @@ function _get_density_matrix(H::TBHamiltonian, ϵF::Real,
         Tn_list, _, _ = KPM_Tn(H.mpo, Ncheb, H.sites;
                                  scale=H.scale, center=H.center,
                                  identity_mpo=physical_projector(H),
-                                 maxdim=maxdim, cutoff=cutoff, verbose=verbose)
+                                 maxdim=maxdim, cutoff=cutoff, product = :zipup, verbose=verbose)
         return _density_matrix(H, :kpm; ϵF=ϵF, maxdim=maxdim, cutoff=cutoff,
                                Tn=(Tn_list, Ncheb), store=false)
     else
@@ -190,7 +190,7 @@ function get_bubble_mpo(H1::TBHamiltonian, H2::TBHamiltonian, ω::Real;
     if GF_method == :kpm
         # Auto-estimate Heff spectral bounds via DMRG (scale=0 triggers estimator)
         Tn_listeff, scaleeff, centereff = KPM_Tn(Heff, Ncheb, sites_combined;
-                                                   maxdim=maxdim, cutoff=cutoff,
+                                                   maxdim=maxdim, cutoff=cutoff, product = :zipup,
                                                    verbose=verbose)
         GF_mpo = (1/scaleeff) * get_Green_retarded_from_Tn(
             Tn_listeff, Ncheb, (ω - centereff)/scaleeff;

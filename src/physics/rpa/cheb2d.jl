@@ -131,7 +131,7 @@ function _cheb2d_setup(H1::TBHamiltonian, H2::TBHamiltonian, ωlist::AbstractVec
     Tn1, _, _ = KPM_Tn(H1.mpo, Ncheb, H1.sites;
                        scale=scale1, center=center1,
                        identity_mpo=physical_projector(H1),
-                       maxdim=maxdim, cutoff=cutoff, verbose=false)
+                       maxdim=maxdim, cutoff=cutoff, product = :zipup, verbose=false)
     if H1 === H2
         Tn2 = Tn1
     else
@@ -139,7 +139,7 @@ function _cheb2d_setup(H1::TBHamiltonian, H2::TBHamiltonian, ωlist::AbstractVec
         Tn2, _, _ = KPM_Tn(H2.mpo, Ncheb, H2.sites;
                            scale=scale2, center=center2,
                            identity_mpo=physical_projector(H2),
-                           maxdim=maxdim, cutoff=cutoff, verbose=false)
+                           maxdim=maxdim, cutoff=cutoff, product = :zipup, verbose=false)
     end
     N = length(Tn1)   # = Ncheb + 1  (T_0 … T_Ncheb)
 

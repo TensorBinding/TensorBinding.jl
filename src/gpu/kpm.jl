@@ -59,6 +59,7 @@ function KPM_Tn_gpu(H_mpo::MPO, N::Int, sites;
     _check_gpu("KPM_Tn_gpu")
     cut = _kpm_cutoff(cutoff, product, _site_space_dim(sites), "KPM_Tn_gpu")
     gpu_type = _resolve_gpu_type("KPM_Tn_gpu", type, dtype, cut)
+    _warn_gpu_boundary("KPM_Tn_gpu", gpu_type, _site_space_dim(sites), product)
 
     if isnothing(scale)
         scale, center = _estimate_spectral_bounds(H_mpo, sites;
