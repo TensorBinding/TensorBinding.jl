@@ -808,6 +808,50 @@ Each old spelling warns once per name and session (a `@warn`; under
   - Test `test/bugfix_scf_readouts.jl` (L = 28, both orders). Measurement scripts in the
     untracked `examples/nontracked/layout_api/release_030/step2/`.
 
+- **The Chebyshev argument H̃ = (H − center)/scale keeps H and the centre exactly**
+  (`_scaled_hamiltonian`: every KPM solver, CPU and GPU, the exciton KPM and the QFT exciton
+  spectra included).
+  - **Up to 0.3** the shift was added with the density-matrix `+` at the solver's
+    relative cutoff. That re-truncated H itself, also at `center = 0`, and dropped every
+    term of weight ~1/D below the cutoff:
+    - the middle bond of a 2^28 chain at the default `1e-8` (from 2^24 at `1e-6`);
+    - a centre of −0.001 at `1e-6`, while the energy grid still used it;
+    - the electron–hole contact term of a 1D exciton register (U = 6) at `1e-8` from L = 25,
+      and at `1e-9` at L = 30.
+  - **Now** the shift is an exact sum truncated once at the term-sum rule of the site space
+    (`_sum_cutoff`). At `center = 0`, H alone gets that one truncation, which leaves it in
+    canonical form. A GPU recursion passes its element type, and the truncation stops at the
+    resolution of that type (`10·eps(T)²` in relative weight). The `cutoff` keyword of
+    `_scaled_hamiltonian` is no longer used.
+  - **The ComplexF32 call of `test/bugfix_bands_momentum.jl` now runs at cutoff 1e-6.** Below
+    that, as the package warns, single precision can return NaN in the recursion's `+`,
+    depending on the bits of the input: seen at 1e-8 and 1e-10, binary in one process and
+    anti-mirror in another. The case passed at 1e-10 before by luck.
+  - **Golden data** (both data sets unless noted):
+    - kpm `KPM_Tn/mpo/chain4/maxdim4_cutoff1e-6`, `get_ldos_spectrum/spin3`,
+      `get_ldos_w_from_Tn/chain3/lorentz_maxdim3`, `green/chain3/lorentz/w0.7_maxdim3`;
+    - qft `excbands_maxdim_cutoff`;
+    - rpa: the KPM bubbles, susceptibilities and Wynn estimates `bubble_chain2_defaults`,
+      `bubble_kagome_kpm`, `bubble_spin2_ydir_kpm`, `cheb2d_mpo_tucker_cplx`,
+      `density_kpm_ef0`, `haydock_bubble_chain3_kpm`, `magnon_bubble_spin2_z_defaults`,
+      `magnon_bubble_spin3_z`, `magnon_chi_spin2_z_defaults`,
+      `magnon_chi_spin3_z_fwd_kpm_ef03_cutoff_verbose`, `magnon_wynn_spin2_z_defaults`,
+      `magnon_wynn_spin3_z_fwd_kpm_ef03_cutoff_verbose`, `rpa_charge_chain2_defaults`,
+      `rpa_charge_kagome`, `wynn_charge_chain2_defaults`;
+    - scftopo `purification/get_density/kpm_reuses_longer_tn_cache`,
+      `scf/get_scf/cdw_local_kpm_chebyshev`, `scf/get_scf/magnetic_kpm_fermi`,
+      `topology/_get_projector/KPM_fresh`, `topology/_get_projector/KPM_rebuilds_short_tn_cache`,
+      `topology/get_C/hofstadter_KPM`.
+  - **How much they moved:**
+    - most cases by 1e-12 to 7e-8;
+    - the cases at an explicit loose cutoff (the `…_cutoff_verbose` magnons) by 1–8%,
+      which is the correction itself;
+    - the bond-capped ones by up to 0.8% (kpm, `maxdim = 3`) and more in the
+      `maxdim = 20` kagome bubble and RPA. That bubble is 18% from its converged value, and
+      a capped recursion depends on how H̃ is represented: the one SVD truncation represents
+      it differently from the density-matrix `+`, though the operator agrees to 1e-15.
+  - Test `test/bugfix_kpm_shift.jl`.
+
 ### Fixed
 
 - **`tjunction_lattice_hamiltonian` could build a non-Hermitian Hamiltonian, at random.**

@@ -2,6 +2,7 @@
 #
 # Pinned outputs of src/physics/qft/, checked by test/golden_qft.jl.
 # Generated from src/ tree 8e7707f79824
+# the exact shift of the Chebyshev argument (_scaled_hamiltonian, 0.3) from src/ tree 76ab82299cc0: excbands_maxdim_cutoff; every other entry kept as stored.
 # Entries regenerated for K and K' named as the valley operator does (0.3) from src/ tree 5a2e516d244d: hsk_points, hsk_dispatch, kpath_setup_honeycomb_GMKpG, kpath_setup_triangular_GMKG; every other entry kept as stored.
 # Entry regenerated for kpath_Lx: a value different from H.Lx is an ArgumentError (0.3) from src/ tree fb8a728b1ca5: bandsH_square4_kpath_square_Lx1; every other entry kept as stored.
 # Entries regenerated for the momentum basis (0.3: labels are momenta +k, separable 2D bands in the binary order) from src/ tree 4afd2aba2b25: qft_chain3_H, qft_chain3_nonsymmetric, qft_chain3_nonsymmetric_truncated_tol1e-2_maxdim2, qft_square4_H, qftH_chain3_noaux, qftH_spin3_pre, qftH_spinpost3, qftH_honeycomb4_post, qftH_bdgspin3_nonsymmetric, qftH_bilayer_hc_pre_post_summary, qftexc_exc2_H, qftexc_exc2_nonsymmetric, qftexc_exc3_H_summary, qftexc_exc3_H_maxdim4_summary, bands_low_2d_default_grid, bands_low_2d_numx3_navg2_numy3, bands_low_2d_narrow_window, bands_low_2d_numx_exceeds_grid, bands_low_2d_sublattice_mask_both, bands_low_2d_sublattice_mask_B, bands_low_sublat_proj_post, bandsH_square4_numx4, bandsH_square4_kpath_square, bandsH_square4_kpath_square_Lx1, bandsH_square4_kpath_triangular, bandsH_honeycomb4_kpath_honeycomb, bandsH_square4_sublattice_mask_both, bandsH_square4_sublattice_mask_A, bandsH_spinsq4_auto_2d, bandsH_bilayer_hc_auto, bandsH_bilayer_hc_layer1_sl2, bandsH_honeycomb4_auto, bandsH_honeycomb4_sl1_navg2, bandsH_kagome4_auto, bandsH_kagome4_sl3, bands3_honeycomb4_D_inferred_2, bands3_square4_kpath_forwarded; every other entry kept as stored.
@@ -384,7 +385,7 @@ push!(QFT_GOLDEN_CASES, (name = "excbands_hodc_eta_morder", throws = nothing,
     expected = (A = [0.0; 0.35759590838869326; -0.18650750082186968; -0.02057554996525197; 0.8738475735201361; 0.007758703312632637; 0.00046690092304738084;;], stdout = "")))
 
 push!(QFT_GOLDEN_CASES, (name = "excbands_maxdim_cutoff", throws = nothing,
-    expected = (A = [0.0; 0.2982549325439991; 0.220747841170072; 0.12976550584122842; 0.1170917494468473; 0.1418025916303384; 0.1039472450443799;;], stdout = "")))
+    expected = (A = [0.0; 0.298245039147292; 0.22074733452851128; 0.12977039120395345; 0.11709794456801377; 0.14180989834299285; 0.10395954242493062;;], stdout = "")))
 
 push!(QFT_GOLDEN_CASES, (name = "excbands_verbose", throws = nothing,
     expected = (A = [0.0 0.0 0.0 0.0 0.0; 0.25727516096371755 0.3162797531394655 0.34737228713809154 0.27718208977667796 0.2357646812022882; 0.48803137670610225 0.38127803298768354 0.2173680153153136 0.1449815101054849 0.130671377927617; 0.26695567709716145 0.2182634920043691 0.15424748144937941 0.126955950905508 0.11949787046132787; 0.10749038607187847 0.12785035238439132 0.13973405998409202 0.12659209800416774 0.11956944307600094; 0.000950978598985195 0.03368052980362652 0.09322303203606884 0.12087577555068622 0.12383949353558223; 0.0031177371177267903 0.002123548549106678 0.0033738023738440724 0.006681085958425695 0.012524419072935158], stdout = "  exciton bands 5/5 (Q=5, n_avg=1)  maxlinkdim=8\n")))

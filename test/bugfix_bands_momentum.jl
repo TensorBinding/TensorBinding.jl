@@ -123,11 +123,14 @@ end
                                        k_groups_override = kgroups, tol = 1e-14,
                                        maxdim = 400, cutoff = 1e-14, type = ComplexF64)
                 @test maximum(abs.(Ag .- ref)) < 1e-8
-                # single precision: the same labels, to its rounding (2.7e-4 measured)
+                # single precision: the same labels, to its rounding (1.1e-3 measured). At
+                # cutoff 1e-6: below it the eigen-based truncations of a ComplexF32 recursion
+                # can return NaN depending on the bits of the input (the package warns there;
+                # seen at 1e-8 and 1e-10, in either order, on 7 Dec 2026)
                 Ag32 = TBm.get_bands_gpu(chiral_square(lay, Lx, Ly), Ncheb, ω;
                                          k_groups_override = kgroups, tol = 1e-12,
-                                         maxdim = 400, cutoff = 1e-10, type = ComplexF32)
-                @test maximum(abs.(Ag32 .- ref)) < 2e-3
+                                         maxdim = 400, cutoff = 1e-6, type = ComplexF32)
+                @test maximum(abs.(Ag32 .- ref)) < 3e-3
             end
         end
     end

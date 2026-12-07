@@ -24,12 +24,22 @@
 # ============================================================
 
 """
-    _scaled_hamiltonian(H_mpo::MPO, scale, center, identity::MPO; cutoff) -> MPO
-    _scaled_hamiltonian(H::TBHamiltonian; cutoff, identity=physical_projector(H)) -> MPO
+    _scaled_hamiltonian(H_mpo::MPO, scale, center, identity::MPO; cutoff=nothing) -> MPO
+    _scaled_hamiltonian(H::TBHamiltonian; cutoff=nothing, identity=physical_projector(H)) -> MPO
 
-The Chebyshev argument `H̃ = (H − center·identity) / scale`, computed as
-`(1 / scale) * +(H_mpo, (-center) * identity; cutoff=cutoff)`: the shift is added
-with `cutoff` as the only truncation, then the sum is multiplied by `1 / scale`.
+The Chebyshev argument `H̃ = (H − center·identity) / scale`. The shift is added exactly,
+as a term sum (a direct sum, then one `truncate!` at `_sum_cutoff(D)`, D the dimension
+of the site space; core/MPOTools.jl §7), then multiplied by `1 / scale`. At `center == 0`
+H alone gets that truncation, which keeps it to the rule and brings it to canonical form.
+A GPU recursion passes its element type as `float_type`: the truncation then stops at the
+resolution of that type, `10·eps(T)²` in relative weight (`_kpm_shift_cutoff`).
+`cutoff` is accepted from the solvers and not used.
+
+Up to 0.3 the shift was the density-matrix `+` at the solver's relative cutoff, which
+re-truncated H itself, also at `center = 0`. That dropped every term of weight ~1/D below
+the cutoff: the middle bond of a 2^28 chain at the default `1e-8` (from 2^24 at `1e-6`),
+the electron–hole contact term of a 1D exciton register from L = 25 at `1e-8`, and a
+small `center` (−0.001 at `1e-6`) while the energy grid still used it.
 
 The `TBHamiltonian` method uses `H.mpo`, `H.scale`, `H.center` and, as `identity`,
 `physical_projector(H)`, the identity on the physical states: for a projected
@@ -39,12 +49,23 @@ caller that also needs the projector as `T₀` builds it once and passes it as
 `identity`. The raw-MPO method takes the identity explicitly (`MPO(sites, "Id")`
 where no position space is known).
 """
-_scaled_hamiltonian(H_mpo::MPO, scale::Real, center::Real, identity::MPO; cutoff::Real) =
-    (1 / scale) * +(H_mpo, (-center) * identity; cutoff = cutoff)
+function _scaled_hamiltonian(H_mpo::MPO, scale::Real, center::Real, identity::MPO;
+                             cutoff = nothing, float_type::Type = Float64)
+    D = _site_space_dim(_mpo_ket_sites(H_mpo))
+    terms = iszero(center) ? (H_mpo,) : (H_mpo, (-center) * identity)
+    return (1 / scale) * _sum_terms(terms...; cutoff = _kpm_shift_cutoff(D, float_type))
+end
 
-_scaled_hamiltonian(H::TBHamiltonian; cutoff::Real,
-                    identity::MPO = physical_projector(H)) =
-    _scaled_hamiltonian(H.mpo, H.scale, H.center, identity; cutoff = cutoff)
+_scaled_hamiltonian(H::TBHamiltonian; cutoff = nothing,
+                    identity::MPO = physical_projector(H), float_type::Type = Float64) =
+    _scaled_hamiltonian(H.mpo, H.scale, H.center, identity; cutoff, float_type)
+
+# The truncation of the shift sum: the term-sum rule of the site space, above the resolution of
+# the element type the recursion runs in (`float_type`; a GPU recursion passes its type): a
+# channel whose amplitude is within a few ulps of the largest (relative weight 10·eps(T)²) is
+# rounding noise in that type. In Float64 the rule is far above that floor.
+_kpm_shift_cutoff(D::Real, float_type::Type) =
+    max(_sum_cutoff(D), 10 * Float64(eps(real(float(float_type))))^2)
 
 
 # ============================================================
