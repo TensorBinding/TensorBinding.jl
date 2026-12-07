@@ -53,7 +53,7 @@ end
             impurity_site=nothing, V=1.0, impurity_mode=:delta, sigma=1.5,
             window_fraction=nothing, window_sigma=1.5,
             kernel=:jackson, lambda=4.0,
-            maxdim=100, cutoff=nothing, product=:zipup, verbose=false)
+            maxdim=100, cutoff=nothing, product=:densitymatrix, verbose=false)
         -> Matrix{Float64}
 
 Compute the Quasiparticle Interference (QPI) pattern from a single on-site impurity.
@@ -100,12 +100,12 @@ Compute the Quasiparticle Interference (QPI) pattern from a single on-site impur
                       `:dirichlet`).
 - `lambda`          : Lorentz kernel parameter.  Default: `4.0`.
 - `maxdim`          : Maximum bond dimension for MPS/MPO operations.  Default: `100`.
-- `cutoff`          : truncation cutoff.  Default `nothing`: `1e-8` with `product = :zipup`,
-                      `min(1e-8, 1e-4/D)` with `:densitymatrix` (D the dimension of the site space).
-- `product` (0.3)   : the MPO × MPO product of the recursion (see [`KPM_Tn`](@ref)); `:zipup`
-                      (default, the 0.2 step) loses the boundary of a large system,
-                      `:densitymatrix` keeps it and reads the LDOS maps out at the term-sum
-                      cutoff of the site space.
+- `cutoff`          : truncation cutoff.  Default `nothing`: `min(1e-8, 1e-4/D)` (D the dimension of the
+                      site space), `1e-8` with `product = :zipup`.
+- `product` (0.3)   : the MPO × MPO product of the recursion (see [`KPM_Tn`](@ref)); `:densitymatrix`
+                      (default since 0.3) keeps the boundary of a large system and reads
+                      the LDOS maps out at the term-sum cutoff of the site space; `:zipup`
+                      (the 0.2 step) loses it.
 - `verbose`         : Print progress.  Default: `false`.
 
 **Returns** `Matrix{Float64}` of shape `(Nω, N)` where `N = H.N`.
@@ -145,7 +145,7 @@ function get_qpi(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
                  lambda::Real        = 4.0,
                  maxdim::Int         = 100,
                  cutoff              = nothing,
-                 product::Symbol     = :zipup,
+                 product::Symbol     = :densitymatrix,
                  verbose::Bool       = false)
 
     # the anti-mirror layout: labels through the binary frame, the per-axis QFT (true 2D

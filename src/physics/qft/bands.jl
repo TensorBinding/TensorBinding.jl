@@ -255,10 +255,11 @@ an `ArgumentError` instead.
                    `:dirichlet`; default `:jackson`).
 - `lambda`       : Lorentz kernel width (ignored for Jackson).
 - `tol, maxdim, cutoff` : MPO truncation parameters passed to `apply` and `truncate!`;
-  `cutoff = nothing` is `1e-10`, or `min(1e-10, 1e-4/D)` with a `product` other than `:zipup`.
+  `cutoff = nothing` is `min(1e-10, 1e-4/D)`, and `1e-10` with `product = :zipup`.
 - `product` (0.3): the MPO × MPO product of the recursion and of the sublattice masks (see
-  [`KPM_Tn`](@ref)); `:zipup` (default) is the 0.2 step, `:densitymatrix` truncates in the
-  true metric and reads each diagonal out at the term-sum cutoff of the site space.
+  [`KPM_Tn`](@ref)); `:densitymatrix` (default since 0.3) truncates in the true metric and
+  reads each diagonal out at the term-sum cutoff of the site space; `:zipup` is the 0.2 step.
+  The momentum transform itself keeps the zip-up at `tol`.
 - `printinfo`    : print `maxlinkdim` every 10 Chebyshev steps (default `false`).
 
 # Returns
@@ -306,7 +307,7 @@ function get_bands(H_mpo::MPO, scale::Real, center::Real, sites,
                           tol::Real       = 1e-9,
                           maxdim::Int     = 100,
                           cutoff          = nothing,
-                          product::Symbol = :zipup,
+                          product::Symbol = :densitymatrix,
                           printinfo::Bool = false,
                           Lx::Union{Nothing,Int} = nothing)
     _require_label_sites(sites, "get_bands(H_mpo, scale, center, sites, …)")
@@ -600,7 +601,7 @@ function get_bands(H::TBHamiltonian, Ncheb::Int, D::Int, ω_phys_vals;
                           tol::Real       = 1e-9,
                           maxdim::Int     = 100,
                           cutoff          = nothing,
-                          product::Symbol = :zipup,
+                          product::Symbol = :densitymatrix,
                           printinfo::Bool = false)
 
     if _in_layout(H)

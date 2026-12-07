@@ -306,7 +306,7 @@ end
 """
     get_dos_trace(H, Ncheb, ω_phys_vals; normalize=false, kernel=:jackson,
                   lambda=4.0, eta=0.0, m_order=4,
-                  maxdim=100, cutoff=nothing, product=:zipup, verbose=false) -> Vector{Float64}
+                  maxdim=100, cutoff=nothing, product=:densitymatrix, verbose=false) -> Vector{Float64}
 
 Deterministic total DOS from the exact tensor-network trace of each online
 Chebyshev MPO. Only three MPOs are retained. At every order the diagonal MPO is
@@ -318,9 +318,8 @@ therefore over physical states only. `normalize=true` divides by `Tr(T_0)`;
 otherwise the spectral weight corresponds to the total traced state count.
 
 `maxdim`, `cutoff` and `product` (0.3) are those of [`KPM_Tn`](@ref): `cutoff = nothing` is
-`1e-8` with `product = :zipup` (default, the 0.2 step) and `min(1e-8, 1e-4/D)` with
-`:densitymatrix`, which then truncates each diagonal at the term-sum cutoff of the site
-space. The trace itself does not need the boundary, so the zip-up's loss of it costs little
+`min(1e-8, 1e-4/D)` with `product = :densitymatrix` (default since 0.3), which truncates each
+diagonal at the term-sum cutoff of the site space, and `1e-8` with `:zipup` (the 0.2 step). The trace itself does not need the boundary, so the zip-up's loss of it costs little
 here.
 
 **Normalisation:** the package's KPM convention (see [`get_ldos_from_mun`](@ref)): with
@@ -337,7 +336,7 @@ function get_dos_trace(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
                        m_order::Int=4,
                        maxdim::Int=100,
                        cutoff=nothing,
-                       product::Symbol=:zipup,
+                       product::Symbol=:densitymatrix,
                        verbose::Bool=false)
     Ncheb >= 2 || throw(ArgumentError("Ncheb must be at least 2"))
     _ensure_scale!(H)

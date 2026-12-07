@@ -42,6 +42,10 @@ open_square(n) = kron(sparse(1.0I, n, n), open_chain(n)) + kron(open_chain(n), s
         ref = cheb_diag(Hs, js, nmax)
         @test maximum(abs(diag_el(H, Tn[n + 1], j) - ref[n + 1]) for n in 2:nmax) < 1e-6
     end
+    # the default (0.3) is the density-matrix product at the size rule: the same ends
+    Td, _, _ = KPM_Tn(H, nmax; maxdim = 40)
+    ref = cheb_diag(Hs, 1, nmax)
+    @test maximum(abs(diag_el(H, Td[n + 1], N - 1) - ref[n + 1]) for n in 2:nmax) < 1e-6
     # a square lattice of 2^12 × 2^12 cells in both layouts: corner, edges, dyadic lines, bulk
     Lx = 12; nx = 2^Lx; s2 = 4.4; ns = 48
     Hq = open_square(ns) ./ s2

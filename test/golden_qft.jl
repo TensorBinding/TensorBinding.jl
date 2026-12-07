@@ -640,7 +640,7 @@ case!("bands_low_1d_k_groups_override") do
     lowbands(fx(:chain4p), 1; k_groups_override=[[0], [3, 4], [8], [15, 0]])
 end
 case!("bands_low_1d_tol_maxdim_cutoff") do
-    lowbands(fx(:chain4p), 1; num_x=6, tol=1e-4, maxdim=3, cutoff=1e-6)
+    lowbands(fx(:chain4p), 1; num_x=6, tol=1e-4, maxdim=3, cutoff=1e-6, product=:zipup)   # the 0.2 step, pinned
 end
 case!("bands_low_1d_sublattice_mask_both") do; lowbands(fx(:chain4p), 1; num_x=4, sublattice=true) end
 case!("bands_low_1d_sublattice_mask_A") do; lowbands(fx(:chain4p), 1; num_x=4, sublattice=true, proj_sl=1) end

@@ -18,7 +18,7 @@
                   sublat_proj=false, k_groups_override=nothing,
                   xmin=0, xmax=nothing, num_x=60, num_avg=1,
                   ymin=0, ymax=nothing, num_y=10,
-                  kernel=:jackson, lambda=4.0, tol=1e-9, maxdim=100, cutoff=nothing, product=:zipup,
+                  kernel=:jackson, lambda=4.0, tol=1e-9, maxdim=100, cutoff=nothing, product=:wide,
                   printinfo=false, type=ComplexF32, dtype=nothing)
         -> Matrix{Float64}  or  NamedTuple(Ak, ticks, labels)
 
@@ -35,8 +35,8 @@ entry points. ComplexF32 is faster, while ComplexF64 is safer at tight cutoffs
 on large systems (a warning is emitted for ComplexF32 with `cutoff < 1e-6`).
 
 `product` (0.3): the MPO × MPO product of the recursion and of the sublattice masks (see
-[`KPM_Tn`](@ref)); `:zipup` (default) is the 0.2 step, `:wide` the true-metric choice on the
-GPU (`cutoff = nothing` then means `min(1e-10, 1e-4/D)`).
+[`KPM_Tn`](@ref)); `:wide` (default since 0.3) is the true-metric choice on the GPU
+(`cutoff = nothing` means `min(1e-10, 1e-4/D)`), `:zipup` the 0.2 step.
 
 The other keyword arguments are identical to the TBHamiltonian overload of
 `get_bands` (the default `num_x = 60` is clamped in 1D to the momenta of the
@@ -91,7 +91,7 @@ function get_bands_gpu(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
                        tol::Real         = 1e-9,
                        maxdim::Int       = 100,
                        cutoff            = nothing,
-                       product::Symbol   = :zipup,
+                       product::Symbol   = :wide,
                        printinfo::Bool   = false,
                        type::Type{<:Number} = ComplexF32,
                        dtype::Union{Nothing,Type{<:Number}} = nothing)

@@ -251,7 +251,7 @@ end
 """
     KPM_Tn(H_mpo::MPO, N::Int, sites; scale=nothing, center=0.0, identity_mpo=nothing,
            maxdim=40, dmrg_nsweeps=5, dmrg_maxdim=[10, 20, 40], dmrg_linkdim=4,
-           cutoff=nothing, product=:zipup, verbose=true) -> (Tn_list, scale, center)
+           cutoff=nothing, product=:densitymatrix, verbose=true) -> (Tn_list, scale, center)
 
 Build the list of Chebyshev MPOs `T_n((H−center·I)/scale)` for `n = 0…N`.
 
@@ -267,13 +267,15 @@ Build the list of Chebyshev MPOs `T_n((H−center·I)/scale)` for `n = 0…N`.
   `nothing` = `MPO(sites, "Id")`; the `TBHamiltonian` method passes
   `physical_projector(H)`.
 - `maxdim`, `cutoff` : truncation of each recursion step. Default `maxdim = 40`;
-  `cutoff = nothing` is `1e-8` with `product = :zipup` and `min(1e-8, 1e-4/D)` with the
-  other products (D the dimension of the site space; `_kpm_cutoff`).
-- `product` (0.3): the MPO × MPO product of each step. `:zipup` (default) is the 0.2 step,
-  ITensorMPS's zip-up `apply`, which truncates in a non-orthonormal basis and loses the
-  boundary of a large system (the ends of an open 2^20 chain at `1e-8`). `:densitymatrix`
-  truncates in the true metric at about the same cost; `:exact` and `:wide` are the other
-  choices of `_mpo_product` (core/MPOTools.jl §8).
+  `cutoff = nothing` is `min(1e-8, 1e-4/D)` (D the dimension of the site space;
+  `_kpm_cutoff`), and `1e-8` with `product = :zipup`.
+- `product` (0.3): the MPO × MPO product of each step. `:densitymatrix` (default since 0.3)
+  truncates in the true metric at about the zip-up's cost, with environments of `χ_H²χ²`
+  numbers per bond (0.8 GB at χ_H = 12, χ = 600; warned above half the free memory).
+  `:zipup` is the 0.2 step, ITensorMPS's zip-up `apply`, which truncates in a
+  non-orthonormal basis and loses the boundary of a large system (the ends of an open 2^20
+  chain at `1e-8`). `:exact` and `:wide` are the other choices of `_mpo_product`
+  (core/MPOTools.jl §8).
 - `verbose` : print the bond dimension every 5 orders and at the last. Default `true`.
 
 ## High-level overload
@@ -294,7 +296,7 @@ function KPM_Tn(H_mpo::MPO, N::Int, sites;
                 dmrg_maxdim        = [10, 20, 40],
                 dmrg_linkdim::Int  = 4,
                 cutoff             = nothing,
-                product::Symbol    = :zipup,
+                product::Symbol    = :densitymatrix,
                 verbose::Bool    = true)
 
     # ── Spectral bounds ───────────────────────────────────────────────────
@@ -327,7 +329,7 @@ end
 
 """
     KPM_Tn(H::TBHamiltonian, Ncheb::Int; mode=:mpo, psi0=nothing,
-           maxdim=40, cutoff=nothing, product=:zipup, dmrg_nsweeps=5,
+           maxdim=40, cutoff=nothing, product=:densitymatrix, dmrg_nsweeps=5,
            dmrg_maxdim=[10, 20, 40], dmrg_linkdim=4, verbose=false)
         -> (Tn_list, scale, center)
 
@@ -405,7 +407,7 @@ function KPM_Tn(H::TBHamiltonian, Ncheb::Int;
                 psi0::Union{MPS, Nothing}     = nothing,
                 maxdim::Int                   = 40,
                 cutoff                        = nothing,
-                product::Symbol               = :zipup,
+                product::Symbol               = :densitymatrix,
                 dmrg_nsweeps::Int             = 5,
                 dmrg_maxdim                   = [10, 20, 40],
                 dmrg_linkdim::Int             = 4,

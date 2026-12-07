@@ -81,6 +81,22 @@ bonds small, and the auxiliary factors live in a register. This is a breaking re
   as in 0.2, and a Hamiltonian in the binary order ends in `| layout: binary`, including
   those that have no other layout (the T-junction builders, the BdG Hamiltonian of
   `get_scf(…, :swave)`, a `TBHamiltonian(; …)` built by hand).
+- **The operator Chebyshev recursions truncate in the true metric** (see **Changed results**).
+  - **What changes:**
+    - `KPM_Tn`, `get_ldos_spatial(mode = :mpo)`, `get_bands`, `get_qpi` and `get_dos_trace`
+      default to `product = :densitymatrix`;
+    - `KPM_Tn_gpu`, `get_ldos_spatial_gpu` and `get_bands_gpu` default to `product = :wide`;
+    - their `cutoff = nothing` means `min(1e-8, 1e-4/D)` (`min(1e-10, 1e-4/D)` for the
+      bands), D the dimension of the site space;
+    - the diagonals are read out at the term-sum cutoff `1e-12/D`.
+  - **To keep 0.2:** `product = :zipup` restores the 0.2 step and its cutoffs.
+  - **An explicit `cutoff = 1e-8`** is used as given. Above about 2^20 states that value
+    warns and can lose the boundary; drop the keyword to get the size rule.
+  - **Memory:** the density-matrix product holds environments of χ_H²·χ² numbers per bond
+    (0.8 GB each at χ_H = 12, χ = 600) and warns above half the free memory. `product = :wide`
+    needs about 4× the zip-up's memory.
+  - **What keeps the zip-up:** the density matrices, Chern markers, SCF and RPA built on
+    `KPM_Tn`, the momentum transform of the bands, and the non-Hermitian recursions.
 - **The 0.1 names are gone** (see **Removed**).
 
 ### Added
@@ -299,12 +315,15 @@ bonds small, and the auxiliary factors live in a register. This is a breaking re
     2^20 chain was off by 0.41 at the end sites (the chain looked periodic), and a 2^12 × 2^12
     square lattice by 0.1–0.2 at its edges and corners.
   - **The choices:**
-    - `:zipup` (default here) is the 0.2 step, bit for bit;
-    - `:densitymatrix` truncates in the true metric, at about the zip-up's time per step,
-      followed by an exact sum and one `truncate!`;
+    - `:densitymatrix` (the default on the CPU, see **Changed results**) truncates in the
+      true metric, at about the zip-up's time per step, followed by an exact sum and one
+      `truncate!`;
+    - `:zipup` is the 0.2 step, bit for bit;
     - `:exact` multiplies exactly, then truncates once;
-    - `:wide` is a zip-up loosened to `cutoff/D` and `4·maxdim`, then one `truncate!`. It is
-      meant for the GPU, where the density-matrix environments do not fit.
+    - `:wide` (the default on the GPU) is a zip-up loosened to `min(cutoff/D, 1e-12)` and
+      `4·maxdim`, then one `truncate!`, for the GPU, where the density-matrix environments do
+      not fit at large χ. On the device (RTX 4060) it matched the exact CPU result to 1e-12
+      in ComplexF64 and to 1e-4 in ComplexF32.
   - **Measured:** with `:densitymatrix` both systems above are exact to below 1e-6 over the
     first six orders. On a 2^12 × 2^12 Chern insulator over 48 orders the edge-block
     moments are off by 3.7e-6 (binary) and 2.5e-6 (anti-mirror), against 3.4e-3 to 1.7e-2
@@ -889,6 +908,36 @@ Each old spelling warns once per name and session (a `@warn`; under
       a capped recursion depends on how H̃ is represented: the one SVD truncation represents
       it differently from the density-matrix `+`, though the operator agrees to 1e-15.
   - Test `test/bugfix_kpm_shift.jl`.
+- **The operator Chebyshev recursions default to a product in the true metric**
+  (`product = :densitymatrix` on the CPU: `KPM_Tn`, `get_ldos_spatial(mode = :mpo)`,
+  `get_bands`, `get_qpi`, `get_dos_trace`; `product = :wide` on the GPU: `KPM_Tn_gpu`,
+  `get_ldos_spatial_gpu`, `get_bands_gpu`; see **Added** and **Upgrading from 0.2**).
+  - **Why:** the zip-up lost the boundary of large systems: 0.41 at the ends of a 2^20 chain,
+    0.1–0.2 at the edges and corners of a 2^12 × 2^12 lattice.
+  - **Measured:** on a 2^12 × 2^12 Chern insulator over 48 orders the new default is off by
+    3e-6 on edge blocks, at most 3e-5 at edge sites and at most 6e-4 at corner sites, at
+    χ ≥ 300 (Triton job 22143184).
+  - **What keeps the zip-up:** the density matrices, markers, SCF and RPA built on `KPM_Tn`
+    pass `product = :zipup`, so purification and the RPA bubbles are unchanged. The
+    momentum transform of `get_bands` keeps the zip-up at `tol`.
+  - **Golden data** (both data sets):
+    - kpm: 35 cases of `KPM_Tn/mpo`, `get_ldos/diag`, `get_ldos/mpo`, `get_ldos_spectrum`,
+      `spatial/*/mpo`, `dos_trace`, `density/chain4/fermi0` and
+      `KPM_Tn/raw_mpo/chain3/maxdim3_quiet`;
+    - scftopo `purification/get_density/kpm_reuses_longer_tn_cache` (it calls `KPM_Tn`
+      itself, then reuses the cache);
+    - dynamics `qpi_square_window`.
+  - **How much they moved:**
+    - at most 1.7e-6 on these 8- to 64-state fixtures;
+    - the bond-capped ones more: `KPM_Tn/raw_mpo/chain3/maxdim3_quiet` by 0.078 and
+      `dos_trace/chain4/lorentz_maxdim3` by 0.65%, where the density-matrix truncation is
+      the optimal one and the zip-up's is 25–60% worse.
+  - **Pinned at `product = :zipup`** with their 0.2 data, so the 0.2 step stays tested:
+    kpm `KPM_Tn/mpo/chain4/maxdim4_cutoff1e-6` and `spatial/chain4/mpo/lorentz_maxdim4`,
+    and qft `bands_low_1d_tol_maxdim_cutoff`.
+  - **Not moved:** the GPU golden cases, which compare with their CPU counterparts and are
+    run on the device; qft, rpa and nh.
+  - Test `test/bugfix_kpm_product.jl` (the default call keeps the ends of a 2^20 chain).
 
 ### Fixed
 

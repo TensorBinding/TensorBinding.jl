@@ -213,12 +213,12 @@ sample groups of the plan: `num_x` for the default 1D sweep, `num_x × num_y` fo
 - `kernel`, `lambda` : KPM kernel (`:jackson` default, `:lorentz` with `lambda`
   (default `4.0`), `:fejer`, `:dirichlet`).
 - `maxdim`, `cutoff` : truncation of each recursion step. Default `maxdim = 100`;
-  `cutoff = nothing` is `1e-8`, or `min(1e-8, 1e-4/D)` in `:mpo` mode with a `product`
-  other than `:zipup` (D the dimension of the site space).
+  `cutoff = nothing` is `min(1e-8, 1e-4/D)` in `:mpo` mode (D the dimension of the site
+  space), `1e-8` with `product = :zipup` and in `:mps` mode.
 - `product` (0.3, `:mpo` mode): the MPO × MPO product of the recursion (see
-  [`KPM_Tn`](@ref)). `:zipup` (default) is the 0.2 step, which loses the boundary of a
-  large system (the edges of a 2^12 × 2^12 lattice); `:densitymatrix` keeps it at about the
-  same cost, and then reads each diagonal out at the term-sum cutoff of the site space.
+  [`KPM_Tn`](@ref)). `:densitymatrix` (default since 0.3) keeps the boundary of a large
+  system and reads each diagonal out at the term-sum cutoff of the site space; `:zipup` is
+  the 0.2 step, which loses it (the edges of a 2^12 × 2^12 lattice).
 - `verbose` : print progress (every 15 steps in `:mpo` mode, every 15 positions in
   `:mps` mode). Default `false`.
 
@@ -291,7 +291,7 @@ function get_ldos_spatial(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
                            lambda::Real   = 4.0,
                            maxdim::Int    = 100,
                            cutoff         = nothing,
-                           product::Symbol = :zipup,
+                           product::Symbol = :densitymatrix,
                            verbose::Bool  = false,
                            ordering::Symbol = :physical,
                            conumber_orientation::Symbol = :standard,

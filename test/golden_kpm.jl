@@ -388,7 +388,7 @@ case!("KPM_Tn/mpo/chain4") do
 end
 case!("KPM_Tn/mpo/chain4/maxdim4_cutoff1e-6") do
     H = model(:chain4)
-    Tn, _, _ = KPM_Tn(H, 12; maxdim=4, cutoff=1e-6)
+    Tn, _, _ = KPM_Tn(H, 12; maxdim=4, cutoff=1e-6, product=:zipup)   # the 0.2 step, pinned
     (; traces = tr_all(Tn), T12 = dense(Tn[13]))
 end
 case!("KPM_Tn/mps/chain4") do
@@ -729,7 +729,8 @@ case!("spatial/chain4/mpo/x_groups_flat") do
     spatial(:chain4, 12, W_CHAIN4; x_groups=[3, 7, 16])
 end
 case!("spatial/chain4/mpo/lorentz_maxdim4") do
-    spatial(:chain4, 12, W_CHAIN4; kernel=:lorentz, lambda=2.0, maxdim=4, cutoff=1e-6, num_x=8)
+    spatial(:chain4, 12, W_CHAIN4; kernel=:lorentz, lambda=2.0, maxdim=4, cutoff=1e-6, num_x=8,
+            product=:zipup)   # the 0.2 step, pinned
 end
 case!("spatial/chain4/mps/fejer_maxdim2") do
     spatial(:chain4, 12, W_CHAIN4; mode=:mps, kernel=:fejer, maxdim=2, cutoff=1e-6, num_x=8)

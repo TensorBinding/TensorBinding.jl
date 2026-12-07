@@ -24,7 +24,7 @@
 """
     KPM_Tn_gpu(H_mpo, N, sites; scale=nothing, center=0.0, maxdim=40,
                dmrg_nsweeps=5, dmrg_maxdim=[10, 20, 40], dmrg_linkdim=4,
-               cutoff=nothing, product=:zipup, keep_indices=nothing, type=ComplexF32, dtype=nothing,
+               cutoff=nothing, product=:wide, keep_indices=nothing, type=ComplexF32, dtype=nothing,
                verbose=true)
         -> (Tn_list, scale, center)
 
@@ -50,7 +50,7 @@ function KPM_Tn_gpu(H_mpo::MPO, N::Int, sites;
                     dmrg_maxdim                         = [10, 20, 40],
                     dmrg_linkdim::Int                   = 4,
                     cutoff                              = nothing,
-                    product::Symbol                     = :zipup,
+                    product::Symbol                     = :wide,
                     keep_indices::Union{Nothing,AbstractSet{Int}} = nothing,
                     type::Type{<:Number}                = ComplexF32,
                     dtype::Union{Nothing,Type{<:Number}} = nothing,
@@ -102,7 +102,7 @@ end
                          x_groups=nothing, num_x=H.N, num_y=nothing, num_avg=1,
                          x_start=1, x_end=H.N, grid=false, xwin=nothing, ywin=nothing,
                          box_half=0, reduce=:point, sublattice=:auto,
-                         kernel=:jackson, lambda=4.0, maxdim=100, cutoff=nothing, product=:zipup,
+                         kernel=:jackson, lambda=4.0, maxdim=100, cutoff=nothing, product=:wide,
                          verbose=false, printinfo=false,
                          nambu_proj=false, proj_nambu=nothing,
                          spin_proj=false, proj_s=nothing,
@@ -144,10 +144,10 @@ the MPO recurrence, projections, and diagonal extraction: `ComplexF32`
 (default), `ComplexF64`, or `Float32`/`Float64` for a real `H`. A warning is
 emitted for a 32-bit `type` with `cutoff < 1e-6`.
 `product` (0.3): the MPO × MPO product of the recursion (see [`KPM_Tn`](@ref)).
-`:zipup` (default) is the 0.2 step, which loses the boundary of a large system; on the GPU
-`:wide` keeps it (a zip-up loosened to `cutoff/D` and `4·maxdim`, then one truncation:
-about 16× the time and 4× the memory of a step), and `cutoff = nothing` then means
-`min(1e-8, 1e-4/D)`. `:densitymatrix`, the CPU choice, keeps environments of
+`:wide` (default since 0.3) keeps the boundary of a large system: a zip-up loosened to
+`min(cutoff/D, 1e-12)` and `4·maxdim`, then one truncation, at about 16× the time and 4× the
+memory of a zip-up step; `cutoff = nothing` means `min(1e-8, 1e-4/D)`. `:zipup` is the 0.2
+step (and `cutoff = nothing` then `1e-8`), which loses the boundary. `:densitymatrix`, the CPU choice, keeps environments of
 `χ_H²χ²` numbers per bond, more than a GPU holds at large `χ`. With a 32-bit `type`
 the boundary of a system above 2^12 states is not resolved (warned once).
 
@@ -184,7 +184,7 @@ function get_ldos_spatial_gpu(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
                                lambda::Real      = 4.0,
                                maxdim::Int       = 100,
                                cutoff            = nothing,
-                               product::Symbol   = :zipup,
+                               product::Symbol   = :wide,
                                verbose::Bool     = false,
                                printinfo::Bool   = false,
                                nambu_proj::Bool  = false,

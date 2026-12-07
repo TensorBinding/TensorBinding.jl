@@ -143,7 +143,7 @@ the binary order since 0.3 (`_bands_qft_mpos`). Shape `(Nω, length(k_groups))`.
 """
 function _layout_get_bands(H::TBHamiltonian, Ncheb::Int, ω_resc; aux::AuxProjection, k_groups,
                            kernel::Symbol = :jackson, lambda::Real = 4.0, tol::Real = 1e-9,
-                           maxdim::Int = 100, cutoff = nothing, product::Symbol = :zipup,
+                           maxdim::Int = 100, cutoff = nothing, product::Symbol = :densitymatrix,
                            printinfo::Bool = false, float_type::Type = Float64,
                            to_device = identity, dev = identity,
                            extract = extract_diagonal_to_mps,
