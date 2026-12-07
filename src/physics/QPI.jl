@@ -53,7 +53,7 @@ end
             impurity_site=nothing, V=1.0, impurity_mode=:delta, sigma=1.5,
             window_fraction=nothing, window_sigma=1.5,
             kernel=:jackson, lambda=4.0,
-            maxdim=100, cutoff=1e-8, verbose=false)
+            maxdim=100, cutoff=nothing, product=:zipup, verbose=false)
         -> Matrix{Float64}
 
 Compute the Quasiparticle Interference (QPI) pattern from a single on-site impurity.
@@ -100,7 +100,12 @@ Compute the Quasiparticle Interference (QPI) pattern from a single on-site impur
                       `:dirichlet`).
 - `lambda`          : Lorentz kernel parameter.  Default: `4.0`.
 - `maxdim`          : Maximum bond dimension for MPS/MPO operations.  Default: `100`.
-- `cutoff`          : SVD truncation cutoff.  Default: `1e-8`.
+- `cutoff`          : truncation cutoff.  Default `nothing`: `1e-8` with `product = :zipup`,
+                      `min(1e-8, 1e-4/D)` with `:densitymatrix` (D the dimension of the site space).
+- `product` (0.3)   : the MPO × MPO product of the recursion (see [`KPM_Tn`](@ref)); `:zipup`
+                      (default, the 0.2 step) loses the boundary of a large system,
+                      `:densitymatrix` keeps it and reads the LDOS maps out at the term-sum
+                      cutoff of the site space.
 - `verbose`         : Print progress.  Default: `false`.
 
 **Returns** `Matrix{Float64}` of shape `(Nω, N)` where `N = H.N`.
@@ -139,7 +144,8 @@ function get_qpi(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
                  kernel::Symbol      = :jackson,
                  lambda::Real        = 4.0,
                  maxdim::Int         = 100,
-                 cutoff::Real        = 1e-8,
+                 cutoff              = nothing,
+                 product::Symbol     = :zipup,
                  verbose::Bool       = false)
 
     # the anti-mirror layout: labels through the binary frame, the per-axis QFT (true 2D
@@ -186,8 +192,11 @@ function get_qpi(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
     _ensure_scale!(H_imp)
 
     I_mpo      = physical_projector(H)
-    Ham_clean  = _scaled_hamiltonian(H;     cutoff=cutoff, identity=I_mpo)
-    Ham_imp_sc = _scaled_hamiltonian(H_imp; cutoff=cutoff, identity=I_mpo)
+    Ham_clean  = _scaled_hamiltonian(H;     identity=I_mpo)
+    Ham_imp_sc = _scaled_hamiltonian(H_imp; identity=I_mpo)
+    D_sp       = _site_space_dim(H.sites)
+    cut        = _kpm_cutoff(cutoff, product, D_sp, "get_qpi")
+    dcut       = _kpm_diag_cutoff(cut, product, D_sp)     # the LDOS maps and their FT
 
     Nω_loc  = length(ω_phys_vals)
     _, W_c, denom_c, valid_c = _kpm_energy_grid(H,     Ncheb, ω_phys_vals;
@@ -203,22 +212,22 @@ function get_qpi(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
             valid[iω] || continue
             w = W[n, iω]; iszero(w) && continue
             acc[iω] = acc[iω] === nothing ? w * diag_n :
-                ITensorMPS.truncate!(+(acc[iω], w * diag_n; maxdim=maxdim); cutoff=cutoff)
+                ITensorMPS.truncate!(+(acc[iω], w * diag_n; maxdim=maxdim); cutoff=dcut)
         end
     end
 
     function _run_online_ldos!(acc, Ham_sc, W, valid, denom, label)
-        chebyshev_foreach(Ham_sc, I_mpo, Ncheb; T1=Ham_sc, maxdim=maxdim, cutoff=cutoff,
+        chebyshev_foreach(Ham_sc, I_mpo, Ncheb; T1=Ham_sc, maxdim=maxdim, cutoff=cut,
                           apply_trunc=(:cutoff,), add_trunc=(:maxdim,),
-                          post_trunc=(:cutoff,)) do n, Tn
+                          post_trunc=(:cutoff,), product) do n, Tn
             k = n + 1
-            _accum!(acc, ITensorMPS.truncate!(extract_diagonal_to_mps(Tn); cutoff=cutoff), W, valid, k)
+            _accum!(acc, ITensorMPS.truncate!(extract_diagonal_to_mps(Tn); cutoff=dcut), W, valid, k)
             verbose && k >= 3 && (k % 10 == 0 || k == Ncheb) &&
                 println("  QPI ", label, " $k/$Ncheb  maxlinkdim=$(maxlinkdim(Tn))")
         end
         for iω in 1:Nω_loc
             valid[iω] && acc[iω] !== nothing || continue
-            acc[iω] = ITensorMPS.truncate!(acc[iω] / denom[iω]; cutoff=cutoff)
+            acc[iω] = ITensorMPS.truncate!(acc[iω] / denom[iω]; cutoff=dcut)
         end
     end
 
@@ -301,22 +310,22 @@ function get_qpi(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
 
         # Difference LDOS: δA(r,ω) = A_imp(r,ω) − A_clean(r,ω)
         δA_mps = ITensorMPS.truncate!(
-            +(ldos_imp[iω], -1.0 * ldos_clean[iω]; maxdim=maxdim, cutoff=cutoff);
-            cutoff=cutoff)
+            +(ldos_imp[iω], -1.0 * ldos_clean[iω]; maxdim=maxdim, cutoff=dcut);
+            cutoff=dcut)
 
         # Remove spatial mean (= tr[δA]/N) so that the q=0 component is zero.
         s      = real(inner(ones_mps, δA_mps))
         δA_mps = ITensorMPS.truncate!(
-            +(δA_mps, (-s / H.N) * ones_mps; maxdim=maxdim, cutoff=cutoff);
-            cutoff=cutoff)
+            +(δA_mps, (-s / H.N) * ones_mps; maxdim=maxdim, cutoff=dcut);
+            cutoff=dcut)
 
         # Apply spatial window before QFT to suppress edge scattering
         if !isnothing(window_mpo)
-            δA_mps = apply(window_mpo, δA_mps; cutoff=cutoff, maxdim=maxdim)
+            δA_mps = apply(window_mpo, δA_mps; cutoff=dcut, maxdim=maxdim)
         end
 
         # Apply QFT unitary: δÃ_mps = U|δA⟩
-        δÃ_mps = apply(FT_mpo, δA_mps; cutoff=cutoff, maxdim=maxdim)
+        δÃ_mps = apply(FT_mpo, δA_mps; cutoff=dcut, maxdim=maxdim)
 
         # QPI(k,ω) = |δÃ(k,ω)|²  evaluated at every momentum index.
         # Read out with LSB-first encoding (site 1 = bit 0), consistent with the

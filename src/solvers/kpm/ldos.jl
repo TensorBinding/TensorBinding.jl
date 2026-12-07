@@ -212,7 +212,13 @@ sample groups of the plan: `num_x` for the default 1D sweep, `num_x × num_y` fo
 
 - `kernel`, `lambda` : KPM kernel (`:jackson` default, `:lorentz` with `lambda`
   (default `4.0`), `:fejer`, `:dirichlet`).
-- `maxdim`, `cutoff` : truncation of each recursion step (defaults `100`, `1e-8`).
+- `maxdim`, `cutoff` : truncation of each recursion step. Default `maxdim = 100`;
+  `cutoff = nothing` is `1e-8`, or `min(1e-8, 1e-4/D)` in `:mpo` mode with a `product`
+  other than `:zipup` (D the dimension of the site space).
+- `product` (0.3, `:mpo` mode): the MPO × MPO product of the recursion (see
+  [`KPM_Tn`](@ref)). `:zipup` (default) is the 0.2 step, which loses the boundary of a
+  large system (the edges of a 2^12 × 2^12 lattice); `:densitymatrix` keeps it at about the
+  same cost, and then reads each diagonal out at the term-sum cutoff of the site space.
 - `verbose` : print progress (every 15 steps in `:mpo` mode, every 15 positions in
   `:mps` mode). Default `false`.
 
@@ -284,7 +290,8 @@ function get_ldos_spatial(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
                            kernel::Symbol = :jackson,
                            lambda::Real   = 4.0,
                            maxdim::Int    = 100,
-                           cutoff::Real   = 1e-8,
+                           cutoff         = nothing,
+                           product::Symbol = :zipup,
                            verbose::Bool  = false,
                            ordering::Symbol = :physical,
                            conumber_orientation::Symbol = :standard,
@@ -398,7 +405,11 @@ function get_ldos_spatial(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
         (1:1)
 
     I_mpo = physical_projector(H)
-    Ham_n = _scaled_hamiltonian(H; cutoff=cutoff, identity=I_mpo)
+    Ham_n = _scaled_hamiltonian(H; identity=I_mpo)
+    D_sp  = _site_space_dim(H.sites)
+    cut   = mode === :mpo ? _kpm_cutoff(cutoff, product, D_sp, "get_ldos_spatial") :
+                            something(cutoff, 1e-8)
+    dcut  = _kpm_diag_cutoff(cut, product, D_sp)
 
     ω_vals, W, denom, valid = _kpm_energy_grid(H, Ncheb, ω_phys_vals;
                                                kernel=kernel, lambda=lambda)
@@ -423,7 +434,7 @@ function get_ldos_spatial(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
                     σ_sl = σ === nothing ? 1 : σ[4]   # the sublattice column
                     accum_loc = zeros(Float64, Nω)
                     _run_kpm_mps!(Ham_n, probe_state(H, x, σ), Ncheb, W, valid, accum_loc;
-                                  cutoff=cutoff, maxdim=maxdim)
+                                  cutoff=cut, maxdim=maxdim)
 
                     for iω in 1:Nω
                         valid[iω] || continue
@@ -496,7 +507,7 @@ function get_ldos_spatial(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
                 _layout_project_aux_sectors(Tk, H, aux; sublattice=has_sublat) :
                 _project_aux_sectors(Tk, aux; sublattice=has_sublat)
             for (Tp, s) in Tsectors
-                diag_n = ITensorMPS.truncate!(extract_diagonal_to_mps(Tp); cutoff=cutoff)
+                diag_n = ITensorMPS.truncate!(extract_diagonal_to_mps(Tp); cutoff=dcut)
                 scale  = average_sl ? 1.0 / n_sub : 1.0
                 for (u, val) in spatial_vals_cpu(diag_n)
                     col = average_sl ? u : (u - 1) * n_sub + s
@@ -508,9 +519,9 @@ function get_ldos_spatial(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
             end
         end
 
-        chebyshev_foreach(Ham_n, I_mpo, Ncheb; T1=Ham_n, maxdim=maxdim, cutoff=cutoff,
+        chebyshev_foreach(Ham_n, I_mpo, Ncheb; T1=Ham_n, maxdim=maxdim, cutoff=cut,
                           apply_trunc=(:cutoff,), add_trunc=(:maxdim,),
-                          post_trunc=(:cutoff,)) do n, Tn
+                          post_trunc=(:cutoff,), product) do n, Tn
             k = n + 1
             accumulate_Tn!(Tn, k)
             verbose && k >= 3 && (k % 15 == 0 || k == Ncheb) &&

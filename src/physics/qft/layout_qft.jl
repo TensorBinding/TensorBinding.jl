@@ -133,7 +133,7 @@ end
 
 """
     _layout_get_bands(H, Ncheb, ω_resc; aux, k_groups, kernel, lambda, tol, maxdim, cutoff,
-                      printinfo) -> Matrix
+                      product, printinfo) -> Matrix
 
 A(k, ω) of a 2D Hamiltonian in the anti-mirror layout: the online Chebyshev recursion of
 `get_bands`, each T_n projected on the requested auxiliary sectors (`aux_blocks`, summed),
@@ -143,14 +143,18 @@ the binary order since 0.3 (`_bands_qft_mpos`). Shape `(Nω, length(k_groups))`.
 """
 function _layout_get_bands(H::TBHamiltonian, Ncheb::Int, ω_resc; aux::AuxProjection, k_groups,
                            kernel::Symbol = :jackson, lambda::Real = 4.0, tol::Real = 1e-9,
-                           maxdim::Int = 100, cutoff::Real = 1e-10, printinfo::Bool = false,
+                           maxdim::Int = 100, cutoff = nothing, product::Symbol = :zipup,
+                           printinfo::Bool = false, float_type::Type = Float64,
                            to_device = identity, dev = identity,
                            extract = extract_diagonal_to_mps,
                            cheb_kw = (; apply_trunc = (:cutoff,), add_trunc = (:maxdim,),
                                       post_trunc = (:cutoff,)))
     _require_layout_mutable(H, "get_bands")
     I_mpo = MPO(H.sites, "Id")
-    Ham_n = _scaled_hamiltonian(H.mpo, H.scale, H.center, I_mpo; cutoff = cutoff)
+    Ham_n = _scaled_hamiltonian(H.mpo, H.scale, H.center, I_mpo; float_type)
+    D_sp  = _site_space_dim(H.sites)
+    cut   = _kpm_cutoff(cutoff, product, D_sp, "get_bands"; default = 1e-10)
+    dcut  = _kpm_diag_cutoff(cut, product, D_sp, float_type)
     # the GPU twin (get_bands_gpu) uploads the operators, the probes, the QFTs and the
     # tensors of the sector projections; the CPU passes the identity
     I_mpo, Ham_n = to_device(I_mpo), to_device(Ham_n)
@@ -168,7 +172,7 @@ function _layout_get_bands(H::TBHamiltonian, Ncheb::Int, ω_resc; aux::AuxProjec
                 throw(ArgumentError("get_bands: every auxiliary factor must be projected " *
                                     "before the 2D transform"))
             Tk = _layout_conjugate_by_qft(Hpos, T; tol, maxdim, to_device)
-            A = ITensorMPS.truncate!(extract(Tk); cutoff = cutoff)
+            A = ITensorMPS.truncate!(extract(Tk); cutoff = dcut)
             for (ik, grp) in enumerate(probes)
                 s = sum(real(inner(ψ, A)) for ψ in grp) / length(grp)
                 for ie in 1:Nω
@@ -177,8 +181,8 @@ function _layout_get_bands(H::TBHamiltonian, Ncheb::Int, ω_resc; aux::AuxProjec
             end
         end
     end
-    chebyshev_foreach(Ham_n, I_mpo, Ncheb; T1 = Ham_n, maxdim = maxdim, cutoff = cutoff,
-                      cheb_kw...) do n, Tn
+    chebyshev_foreach(Ham_n, I_mpo, Ncheb; T1 = Ham_n, maxdim = maxdim, cutoff = cut,
+                      cheb_kw..., product) do n, Tn
         accumulate!(Tn, n + 1)
         printinfo && (n + 1) % 10 == 0 &&
             println("Online KPM step $(n + 1)/$Ncheb  maxlinkdim=$(maxlinkdim(Tn))")

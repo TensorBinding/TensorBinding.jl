@@ -117,6 +117,20 @@ The partial recurrence of the NH KPM, `P_k = 2S·T_{k−1} + 2A·P_{k−1} − P
 not a Chebyshev recursion: it rides on the `T_n` of this one inside `f!`
 (physics/nh/kpm.jl, gpu/nh.jl).
 
+`product` (0.3) chooses the MPO × MPO product of an operator recursion (`T₀` an MPO):
+`:zipup`, the default, is the step above. Any other value of `_mpo_product`
+(`:densitymatrix`, `:exact`, `:wide`; core/MPOTools.jl §8) replaces it with
+
+    T_{n+1} = truncate!(_dsum(two * _mpo_product(H̃, T_n; alg = product, cutoff, maxdim),
+                              -T_{n−1}); cutoff, maxdim)
+
+an exact sum and one truncation, both in the true metric; `apply_trunc`, `add_trunc` and
+`post_trunc` are then not used, and the default `T1` is `_mpo_product(H̃, T₀; …)`. The
+zip-up truncates in a non-orthonormal basis and loses the boundary of a large system (the
+ends of a 2^20 chain at 1e-8, the edges of a 2^12 × 2^12 lattice); see `_kpm_cutoff` for
+the cutoff that goes with the other products. A vector recursion (`T₀` an MPS) ignores
+`product`: `apply(MPO, MPS)` is a density-matrix product already.
+
 The recursion holds only the last two terms: it drops `T_{n−1}` before calling
 `f!(n + 1, T_{n+1})`, so a callback that frees GPU memory reclaims it. `f!` may keep
 `T_n` (the cached lists push it) but must not modify it.
@@ -128,17 +142,23 @@ function chebyshev_foreach(f!, Htilde::MPO, T0::Union{MPO,MPS}, N::Integer;
                            add_trunc::Tuple              = (:cutoff, :maxdim),
                            post_trunc::Tuple             = (),
                            two::Number                   = 2,
-                           negone::Union{Nothing,Number} = nothing)
+                           negone::Union{Nothing,Number} = nothing,
+                           product::Symbol               = :zipup)
     apply_kwargs = _trunc_kwargs(apply_trunc, maxdim, cutoff)
     add_kwargs   = _trunc_kwargs(add_trunc, maxdim, cutoff)
     post_kwargs  = _trunc_kwargs(post_trunc, maxdim, cutoff)
+    true_metric  = T0 isa MPO && product !== :zipup
     f!(0, T0)
     Tnm1 = T0
-    Tn   = T1 === nothing ? apply(Htilde, T0; apply_kwargs...) : T1
+    Tn   = T1 !== nothing ? T1 :
+           true_metric    ? _mpo_product(Htilde, T0; alg = product, cutoff, maxdim) :
+                            apply(Htilde, T0; apply_kwargs...)
     f!(1, Tn)
     for n in 2:N-1
-        Tnext = _chebyshev_step(Htilde, Tn, Tnm1; apply_kwargs, add_kwargs, post_kwargs,
-                                two, negone)
+        Tnext = true_metric ?
+            _chebyshev_step_product(Htilde, Tn, Tnm1; product, cutoff, maxdim, two, negone) :
+            _chebyshev_step(Htilde, Tn, Tnm1; apply_kwargs, add_kwargs, post_kwargs,
+                            two, negone)
         Tnm1 = Tn
         Tn   = Tnext
         f!(n, Tn)
@@ -168,6 +188,47 @@ function _chebyshev_step(Htilde::MPO, Tn, Tnm1;
     return Tnext
 end
 
+# One step of an operator recursion with a true-metric product (`product` ≠ :zipup): the
+# product at (cutoff, maxdim), the exact sum, one truncate! at (cutoff, maxdim).
+function _chebyshev_step_product(Htilde::MPO, Tn::MPO, Tnm1::MPO; product::Symbol,
+                                 cutoff::Real, maxdim, two::Number = 2,
+                                 negone::Union{Nothing,Number} = nothing)
+    P = _mpo_product(Htilde, Tn; alg = product, cutoff, maxdim)
+    Tnext = _dsum(two * P, negone === nothing ? -Tnm1 : negone * Tnm1)
+    ITensorMPS.truncate!(Tnext; cutoff, (maxdim === nothing ? (;) : (; maxdim))...)
+    return Tnext
+end
+
+"""
+    _kpm_cutoff(cutoff, product::Symbol, D::Real, fname; default=1e-8) -> Real
+
+The truncation cutoff of an operator Chebyshev recursion on a site space of dimension `D`.
+With `product = :zipup` (the 0.2 step) `cutoff = nothing` is the solver's 0.2 default
+(`default`: `1e-8`, `1e-10` for the bands), as before. With a product that truncates in the
+true metric it is `min(default, 1e-4/D)`: a boundary row carries
+~1/√D of the norm of `T_n`, and the review of 6 Dec 2026 kept the ends of a 2^24 chain and the
+edges of a 2^12 × 2^12 lattice to 1e-11 at this value, where `1e-8` left 4e-2 at the chain
+ends. An explicit `cutoff` is used as given, with a warning (once per function) above
+`1e-2/D`, where it can lose the boundary.
+"""
+function _kpm_cutoff(cutoff, product::Symbol, D::Real, fname::AbstractString;
+                     default::Real = 1e-8)
+    product === :zipup && return cutoff === nothing ? default : cutoff
+    cutoff === nothing && return min(default, 1e-4 / Float64(D))
+    cutoff > 1e-2 / D &&
+        @warn "$fname: cutoff = $cutoff can lose the boundary of the system (the ends of a " *
+              "chain, the edges of a lattice) at this size (D = $(Float64(D)) states); the " *
+              "default with product = :$product is min($default, 1e-4/D)." maxlog=1 _id=Symbol(fname, :_kpm_cutoff)
+    return cutoff
+end
+
+# The truncation cutoff of the diagonal read out of T_n (the LDOS maps, the bands): the
+# term-sum rule on the site space when the recursion runs with a true-metric product (each
+# diagonal element is ~1/D of the norm), above the precision floor of the element type `T`;
+# the recursion's own cutoff with the zip-up step (the 0.2 readout).
+_kpm_diag_cutoff(cutoff::Real, product::Symbol, D::Real, T::Type = Float64) =
+    product === :zipup ? cutoff : max(_sum_cutoff(D), 10 * eps(real(float(T)))^2)
+
 # The truncation keywords one stage of the step receives: the names listed, out of
 # :cutoff and :maxdim, with the values of `cutoff` and `maxdim`.
 function _trunc_kwargs(names::Tuple, maxdim, cutoff)
@@ -187,7 +248,7 @@ end
 """
     KPM_Tn(H_mpo::MPO, N::Int, sites; scale=nothing, center=0.0, identity_mpo=nothing,
            maxdim=40, dmrg_nsweeps=5, dmrg_maxdim=[10, 20, 40], dmrg_linkdim=4,
-           cutoff=1e-8, verbose=true) -> (Tn_list, scale, center)
+           cutoff=nothing, product=:zipup, verbose=true) -> (Tn_list, scale, center)
 
 Build the list of Chebyshev MPOs `T_n((H−center·I)/scale)` for `n = 0…N`.
 
@@ -202,7 +263,14 @@ Build the list of Chebyshev MPOs `T_n((H−center·I)/scale)` for `n = 0…N`.
 - `identity_mpo` : the MPO used as `I` (in the shift and as `T_0`). Default
   `nothing` = `MPO(sites, "Id")`; the `TBHamiltonian` method passes
   `physical_projector(H)`.
-- `maxdim`, `cutoff` : truncation of each recursion step. Defaults `40`, `1e-8`.
+- `maxdim`, `cutoff` : truncation of each recursion step. Default `maxdim = 40`;
+  `cutoff = nothing` is `1e-8` with `product = :zipup` and `min(1e-8, 1e-4/D)` with the
+  other products (D the dimension of the site space; `_kpm_cutoff`).
+- `product` (0.3): the MPO × MPO product of each step. `:zipup` (default) is the 0.2 step,
+  ITensorMPS's zip-up `apply`, which truncates in a non-orthonormal basis and loses the
+  boundary of a large system (the ends of an open 2^20 chain at `1e-8`). `:densitymatrix`
+  truncates in the true metric at about the same cost; `:exact` and `:wide` are the other
+  choices of `_mpo_product` (core/MPOTools.jl §8).
 - `verbose` : print the bond dimension every 5 orders and at the last. Default `true`.
 
 ## High-level overload
@@ -222,7 +290,8 @@ function KPM_Tn(H_mpo::MPO, N::Int, sites;
                 dmrg_nsweeps::Int  = 5,
                 dmrg_maxdim        = [10, 20, 40],
                 dmrg_linkdim::Int  = 4,
-                cutoff::Real       = 1e-8,
+                cutoff             = nothing,
+                product::Symbol    = :zipup,
                 verbose::Bool    = true)
 
     # ── Spectral bounds ───────────────────────────────────────────────────
@@ -235,13 +304,14 @@ function KPM_Tn(H_mpo::MPO, N::Int, sites;
 
     # ── Scaled Hamiltonian: (H − center·I) / scale ────────────────────────
     I_mpo   = isnothing(identity_mpo) ? MPO(sites, "Id") : copy(identity_mpo)
-    Ham_n   = _scaled_hamiltonian(H_mpo, scale, center, I_mpo; cutoff = cutoff)
+    Ham_n   = _scaled_hamiltonian(H_mpo, scale, center, I_mpo)
+    cut     = _kpm_cutoff(cutoff, product, _site_space_dim(sites), "KPM_Tn")
 
     # ── Chebyshev recursion T_0 = I,  T_1 = H_scaled,  T_k = 2H·T_{k-1} − T_{k-2}
     Tn_list = MPO[]
-    chebyshev_foreach(Ham_n, I_mpo, N + 1; T1 = Ham_n, maxdim = maxdim, cutoff = cutoff,
+    chebyshev_foreach(Ham_n, I_mpo, N + 1; T1 = Ham_n, maxdim = maxdim, cutoff = cut,
                       apply_trunc = (:cutoff,), add_trunc = (:maxdim,),
-                      post_trunc = (:cutoff,)) do n, T_n
+                      post_trunc = (:cutoff,), product) do n, T_n
         push!(Tn_list, T_n)
         # print info every 5 orders and at the end
         verbose && n >= 2 && ((n + 1) % 5 == 0 || n == N) &&
@@ -254,8 +324,8 @@ end
 
 """
     KPM_Tn(H::TBHamiltonian, Ncheb::Int; mode=:mpo, psi0=nothing,
-           maxdim=40, cutoff=1e-8, dmrg_nsweeps=5, dmrg_maxdim=[10, 20, 40],
-           dmrg_linkdim=4, verbose=false)
+           maxdim=40, cutoff=nothing, product=:zipup, dmrg_nsweeps=5,
+           dmrg_maxdim=[10, 20, 40], dmrg_linkdim=4, verbose=false)
         -> (Tn_list, scale, center)
 
 High-level Chebyshev expansion for a `TBHamiltonian`.
@@ -263,8 +333,9 @@ High-level Chebyshev expansion for a `TBHamiltonian`.
 Lazily determines `H.scale` and `H.center` via DMRG if not already set (the
 `dmrg_*` keywords, see `_ensure_scale!`), builds the rescaled Chebyshev list with
 `physical_projector(H)` as the identity, caches the result on `H`, and returns
-`(Tn_list, H.scale, H.center)`. `maxdim`, `cutoff` and `verbose` are passed to the
-raw-MPO method (`verbose` defaults to `false` here).
+`(Tn_list, H.scale, H.center)`. `maxdim`, `cutoff`, `product` and `verbose` are passed to
+the raw-MPO method (`verbose` defaults to `false` here); `mode = :mps` takes no `product`
+(a vector recursion) and reads `cutoff = nothing` as `1e-8`.
 
 **`mode` keyword**
 
@@ -330,7 +401,8 @@ function KPM_Tn(H::TBHamiltonian, Ncheb::Int;
                 mode::Symbol                  = :mpo,
                 psi0::Union{MPS, Nothing}     = nothing,
                 maxdim::Int                   = 40,
-                cutoff::Real                  = 1e-8,
+                cutoff                        = nothing,
+                product::Symbol               = :zipup,
                 dmrg_nsweeps::Int             = 5,
                 dmrg_maxdim                   = [10, 20, 40],
                 dmrg_linkdim::Int             = 4,
@@ -345,6 +417,7 @@ function KPM_Tn(H::TBHamiltonian, Ncheb::Int;
                            identity_mpo = physical_projector(H),
                            maxdim   = maxdim,
                            cutoff   = cutoff,
+                           product  = product,
                            verbose  = verbose)
         H._tn_cache = Tn
     elseif mode == :mps
@@ -354,7 +427,7 @@ function KPM_Tn(H::TBHamiltonian, Ncheb::Int;
                                center   = H.center,
                                identity_mpo = physical_projector(H),
                                maxdim   = maxdim,
-                               cutoff   = cutoff,
+                               cutoff   = something(cutoff, 1e-8),
                                verbose  = verbose)
         H._tn_mps_cache = Tn
     else

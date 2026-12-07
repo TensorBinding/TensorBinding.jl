@@ -208,6 +208,7 @@ include("bugfix_bands_momentum.jl")         # the momentum basis (0.3)
 include("bugfix_scf_readouts.jl")           # the SCF readouts at large sizes (0.3)
 include("bugfix_tjunction_exact.jl")        # the T-junction lattice's exact shifts (0.3)
 include("bugfix_kpm_shift.jl")              # the exact shift of the Chebyshev argument (0.3)
+include("bugfix_kpm_product.jl")            # the true-metric KPM product, opt-in (0.3)
 
 # The lattice builders as exact carry automata (src/lattice/automata.jl).
 _binary_include("automata.jl")

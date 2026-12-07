@@ -207,6 +207,21 @@ function _warn_gpu_cutoff(caller::String, gpu_type, cutoff; below::Real = 1e-6)
     return nothing
 end
 
+# A 32-bit type cannot hold the boundary of a large system in an operator Chebyshev
+# recursion (0.3; review of the KPM product, 6 Dec 2026, run on the CPU in Float32): the
+# zip-up lost the ends of an open chain from 2^12 sites at cutoffs ≥ 1e-10 and returned
+# garbage at 2^24; an exact product with one truncation still held them only to 3.5e-5 at
+# 2^24. Warned once per caller from 2^12 states; the type is used as given.
+function _warn_gpu_boundary(caller::String, gpu_type, D::Real, product::Symbol = :zipup)
+    (gpu_type == ComplexF32 || gpu_type == Float32) && D >= 2^12 &&
+        @warn "$caller: with 32-bit $gpu_type the recursion does not resolve the boundary of " *
+              "a system of $(Float64(D)) states (the ends of a chain, the edges and corners of " *
+              "a lattice)" * (product === :zipup ? ", which the zip-up product loses from " *
+              "2^12 states;" : ";") * " pass type = ComplexF64 when edge or corner features " *
+              "matter." maxlog=1 _id=Symbol(caller, :_gpu_boundary)
+    return nothing
+end
+
 # `_gpu_type` then `_warn_gpu_cutoff`: the GPU entry points resolve their element-type
 # keyword here (get_bands_gpu checks the type is complex in between,
 # get_ldos_spatial_gpu warns just before its recursion, as they did; the NH

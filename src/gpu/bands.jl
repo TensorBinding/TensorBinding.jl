@@ -18,7 +18,7 @@
                   sublat_proj=false, k_groups_override=nothing,
                   xmin=0, xmax=nothing, num_x=60, num_avg=1,
                   ymin=0, ymax=nothing, num_y=10,
-                  kernel=:jackson, lambda=4.0, tol=1e-9, maxdim=100, cutoff=1e-10,
+                  kernel=:jackson, lambda=4.0, tol=1e-9, maxdim=100, cutoff=nothing, product=:zipup,
                   printinfo=false, type=ComplexF32, dtype=nothing)
         -> Matrix{Float64}  or  NamedTuple(Ak, ticks, labels)
 
@@ -33,6 +33,10 @@ datatype. Real types are rejected, because the quantics Fourier transform is com
 `dtype=...` is accepted as an alias for consistency with the non-Hermitian GPU
 entry points. ComplexF32 is faster, while ComplexF64 is safer at tight cutoffs
 on large systems (a warning is emitted for ComplexF32 with `cutoff < 1e-6`).
+
+`product` (0.3): the MPO × MPO product of the recursion and of the sublattice masks (see
+[`KPM_Tn`](@ref)); `:zipup` (default) is the 0.2 step, `:wide` the true-metric choice on the
+GPU (`cutoff = nothing` then means `min(1e-10, 1e-4/D)`).
 
 The other keyword arguments are identical to the TBHamiltonian overload of
 `get_bands` (the default `num_x = 60` is clamped in 1D to the momenta of the
@@ -86,7 +90,8 @@ function get_bands_gpu(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
                        lambda::Real      = 4.0,
                        tol::Real         = 1e-9,
                        maxdim::Int       = 100,
-                       cutoff::Real      = 1e-10,
+                       cutoff            = nothing,
+                       product::Symbol   = :zipup,
                        printinfo::Bool   = false,
                        type::Type{<:Number} = ComplexF32,
                        dtype::Union{Nothing,Type{<:Number}} = nothing)
@@ -97,7 +102,10 @@ function get_bands_gpu(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
     gpu_type <: Complex || throw(ArgumentError(
         "get_bands_gpu: the quantics Fourier transform is complex; " *
         "use type=ComplexF32 or type=ComplexF64 (got $gpu_type)."))
-    _warn_gpu_cutoff("get_bands_gpu", gpu_type, cutoff)
+    D_sp = _site_space_dim(H.sites)
+    cut  = _kpm_cutoff(cutoff, product, D_sp, "get_bands_gpu"; default = 1e-10)
+    dcut = _kpm_diag_cutoff(cut, product, D_sp, gpu_type)
+    _warn_gpu_cutoff("get_bands_gpu", gpu_type, cut)
 
     # the anti-mirror layout: the CPU kernel _layout_get_bands (physics/qft/layout_qft.jl),
     # the per-axis transform at the true (k_x, k_y), with GPU operators and probes
@@ -121,8 +129,8 @@ function get_bands_gpu(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
                                  num_y, num_avg, xmin, xmax, ymin, ymax, k_groups_override)
         up(x) = _to_gpu(x, gpu_type)
         Ak_l = _layout_get_bands(H, Ncheb, ω_l; aux = aux_l, k_groups = kplan.k_groups,
-                                 kernel, lambda, tol, maxdim, cutoff = Float64(cutoff),
-                                 printinfo, to_device = up, dev = up,
+                                 kernel, lambda, tol, maxdim, cutoff = Float64(cut), product,
+                                 printinfo, float_type = gpu_type, to_device = up, dev = up,
                                  extract = extract_diagonal_to_mps_gpu,
                                  cheb_kw = (; post_trunc = (:cutoff,), two = gpu_type(2),
                                             negone = gpu_type(-1)))
@@ -201,7 +209,9 @@ function get_bands_gpu(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
 
     # ── GPU Ham and QFT operators ────────────────────────────────────────────
     I_mpo_cpu = physical_projector(H)
-    Ham_n_cpu = _scaled_hamiltonian(H; cutoff=cutoff, identity=I_mpo_cpu)
+    Ham_n_cpu = _scaled_hamiltonian(H; identity=I_mpo_cpu, float_type=gpu_type)
+    mprod(A, B) = product === :zipup ? apply(A, B; cutoff = cut, maxdim = maxdim) :
+                                       _mpo_product(A, B; alg = product, cutoff = cut, maxdim)
     I_mpo_gpu = _to_gpu(I_mpo_cpu, gpu_type)
     Ham_n_gpu = _to_gpu(Ham_n_cpu, gpu_type)
 
@@ -236,8 +246,7 @@ function get_bands_gpu(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
                       proj_sl == 1       ? [mask_A_gpu]              : [mask_B_gpu]
             sl_mpas = MPO[]
             for (T, _) in after_sl_aux, mask in masks
-                push!(sl_mpas, apply(apply(mask, T; cutoff=cutoff, maxdim=maxdim), mask;
-                                     cutoff=cutoff, maxdim=maxdim))
+                push!(sl_mpas, mprod(mprod(mask, T), mask))
             end
         else
             sl_mpas = (T for (T, _) in after_sl_aux)
@@ -247,7 +256,7 @@ function get_bands_gpu(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
         for T_gpu in sl_mpas
             Tn_k_gpu = _apply_qft_conj_gpu(T_gpu, Fplus_gpu, Fminus_gpu;
                                             tol=tol, maxdim=maxdim)
-            A_mps_gpu = ITensorMPS.truncate!(extract_diagonal_to_mps_gpu(Tn_k_gpu); cutoff=cutoff)
+            A_mps_gpu = ITensorMPS.truncate!(extract_diagonal_to_mps_gpu(Tn_k_gpu); cutoff=dcut)
             for (ik, xs) in enumerate(k_groups)
                 s = sum(_eval_diag_mps_gpu(A_mps_gpu, _bands_readout_index(x, D, Lx_pos, Ly_read))
                         for x in xs) / length(xs)
@@ -265,8 +274,8 @@ function get_bands_gpu(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
     negone = gpu_type(-1)
 
     chebyshev_foreach(Ham_n_gpu, I_mpo_gpu, Ncheb; T1=Ham_n_gpu, maxdim=maxdim,
-                      cutoff=cutoff, post_trunc=(:cutoff,),
-                      two=two, negone=negone) do n, Tn
+                      cutoff=cut, post_trunc=(:cutoff,),
+                      two=two, negone=negone, product) do n, Tn
         k = n + 1
         accumulate_Tn_gpu!(Ak_w, Tn, k)
         if k >= 3

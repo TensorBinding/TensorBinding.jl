@@ -306,7 +306,7 @@ end
 """
     get_dos_trace(H, Ncheb, ω_phys_vals; normalize=false, kernel=:jackson,
                   lambda=4.0, eta=0.0, m_order=4,
-                  maxdim=100, cutoff=1e-8, verbose=false) -> Vector{Float64}
+                  maxdim=100, cutoff=nothing, product=:zipup, verbose=false) -> Vector{Float64}
 
 Deterministic total DOS from the exact tensor-network trace of each online
 Chebyshev MPO. Only three MPOs are retained. At every order the diagonal MPO is
@@ -316,6 +316,12 @@ converted to an MPS and contracted with the product MPS `|1,1,...>`, giving
 For projected position spaces, `T_0` is `physical_projector(H)` and the trace is
 therefore over physical states only. `normalize=true` divides by `Tr(T_0)`;
 otherwise the spectral weight corresponds to the total traced state count.
+
+`maxdim`, `cutoff` and `product` (0.3) are those of [`KPM_Tn`](@ref): `cutoff = nothing` is
+`1e-8` with `product = :zipup` (default, the 0.2 step) and `min(1e-8, 1e-4/D)` with
+`:densitymatrix`, which then truncates each diagonal at the term-sum cutoff of the site
+space. The trace itself does not need the boundary, so the zip-up's loss of it costs little
+here.
 
 **Normalisation:** the package's KPM convention (see [`get_ldos_from_mun`](@ref)): with
 the convolution kernels the result is the spectral density per unit rescaled energy
@@ -330,24 +336,28 @@ function get_dos_trace(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
                        eta::Real=0.0,
                        m_order::Int=4,
                        maxdim::Int=100,
-                       cutoff::Real=1e-8,
+                       cutoff=nothing,
+                       product::Symbol=:zipup,
                        verbose::Bool=false)
     Ncheb >= 2 || throw(ArgumentError("Ncheb must be at least 2"))
     _ensure_scale!(H)
     P = physical_projector(H)
-    Ham_n = _scaled_hamiltonian(H; cutoff=cutoff, identity=P)
+    Ham_n = _scaled_hamiltonian(H; identity=P)
+    D_sp  = _site_space_dim(H.sites)
+    cut   = _kpm_cutoff(cutoff, product, D_sp, "get_dos_trace")
+    dcut  = _kpm_diag_cutoff(cut, product, D_sp)
 
     function trace_diagonal(Tn::MPO)
         diagonal = extract_diagonal_to_mps(Tn)
-        ITensorMPS.truncate!(diagonal; cutoff=cutoff, maxdim=maxdim)
+        ITensorMPS.truncate!(diagonal; cutoff=dcut, maxdim=maxdim)
         ones_state = MPS([ITensor(ones(Float64, dim(s)), s)
                           for s in siteinds(diagonal)])
         return real(inner(ones_state, diagonal))
     end
 
     moments = zeros(Float64, Ncheb)
-    chebyshev_foreach(Ham_n, P, Ncheb; T1=Ham_n, maxdim=maxdim, cutoff=cutoff,
-                      apply_trunc=(:cutoff,), post_trunc=(:cutoff, :maxdim)) do n, Tn
+    chebyshev_foreach(Ham_n, P, Ncheb; T1=Ham_n, maxdim=maxdim, cutoff=cut,
+                      apply_trunc=(:cutoff,), post_trunc=(:cutoff, :maxdim), product) do n, Tn
         k = n + 1
         moments[k] = trace_diagonal(Tn)
         verbose && k >= 3 && (k % 10 == 0 || k == Ncheb) &&

@@ -9,7 +9,8 @@
 # (_default_mpo_cutoff, _mpo_cutoff), and the rule of the term sums (0.3): the exact sum
 # and single truncation of every term sum (_sum_terms, _dsum, _with_links) at _sum_cutoff /
 # _term_cutoff on the whole site space. (sum_mpos, the left-to-right compressed sum the
-# builders used up to 0.2, is gone with its last caller.)
+# builders used up to 0.2, is gone with its last caller.) §8 (0.3): MPO × MPO products that
+# truncate in the true metric (_mpo_product: :zipup, :exact, :densitymatrix, :wide).
 #
 # Main entry points: mpo_kron, interleave_mpo, interleave_mpo_tb, compose_power.
 #
@@ -373,4 +374,93 @@ function _sum_terms(terms::MPO...; cutoff::Real, maxdim = nothing)
     W = _dsum(terms...)
     ITensorMPS.truncate!(W; cutoff, (maxdim === nothing ? (;) : (; maxdim))...)
     return W
+end
+
+
+# ============================================================
+# 8. MPO × MPO products (0.3)
+# ============================================================
+#
+# ITensorMPS's `apply(A::MPO, B::MPO)` is a zip-up: from site 1 it factorises R·A_i·B_i with
+# the pair of right links of A and B as the column space. Those right-block operators are not
+# orthonormal, so each truncation runs in the wrong metric: the cutoff acts relative to about
+# ‖A‖²‖B‖², which exceeds ‖AB‖² by up to the dimension D_R of the right block (≈ (2/3)·N for
+# H·H on a chain of N sites). A low-weight structure (the ends of an open chain, the edges of a
+# lattice, a single bond) is deflated by D_R and lost below a cutoff ~0.2/N², against ~0.2/N
+# for a truncation in the true metric. Its closing `truncate!` only regauges (the cutoff is a
+# named keyword and not forwarded), and `maxdim` inside it makes a saturated product 10–100×
+# worse than an optimal truncation (review of the KPM product, 6 Dec 2026).
+#
+# `_mpo_product(A, B; alg, cutoff, maxdim)` is A·B (A acting after B) by one of:
+#   :zipup          the stock `apply(A, B; cutoff, maxdim)` (0.2 behaviour);
+#   :exact          the exact product (bond χ_A·χ_B), then one `truncate!`;
+#   :densitymatrix  truncations from the reduced density matrices of A·B, built on exact left
+#                   environments of (AB)(AB)†: the true metric at about the zip-up's time
+#                   (O(d²χ_A²χ_B³ + d³χ_A³χ_B²) per site) but environments of χ_A²χ_B² numbers
+#                   per bond (~0.8 GB at χ_A = 12, χ_B = 600 in ComplexF64). Eigen-based: below
+#                   ~1e-15 (Float64) the cutoff is beyond its resolution, use :exact there;
+#   :wide           a zip-up loosened to `cutoff/D` (D the site-space dimension, the largest
+#                   inflation) and `4·maxdim`, then one `truncate!(cutoff, maxdim)`: close to
+#                   the true metric at ~16× the zip-up's time and 4× its memory; for the GPU.
+# The cutoff of :exact, :densitymatrix and :wide is relative to ‖AB‖².
+function _mpo_product(A::MPO, B::MPO; alg::Symbol = :zipup, cutoff::Real, maxdim = nothing)
+    mkw = maxdim === nothing ? (;) : (; maxdim)
+    if alg === :zipup
+        return apply(A, B; cutoff, mkw...)
+    elseif alg === :exact
+        P = apply(A, B; alg = "naive", truncate = false)
+    elseif alg === :densitymatrix
+        P = _densitymatrix_product(A, B; cutoff, maxdim)
+    elseif alg === :wide
+        D = _site_space_dim(_mpo_ket_sites(A))
+        P = apply(A, B; cutoff = cutoff / D,
+                  (maxdim === nothing ? (;) : (; maxdim = 4 * maxdim))...)
+    else
+        throw(ArgumentError("the MPO product is :zipup, :exact, :densitymatrix or :wide, " *
+                            "got $(repr(alg))"))
+    end
+    ITensorMPS.truncate!(P; cutoff, mkw...)
+    return P
+end
+
+# A·B with every new bond chosen from the reduced density matrix of A·B (the algorithm of
+# ITensorMPS's apply(MPO, MPS; alg = "densitymatrix"), with an MPO as second factor). The left
+# environments E[j] of (AB)(AB)† are exact; the sweep from the right builds ρ at each bond
+# from E[j−1] and the already truncated right part, and keeps its leading eigenvectors.
+function _densitymatrix_product(A::MPO, B::MPO; cutoff::Real, maxdim = nothing, mindim::Int = 1)
+    N = length(A)
+    N == 1 && return apply(A, B; alg = "naive", truncate = false)
+    md = something(maxdim, typemax(Int))
+    Ap = sim(linkinds, prime(A))                 # A on (s'', s'); B is on (s', s)
+    sA = siteinds(uniqueinds, Ap, B)             # s'', the outer legs of A
+    sB = siteinds(uniqueinds, B, Ap)             # s, the outer legs of B
+    Ac = sim(linkinds, dag(Ap)); Bc = sim(linkinds, dag(B))
+    for j in 1:N                                 # the conjugate layer's own inner legs
+        c = commoninds(siteinds(Ap, j), siteinds(B, j)); c2 = sim(c)
+        Ac[j] = replaceinds(Ac[j], c, c2); Bc[j] = replaceinds(Bc[j], c, c2)
+    end
+    sAs = [sim(x) for x in sA]; sBs = [sim(x) for x in sB]
+    sAc = [replaceinds(Ac[j], sA[j], sAs[j]) for j in 1:N]
+    sBc = [replaceinds(Bc[j], sB[j], sBs[j]) for j in 1:N]
+    E = Vector{ITensor}(undef, N - 1)
+    E[1] = ((B[1] * Ap[1]) * Ac[1]) * Bc[1]
+    for j in 2:(N - 1)
+        E[j] = (((E[j - 1] * B[j]) * Ap[j]) * Ac[j]) * Bc[j]
+    end
+    C = MPO(N)
+    R = B[N] * Ap[N]; Rc = sBc[N] * sAc[N]
+    l = nothing; r = nothing
+    for j in N:-1:2
+        ρ = (E[j - 1] * R) * Rc
+        Lis = l === nothing ? Index[sA[j]..., sB[j]...] : Index[sA[j]..., sB[j]..., l]
+        Ris = r === nothing ? Index[sAs[j]..., sBs[j]...] : Index[sAs[j]..., sBs[j]..., r]
+        F = eigen(ρ, Lis, Ris; ishermitian = true, cutoff, maxdim = md, mindim,
+                  tags = "Link,l=$(j - 1)")
+        U, Ut = F.V, F.Vt; l, r = F.l, F.r
+        C[j] = Ut
+        R = ((R * dag(Ut)) * B[j - 1]) * Ap[j - 1]
+        Rc = ((Rc * U) * sBc[j - 1]) * sAc[j - 1]
+    end
+    C[1] = R
+    return replaceprime(C, 2 => 1)
 end

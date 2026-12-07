@@ -142,7 +142,7 @@ function get_exciton_ldos_spatial_gpu(H::TBHamiltonian, Ncheb::Int, ω_phys_vals
     end
     Xs = first.(groups)
 
-    Ham_n_cpu = _scaled_hamiltonian(H; cutoff=cutoff)
+    Ham_n_cpu = _scaled_hamiltonian(H; cutoff=cutoff, float_type=gpu_type)
     Ham_n_gpu = _to_gpu(Ham_n_cpu, gpu_type)
 
     ω_vals, W, denom, valid = _kpm_energy_grid(H, Ncheb, ω_phys_vals;
@@ -249,7 +249,7 @@ function get_exciton_cheb_convergence_gpu(H::TBHamiltonian, X::Int, Ncheb_max::I
 
     _ensure_scale!(H)
 
-    Ham_n_cpu  = _scaled_hamiltonian(H; cutoff=Float64(cutoff))
+    Ham_n_cpu  = _scaled_hamiltonian(H; cutoff=Float64(cutoff), float_type=gpu_type)
     Ham_n_gpu  = _to_gpu(Ham_n_cpu, gpu_type)
 
     psi0_gpu   = _to_gpu(mpsexciton(X, H.sites), gpu_type)

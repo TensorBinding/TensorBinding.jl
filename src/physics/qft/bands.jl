@@ -254,7 +254,11 @@ an `ArgumentError` instead.
 - `kernel`       : KPM broadening kernel (`:jackson`, `:lorentz`, `:fejer` or
                    `:dirichlet`; default `:jackson`).
 - `lambda`       : Lorentz kernel width (ignored for Jackson).
-- `tol, maxdim, cutoff` : MPO truncation parameters passed to `apply` and `truncate!`.
+- `tol, maxdim, cutoff` : MPO truncation parameters passed to `apply` and `truncate!`;
+  `cutoff = nothing` is `1e-10`, or `min(1e-10, 1e-4/D)` with a `product` other than `:zipup`.
+- `product` (0.3): the MPO × MPO product of the recursion and of the sublattice masks (see
+  [`KPM_Tn`](@ref)); `:zipup` (default) is the 0.2 step, `:densitymatrix` truncates in the
+  true metric and reads each diagonal out at the term-sum cutoff of the site space.
 - `printinfo`    : print `maxlinkdim` every 10 Chebyshev steps (default `false`).
 
 # Returns
@@ -301,7 +305,8 @@ function get_bands(H_mpo::MPO, scale::Real, center::Real, sites,
                           lambda::Real    = 4.0,
                           tol::Real       = 1e-9,
                           maxdim::Int     = 100,
-                          cutoff::Real    = 1e-10,
+                          cutoff          = nothing,
+                          product::Symbol = :zipup,
                           printinfo::Bool = false,
                           Lx::Union{Nothing,Int} = nothing)
     _require_label_sites(sites, "get_bands(H_mpo, scale, center, sites, …)")
@@ -331,7 +336,12 @@ function get_bands(H_mpo::MPO, scale::Real, center::Real, sites,
     # (A raw MPO carries no position space: the TBHamiltonian method below admits
     # binary position spaces only, where this identity is the physical projector.)
     I_mpo = MPO(sites, "Id")
-    Ham_n = _scaled_hamiltonian(H_mpo, scale, center, I_mpo; cutoff = cutoff)
+    Ham_n = _scaled_hamiltonian(H_mpo, scale, center, I_mpo)
+    D_sp  = _site_space_dim(sites)
+    cut   = _kpm_cutoff(cutoff, product, D_sp, "get_bands"; default = 1e-10)
+    dcut  = _kpm_diag_cutoff(cut, product, D_sp)
+    mprod(A, B) = product === :zipup ? apply(A, B; cutoff = cut, maxdim = maxdim) :
+                                       _mpo_product(A, B; alg = product, cutoff = cut, maxdim)
 
     # ── KPM weight matrix  W[n, iω], normalisation, support mask ─────────────
     Nω    = length(ω_vals)
@@ -409,7 +419,7 @@ function get_bands(H_mpo::MPO, scale::Real, center::Real, sites,
                     proj_sl == 1       ? [mask_A]          : [mask_B]
             sl_mpas = MPO[]
             for (T, _) in after_sl_aux, mask in masks
-                push!(sl_mpas, apply(apply(mask, T; cutoff=cutoff, maxdim=maxdim), mask; cutoff=cutoff, maxdim=maxdim))
+                push!(sl_mpas, mprod(mprod(mask, T), mask))
             end
         else
             sl_mpas = (T for (T, _) in after_sl_aux)
@@ -425,7 +435,7 @@ function get_bands(H_mpo::MPO, scale::Real, center::Real, sites,
             end
             Fplus, Fminus = qft_mpos[]
             Tn_k  = _bands_qft_conj(T, Fplus, Fminus; tol=tol, maxdim=maxdim)
-            A_mps = ITensorMPS.truncate!(extract_diagonal_to_mps(Tn_k); cutoff=cutoff)
+            A_mps = ITensorMPS.truncate!(extract_diagonal_to_mps(Tn_k); cutoff=dcut)
             for (ik, xs) in enumerate(k_groups)
                 s = sum(_eval_diag_mps(A_mps, _bands_readout_index(x, D, Lx, L_pos - Lx))
                         for x in xs) / length(xs)
@@ -439,9 +449,9 @@ function get_bands(H_mpo::MPO, scale::Real, center::Real, sites,
     # ── Chebyshev recurrence  T_0 = I,  T_1 = H̃,  T_n = 2H̃T_{n-1} − T_{n-2}
     # The recurrence runs on the full MPO space (L+1 sites when spin_proj=true).
     # Projection happens inside accumulate_Tn! so T_n itself is never modified.
-    chebyshev_foreach(Ham_n, I_mpo, Ncheb; T1=Ham_n, maxdim=maxdim, cutoff=cutoff,
+    chebyshev_foreach(Ham_n, I_mpo, Ncheb; T1=Ham_n, maxdim=maxdim, cutoff=cut,
                       apply_trunc=(:cutoff,), add_trunc=(:maxdim,),
-                      post_trunc=(:cutoff,)) do n, Tn
+                      post_trunc=(:cutoff,), product) do n, Tn
         k = n + 1
         accumulate_Tn!(Ak_w, Tn, k)
         printinfo && k >= 3 && (k % 10 == 0 || k == Ncheb) &&
@@ -516,7 +526,7 @@ record per flag it enables).
 
 The k-point sampling and truncation keywords (`k_groups_override`, `xmin`, `xmax`,
 `num_x`, `num_avg`, `ymin`, `ymax`, `num_y`, `kernel`, `lambda`, `tol`, `maxdim`,
-`cutoff`, `printinfo`) are those of the low-level method, with the same defaults
+`cutoff`, `product`, `printinfo`) are those of the low-level method, with the same defaults
 except `num_x`, which defaults to 60. In 1D (without `kpath`) that default is
 clamped to the number of momenta in `[xmin, xmax]`, so a chain with fewer than
 60 momenta (L < 6) samples every one of them; an explicit `num_x` is used as
@@ -589,7 +599,8 @@ function get_bands(H::TBHamiltonian, Ncheb::Int, D::Int, ω_phys_vals;
                           lambda::Real    = 4.0,
                           tol::Real       = 1e-9,
                           maxdim::Int     = 100,
-                          cutoff::Real    = 1e-10,
+                          cutoff          = nothing,
+                          product::Symbol = :zipup,
                           printinfo::Bool = false)
 
     if _in_layout(H)
@@ -616,7 +627,7 @@ function get_bands(H::TBHamiltonian, Ncheb::Int, D::Int, ω_phys_vals;
         kplan = _layout_k_groups(H; num_x = _bands_num_x(num_x, D, H.L, xmin, xmax, kpath),
                                  num_y, num_avg, xmin, xmax, ymin, ymax, k_groups_override)
         Ak_l = _layout_get_bands(H, Ncheb, ω_l; aux = aux_l, k_groups = kplan.k_groups,
-                                 kernel, lambda, tol, maxdim, cutoff, printinfo)
+                                 kernel, lambda, tol, maxdim, cutoff, product, printinfo)
         return isnothing(ticks_l) ? Ak_l : (Ak = Ak_l, ticks = ticks_l, labels = labels_l)
     end
     _require_binary_position_space(H, "get_bands")
@@ -666,6 +677,7 @@ function get_bands(H::TBHamiltonian, Ncheb::Int, D::Int, ω_phys_vals;
                             ymin = ymin, ymax = ymax, num_y = num_y,
                             kernel = kernel, lambda = lambda,
                             tol = tol, maxdim = maxdim, cutoff = cutoff,
+                            product = product,
                             printinfo = printinfo,
                             Lx = Lx_t)
 

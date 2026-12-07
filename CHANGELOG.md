@@ -291,6 +291,36 @@ bonds small, and the auxiliary factors live in a register. This is a breaking re
   `0.3/N`. The twisted builders pass their `cutoff` to it when it is tighter (see
   **Changed results**).
 
+- **A `product` keyword for the operator Chebyshev recursions** (`KPM_Tn`,
+  `get_ldos_spatial(mode = :mpo)`, `get_bands`, `get_qpi`, `get_dos_trace`, `KPM_Tn_gpu`,
+  `get_ldos_spatial_gpu`, `get_bands_gpu`), with `_mpo_product` (`core/MPOTools.jl` §8).
+  - **Why:** ITensorMPS's zip-up `apply(H̃, T_n)` truncates in a non-orthonormal basis, so
+    its cutoff acts relative to about N·‖H̃T_n‖² and the boundary of a large system is
+    lost at any practical cutoff or bond dimension. `KPM_Tn(H, 6; cutoff = 1e-8)` on an open
+    2^20 chain was off by 0.41 at the end sites (the chain looked periodic), and a 2^12 × 2^12
+    square lattice by 0.1–0.2 at its edges and corners.
+  - **The choices:**
+    - `:zipup` (default here) is the 0.2 step, bit for bit;
+    - `:densitymatrix` truncates in the true metric, at about the zip-up's time per step,
+      followed by an exact sum and one `truncate!`;
+    - `:exact` multiplies exactly, then truncates once;
+    - `:wide` is a zip-up loosened to `cutoff/D` and `4·maxdim`, then one `truncate!`. It is
+      meant for the GPU, where the density-matrix environments do not fit.
+  - **Measured:** with `:densitymatrix` both systems above are exact to below 1e-6. On a
+    2^12 × 2^12 Chern insulator over 48 orders the edge-block moments are off by 3.7e-6
+    (binary) and 2.5e-6 (anti-mirror), against 3.4e-3 to 1.7e-2 for the GPU policy's zip-up
+    at χ 150–600; the exact edge contrast is 1.3e-2.
+  - **Cutoffs:**
+    - `cutoff = nothing` is the 0.2 value with `:zipup` (`1e-8`, `1e-10` for the bands);
+    - with the other products it is `min(that, 1e-4/D)`, D the dimension of the site
+      space, and the diagonals (LDOS maps, bands, QPI) are read out at the term-sum rule;
+    - an explicit value is used as given, with a warning above `1e-2/D`.
+  - The non-Hermitian MPO–MPO recursions keep the zip-up for now. Test
+    `test/bugfix_kpm_product.jl`.
+- **`get_ldos_spatial_gpu` warns when a 32-bit `type` meets more than 2^12 states**: single
+  precision does not resolve the boundary of such a system (in Float32 the zip-up lost the ends
+  of a chain from 2^12 sites). The type is used as given.
+
 ### Changed
 
 - **The builders' default site layout is `:auto`** (`TensorBinding._DEFAULT_LAYOUT[]`, was
