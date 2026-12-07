@@ -290,7 +290,6 @@ bonds small, and the auxiliary factors live in a register. This is a breaking re
   accurate before it and 2e-3 after it. A given value is used as given and warns above
   `0.3/N`. The twisted builders pass their `cutoff` to it when it is tighter (see
   **Changed results**).
-
 - **A `product` keyword for the operator Chebyshev recursions** (`KPM_Tn`,
   `get_ldos_spatial(mode = :mpo)`, `get_bands`, `get_qpi`, `get_dos_trace`, `KPM_Tn_gpu`,
   `get_ldos_spatial_gpu`, `get_bands_gpu`), with `_mpo_product` (`core/MPOTools.jl` §8).
@@ -323,6 +322,15 @@ bonds small, and the auxiliary factors live in a register. This is a breaking re
 
 ### Changed
 
+- **The SCF profile readouts take `cutoff = nothing`, and the SCF loops a `readout_cutoff`**
+  (`swave_anomalous_profile`, `swave_normal_profiles`, `pwave_equalspin_anomalous_profiles`;
+  `scf_swave_superconducting`, `scf_swave_hubbard`, `scf_pwave_equalspin`).
+  - `nothing` is the term-sum rule of the position register, which the readouts already
+    used at their default since the readout fix below.
+  - A value you set is now used as given, with a warning above `0.3/D`. Before, the
+    readouts tightened it to the rule without saying so.
+  - The loops' `cutoff` no longer reaches the readouts; `readout_cutoff` (default `nothing`)
+    does. No result changes at the defaults.
 - **The builders' default site layout is `:auto`** (`TensorBinding._DEFAULT_LAYOUT[]`, was
   the binary order): what changes for a script is under **Upgrading from 0.2**, the numbers
   that move under **Changed results**. Test `test/layout_default.jl`; `runtests.jl` checks
@@ -837,7 +845,6 @@ Each old spelling warns once per name and session (a `@warn`; under
     - regenerated with `--only`.
   - Test `test/bugfix_scf_readouts.jl` (L = 28, both orders). Measurement scripts in the
     untracked `examples/nontracked/layout_api/release_030/step2/`.
-
 - **The Chebyshev argument H̃ = (H − center)/scale keeps H and the centre exactly**
   (`_scaled_hamiltonian`: every KPM solver, CPU and GPU, the exciton KPM and the QFT exciton
   spectra included).

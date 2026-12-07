@@ -380,15 +380,19 @@ function _bdg_from_pairing(H0::TBHamiltonian, delta_mps::MPS;
 end
 
 """
-    swave_anomalous_profile(density_mpo, Hbdg; maxdim=100, cutoff=1e-8) -> MPS
+    swave_anomalous_profile(density_mpo, Hbdg; maxdim=100, cutoff=nothing) -> MPS
 
 Extract the local singlet anomalous profile from a spinful s-wave BdG density
 matrix. The returned MPS is the diagonal of the Nambu particle-hole block
 projected onto the spin-singlet tensor `(i sigma_y)`.
+
+`cutoff = nothing` (0.3) truncates at the term-sum rule of the position register,
+`max(1e-12/D, 1e-26)` (core/MPOTools.jl §7); a value you set is used as given, with a
+warning above `0.3/D`, where it can drop a single site or bond.
 """
 function swave_anomalous_profile(density_mpo::MPO, Hbdg::TBHamiltonian;
                                      maxdim::Int=100,
-                                     cutoff::Real=1e-8)
+                                     cutoff=nothing)
     !has_aux(Hbdg, :nambu) && error("swave_anomalous_profile requires a BdG Hamiltonian.")
     !has_aux(Hbdg, :spin) && error("swave_anomalous_profile requires a spinful BdG Hamiltonian.")
     _in_layout(Hbdg) && return _layout_swave_anomalous(density_mpo, Hbdg; maxdim, cutoff)
@@ -398,23 +402,27 @@ function swave_anomalous_profile(density_mpo::MPO, Hbdg::TBHamiltonian;
     f_du = _project_aux_block(ph, _aux_index(Hbdg, :spin), 2, 1; tag="Spin")
     # an exact sum, truncated once at the readout cutoff (see _readout_cutoff)
     singlet = _sum_terms(0.5 * f_ud, -0.5 * f_du; maxdim,
-                         cutoff = _readout_cutoff(cutoff, Hbdg.sites[3:end]))
+                         cutoff = _readout_cutoff(cutoff, Hbdg.sites[3:end], "swave_anomalous_profile"))
     return extract_diagonal_to_mps(singlet)
 end
 
 """
     swave_normal_profiles(density_mpo, Hbdg; mode=:particle,
-                               maxdim=100, cutoff=1e-8)
+                               maxdim=100, cutoff=nothing)
         -> (rho_up, rho_dn)
 
 Extract spin-resolved local normal densities from a spinful BdG density
 matrix. `mode=:particle` uses the particle-particle block directly;
 `mode=:hole_complement` uses `1 - diag(hole-hole block)`.
+
+`cutoff = nothing` (0.3) truncates at the term-sum rule of the position register,
+`max(1e-12/D, 1e-26)` (core/MPOTools.jl §7); a value you set is used as given, with a
+warning above `0.3/D`, where it can drop a single site or bond.
 """
 function swave_normal_profiles(density_mpo::MPO, Hbdg::TBHamiltonian;
                                    mode::Symbol=:particle,
                                    maxdim::Int=100,
-                                   cutoff::Real=1e-8)
+                                   cutoff=nothing)
     !has_aux(Hbdg, :nambu) && error("swave_normal_profiles requires a BdG Hamiltonian.")
     !has_aux(Hbdg, :spin) && error("swave_normal_profiles requires a spinful BdG Hamiltonian.")
     _in_layout(Hbdg) && return _layout_swave_normal(density_mpo, Hbdg; mode, maxdim, cutoff)
@@ -431,7 +439,7 @@ function swave_normal_profiles(density_mpo::MPO, Hbdg::TBHamiltonian;
 
     rho_up_mpo = _project_aux_block(block, _aux_index(Hbdg, :spin), 1, 1; tag="Spin")
     rho_dn_mpo = _project_aux_block(block, _aux_index(Hbdg, :spin), 2, 2; tag="Spin")
-    rc = _readout_cutoff(cutoff, Hbdg.sites[3:end])     # see _readout_cutoff
+    rc = _readout_cutoff(cutoff, Hbdg.sites[3:end], "swave_normal_profiles")     # see _readout_cutoff
     ITensorMPS.truncate!(rho_up_mpo; maxdim=maxdim, cutoff=rc)
     ITensorMPS.truncate!(rho_dn_mpo; maxdim=maxdim, cutoff=rc)
     return density_profile_from_dm(rho_up_mpo, Hbdg.sites[3:end]; mode=rho_mode),
@@ -506,43 +514,43 @@ function _triplet_equalspin_bdg(H0::TBHamiltonian, delta_up::MPS, delta_dn::MPS;
 end
 
 # The readouts of a BdG density matrix (0.3): the block products are exact and every
-# truncation runs at the tighter of the solver's cutoff and the rule of the term sums on the
-# position register (core/MPOTools.jl §7). Up to 0.2 they used the zip-up `apply`, which
+# truncation runs at the readout cutoff: `nothing` is the rule of the term sums on the
+# position register (core/MPOTools.jl §7), a value set by the caller is used as given, with a
+# warning above 0.3/D (_term_cutoff). Up to 0.2 they used the zip-up `apply`, which
 # truncates each new bond in the product basis of the two factors' right blocks, not an
 # orthonormal one: a single bond's pairing is weighed down by up to the right block's
 # dimension, so it was dropped at cutoffs ~1/N² (a 0.1 bump on the middle bond of a 0.2
 # profile: lost from L = 20 at 1e-8, from L = 24 at 1e-14, kept there only at 1e-16). They also
 # truncated at the solver's relative cutoff, which drops one site's feature once its weight
 # ~1/N falls below it (the s-wave singlet bump, from L = 24 at 1e-8).
-_readout_cutoff(cutoff::Real, sites) = min(cutoff, _sum_cutoff(_site_space_dim(collect(sites))))
-
-# A·B contracted exactly (no zip-up), then one truncate! (canonical SVD) at `cutoff`/`maxdim`.
-function _exact_product(A::MPO, B::MPO; maxdim, cutoff::Real)
-    P = apply(A, B; alg = "naive", truncate = false)
-    ITensorMPS.truncate!(P; maxdim, cutoff)
-    return P
-end
+_readout_cutoff(cutoff, sites, fname::AbstractString) =
+    _term_cutoff(cutoff, _site_space_dim(collect(sites)), fname; keyword = "cutoff")
 
 function _pwave_bond_profile(anom_mpo::MPO, sites, distance::Integer;
                                  maxdim::Int=100,
-                                 cutoff::Real=1e-8)
+                                 cutoff=nothing)
     K_fwd = shift_mpo(sites, distance; cyclic=false)
-    bond_diag = _exact_product(anom_mpo, K_fwd; maxdim, cutoff = _readout_cutoff(cutoff, sites))
+    bond_diag = _mpo_product(anom_mpo, K_fwd; alg = :exact, maxdim,
+                             cutoff = _readout_cutoff(cutoff, sites, "pwave_equalspin_anomalous_profiles"))
     return extract_diagonal_to_mps(bond_diag)
 end
 
 """
     pwave_equalspin_anomalous_profiles(density_mpo, Hbdg; distance=1,
-                                       maxdim=100, cutoff=1e-8) -> (F_up, F_dn)
+                                       maxdim=100, cutoff=nothing) -> (F_up, F_dn)
 
 Extract nearest-neighbor equal-spin triplet anomalous bond profiles from a
 spinful BdG density matrix. The profile value at `i` corresponds to the bond
 `(i, i + distance)` in the same non-cyclic convention as `build_shift_mpo`.
+
+`cutoff = nothing` (0.3) truncates at the term-sum rule of the position register,
+`max(1e-12/D, 1e-26)` (core/MPOTools.jl §7); a value you set is used as given, with a
+warning above `0.3/D`, where it can drop a single site or bond.
 """
 function pwave_equalspin_anomalous_profiles(density_mpo::MPO, Hbdg::TBHamiltonian;
                                                 distance=1,      # (dx, dy) in the anti-mirror layout
                                                 maxdim::Int=100,
-                                                cutoff::Real=1e-8)
+                                                cutoff=nothing)
     !has_aux(Hbdg, :nambu) && error("pwave_equalspin_anomalous_profiles requires a BdG Hamiltonian.")
     !has_aux(Hbdg, :spin) && error("pwave_equalspin_anomalous_profiles requires a spinful BdG Hamiltonian.")
     _in_layout(Hbdg) &&
@@ -862,6 +870,10 @@ profiles (updated only with `include_hartree=true`, otherwise the initial seeds)
 Hartree MPOs (`nothing` unless `include_hartree=true`), the last BdG density matrix and
 BdG `TBHamiltonian` (`nothing` when no iteration ran), and one `(; iter, rms_error, rms_delta, rms_up,
 rms_dn, maxlinkdim_H, maxlinkdim_density, maxlinkdim_delta)` per iteration.
+
+`readout_cutoff` (0.3) is the `cutoff` of the profile readouts: `nothing` (default) is the
+term-sum rule of the position register, a value you set is used as given (with a warning
+above `0.3/D`). The solver's `cutoff` does not reach the readouts.
 """
 function scf_swave_superconducting(H0::TBHamiltonian, g::Number;
                                    initial_delta = 0.1,
@@ -883,6 +895,7 @@ function scf_swave_superconducting(H0::TBHamiltonian, g::Number;
                                    mix::Real = 0.4,
                                    maxdim::Int = 100,
                                    cutoff::Real = 1e-8,
+                                   readout_cutoff = nothing,
                                    purif_maxiter::Int = 40,
                                    purif_tol::Real = 1e-6,
                                    verbose::Bool = true)
@@ -941,7 +954,7 @@ function scf_swave_superconducting(H0::TBHamiltonian, g::Number;
                                   verbose=false)
         anomalous_mps = swave_anomalous_profile(density_mpo, Hbdg;
                                                     maxdim=maxdim,
-                                                    cutoff=cutoff)
+                                                    cutoff=readout_cutoff)
         delta_new = (pairing_sign * g) * anomalous_mps
         err_delta = rms_error(delta_new, delta)
 
@@ -951,7 +964,7 @@ function scf_swave_superconducting(H0::TBHamiltonian, g::Number;
             rho_up_new, rho_dn_new = swave_normal_profiles(density_mpo, Hbdg;
                                                                mode=normal_density_mode,
                                                                maxdim=maxdim,
-                                                               cutoff=cutoff)
+                                                               cutoff=readout_cutoff)
             err_up = rms_error(rho_up_new, rho_up)
             err_dn = rms_error(rho_dn_new, rho_dn)
         end
@@ -1057,6 +1070,10 @@ anomalous_up_mps, anomalous_dn_mps, density_mpo, ham, history)`: the mixed equal
 gap profiles and the last anomalous profiles (MPS), the last BdG density matrix and BdG
 `TBHamiltonian` (`nothing` when no iteration ran), and one `(; iter, rms_error, rms_up, rms_dn, maxlinkdim_H,
 maxlinkdim_density, maxlinkdim_delta_up, maxlinkdim_delta_dn)` per iteration.
+
+`readout_cutoff` (0.3) is the `cutoff` of the profile readouts: `nothing` (default) is the
+term-sum rule of the position register, a value you set is used as given (with a warning
+above `0.3/D`). The solver's `cutoff` does not reach the readouts.
 """
 function scf_pwave_equalspin(H0::TBHamiltonian, V::Number;
                              initial_up = 0.1,
@@ -1074,6 +1091,7 @@ function scf_pwave_equalspin(H0::TBHamiltonian, V::Number;
                              mix::Real = 0.4,
                              maxdim::Int = 100,
                              cutoff::Real = 1e-8,
+                             readout_cutoff = nothing,
                              purif_maxiter::Int = 40,
                              purif_tol::Real = 1e-6,
                              verbose::Bool = true)
@@ -1136,7 +1154,7 @@ function scf_pwave_equalspin(H0::TBHamiltonian, V::Number;
         F_up, F_dn = pwave_equalspin_anomalous_profiles(density_mpo, Hbdg;
                                                             distance=distance,
                                                             maxdim=maxdim,
-                                                            cutoff=cutoff)
+                                                            cutoff=readout_cutoff)
         delta_up_new = (pairing_sign * V) * F_up
         delta_dn_new = (pairing_sign * V) * F_dn
         err_up = rms_error(delta_up_new, delta_up)
@@ -1372,12 +1390,13 @@ function _layout_triplet_bdg(H0::TBHamiltonian, delta_up::MPS, delta_dn::MPS, d;
 end
 
 # The equal-spin anomalous bond profiles F_s(i) = ⟨i|F_ss|i + d⟩ of a layout BdG density.
-function _layout_pwave_profiles(ρ::MPO, Hbdg::TBHamiltonian, d; maxdim::Int, cutoff::Real)
+function _layout_pwave_profiles(ρ::MPO, Hbdg::TBHamiltonian, d; maxdim::Int, cutoff)
     S = axis_shift_mpo(Hbdg, d...; boundary = :open)
     prof(s) = begin
         F = aux_block(ρ, Hbdg, :nambu => (1, 2), :spin => (s, s))
         # exact product, one truncation at the readout cutoff (see _readout_cutoff)
-        B = _exact_product(F, S; maxdim, cutoff = _readout_cutoff(cutoff, _chain_sites(F)))
+        B = _mpo_product(F, S; alg = :exact, maxdim,
+                         cutoff = _readout_cutoff(cutoff, _chain_sites(F), "pwave_equalspin_anomalous_profiles"))
         extract_diagonal_to_mps(B)
     end
     return prof(1), prof(2)
@@ -1386,23 +1405,23 @@ end
 # The singlet anomalous profile and the spin-resolved normal densities of a BdG density
 # matrix in the layout: the register blocks of swave_anomalous_profile and
 # swave_normal_profiles, on the register of the spin block.
-function _layout_swave_anomalous(ρ::MPO, Hbdg::TBHamiltonian; maxdim::Int, cutoff::Real)
+function _layout_swave_anomalous(ρ::MPO, Hbdg::TBHamiltonian; maxdim::Int, cutoff)
     f_ud = aux_block(ρ, Hbdg, :nambu => (1, 2), :spin => (1, 2))
     f_du = aux_block(ρ, Hbdg, :nambu => (1, 2), :spin => (2, 1))
     # an exact sum, truncated once at the readout cutoff (see _readout_cutoff)
     singlet = _sum_terms(0.5 * f_ud, -0.5 * f_du; maxdim,
-                         cutoff = _readout_cutoff(cutoff, _chain_sites(f_ud)))
+                         cutoff = _readout_cutoff(cutoff, _chain_sites(f_ud), "swave_anomalous_profile"))
     return extract_diagonal_to_mps(singlet)
 end
 
 function _layout_swave_normal(ρ::MPO, Hbdg::TBHamiltonian; mode::Symbol, maxdim::Int,
-                              cutoff::Real)
+                              cutoff)
     a, rho_mode = mode === :particle ? (1, :direct) :
                   mode === :hole_complement ? (2, :complement) :
                   error("Unsupported s-wave normal density mode :$mode. Use :particle or :hole_complement.")
     up = aux_block(ρ, Hbdg, :nambu => (a, a), :spin => (1, 1))
     dn = aux_block(ρ, Hbdg, :nambu => (a, a), :spin => (2, 2))
-    rc = _readout_cutoff(cutoff, _chain_sites(up))      # see _readout_cutoff
+    rc = _readout_cutoff(cutoff, _chain_sites(up), "swave_normal_profiles")      # see _readout_cutoff
     ITensorMPS.truncate!(up; maxdim, cutoff = rc)
     ITensorMPS.truncate!(dn; maxdim, cutoff = rc)
     return density_profile_from_dm(up, _chain_sites(up); mode = rho_mode),
