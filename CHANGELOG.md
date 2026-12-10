@@ -106,6 +106,8 @@ bonds small, and the auxiliary factors live in a register. This is a breaking re
     residual is above 30√cutoff, and every time when the residual is above 1e-2 or not
     finite. At the defaults (`tol = 1e-5`, `cutoff = 1e-8`) most runs end quietly at a
     floor of about 1e-4.
+  - The purifications take `cutoff = nothing` by default: `1e-8`, as before, with the
+    default product (see **Added**, `product`).
 - **The 0.1 names are gone** (see **Removed**).
 
 ### Added
@@ -345,6 +347,36 @@ bonds small, and the auxiliary factors live in a register. This is a breaking re
     - an explicit value is used as given, with a warning above `1e-2/D`.
   - The non-Hermitian MPO–MPO recursions keep the zip-up for now. Test
     `test/bugfix_kpm_product.jl`.
+- **A `product` keyword for the purifications** (`mcweeny_purify`, `sp2_purify`,
+  `get_density`, `sign_mpo`, `get_ldos_drho`, `get_dos_drho`; default `:zipup`, the 0.2
+  loop with the stop rule of **Changed results**).
+  - **Why:** the zip-up `apply(ρ, ρ)` truncates in a non-orthonormal basis, and the update
+    3ρ − 2ρ² is summed with the density-matrix `+` at the cutoff. At the default cutoff the
+    0.2 loop lost the ends of a gapped 2^12-site chain (6e-2 at the end site) and, by the
+    `+`, the bonds across its middle from 2^16 sites (9e-2); on a 32 × 32 Chern insulator at
+    a saturated `maxdim` its distance to the exact projector grew to 0.66 over 30
+    iterations. Purification does not repair such an error: it removes the diagonal blocks
+    of an error and carries a rotation of the occupied subspace unchanged (review of the P·P
+    products, 7 Dec 2026).
+  - **The choices:** `:densitymatrix`, `:exact` and `:wide` (`_mpo_product`) truncate each
+    product once in the true metric; the sums are exact, the residual is read off the exact
+    difference, and `cutoff = nothing` is `min(1e-8, 1e-4/D)`, D the dimension of the site
+    space. A value you set is used as given, with a warning above `1e-2/D`. The `:kpm`
+    density of `get_density` takes `:zipup` only (build its Chebyshev list with
+    `KPM_Tn(H, N; product)`).
+  - **Measured:** with `:densitymatrix` the ends of the 2^12 chain are off by 7e-6, the
+    middle bond of a 2^16 chain by 1e-7, and the chain is kept up to 2^24 sites; the
+    32 × 32 distance stays at 4e-2 (the best rank-48 projector: 9e-3), for 10–30× the time.
+    Its environments hold up to 4χ⁴ numbers per bond in the update product (~0.3 GB at
+    χ = 48 in ComplexF64, 1 GB at χ = 64; it warns above half the free memory): χ ≈ 50–64
+    in 2D. At χ in the hundreds no true-metric product fits; the zip-up with the stop rule
+    is what runs there, and the boundary of the projector (edges, domain walls) is not
+    reliable.
+  - **What keeps the zip-up:** the SCF loops, the RPA bubbles, the markers and the GPU
+    purifications. A projector computed first with `get_density(H; product)` is reused from
+    the density cache by the markers and by the RPA bubbles at the same method and level;
+    the SCF loops recompute theirs at every iteration.
+  - Test `test/bugfix_purification_product.jl`.
 - **`get_ldos_spatial_gpu` warns when a 32-bit `type` meets more than 2^12 states**: single
   precision does not resolve the boundary of such a system (in Float32 the zip-up lost the ends
   of a chain from 2^12 sites). The type is used as given.

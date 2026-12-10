@@ -211,6 +211,7 @@ include("bugfix_kpm_shift.jl")              # the exact shift of the Chebyshev a
 include("bugfix_kpm_product.jl")            # the true-metric KPM product, opt-in (0.3)
 include("bugfix_purification_guess.jl")     # the exact initial guess of the purifications (0.3)
 include("bugfix_mcweeny_stop.jl")           # McWeeny stops at its truncation floor (0.3)
+include("bugfix_purification_product.jl")   # the opt-in product of the purifications (0.3)
 
 # The lattice builders as exact carry automata (src/lattice/automata.jl).
 _binary_include("automata.jl")
