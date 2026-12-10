@@ -938,6 +938,40 @@ Each old spelling warns once per name and session (a `@warn`; under
   - **Not moved:** the GPU golden cases, which compare with their CPU counterparts and are
     run on the device; qft, rpa and nh.
   - Test `test/bugfix_kpm_product.jl` (the default call keeps the ends of a 2^20 chain).
+- **The initial guess of the purifications is an exact sum** (`purification_initial_guess`,
+  `mcweeny_purify(H)`, `sp2_purify(H)`, `get_density`, `sign_mpo`, `get_ldos_drho`,
+  `get_dos_drho`, the GPU purifications, and every caller that purifies: the SCF loops, the
+  RPA bubbles at `P_method = :purification`, the markers at `method = :mcweeny` or `:sp2`).
+  - **Why:** up to 0.2 ρ₀ = (I − (H − center − ϵF)/scale)/2 was the density-matrix `+` at the
+    purification's cutoff, truncated again at it. On a chain from 2^24 sites it lost the bond
+    across the middle at `1e-8` (0.000 instead of −0.2 at 2^28), and the purification started
+    from a chain cut in two (review of the P·P products, 7 Dec 2026).
+  - **Now** it is a term sum, truncated once at the rule of the site space above the
+    resolution of H's element type (`_kpm_shift_cutoff`, as for the shift of the KPM
+    argument), with `maxdim` as a cap. The guess's `cutoff` keyword is accepted and no longer
+    used.
+  - **Golden data** (both data sets unless noted):
+    - scftopo `purification/mcweeny_mpo_defaults`, `purification/sign_mpo`,
+      `topology/_get_projector/mcweeny`, `topology/get_W/mcweeny_explicit_xfunc`,
+      `topology/get_W/mcweeny_l_Lambda`, `topology/get_W/trivial_mcweeny_flat`,
+      `topology/get_C_op_MPO_from_P/plain_quenched`, `…/plain_flat`, `…/pk_mpo`,
+      `topology/get_C/hofstadter_mcweeny`, `…/hofstadter_sp2_flat`,
+      `…/hofstadter_mcweeny_sequential_Lambda`, `…/hofstadter_auto_geometry_staggered`,
+      `topology/valley/C_K`, `…/C_K_prime_nosign_flat`, `topology/pump/thouless_pump`,
+      `…/get_thouless_pump`, `scf/swave_profiles`, `scf/get_scf/cdw_local_mcweeny_complement`,
+      `scf/scf_meanfield/fock_builder`, `scf/get_scf/magnetic_spinless_mcweeny`,
+      `scf/get_scf/swave_hole_complement_mu_seed`, `scf/get_scf/pwave_eta_initial_dn`, and
+      in the binary set `scf/get_scf/swave_hubbard` and
+      `scf/scf_swave_superconducting/pairing_only_sp2`;
+    - rpa `density_mcweeny`, `density_mcweeny_ef03`, `bubble_cplx_mcweeny`,
+      `haydock_bubble_cplx_pair_mcweeny_verbose`, `haydock_bubble_chain2_defaults`,
+      `cheb2d_mpo_pair_mcweeny_verbose`, and in the `:auto` set
+      `magnon_wynn_spin2_z_defaults`.
+  - **How much they moved:** by 1e-12 to 4e-8; `topology/valley/C_K` by 4e-7 (binary),
+    `topology/get_W/trivial_mcweeny_flat` by 1.7e-6 and
+    `scf/get_scf/cdw_local_mcweeny_complement` by 2.6e-6.
+  - **Not moved:** the GPU golden cases (within their single-precision tolerance).
+  - Test `test/bugfix_purification_guess.jl`.
 
 ### Fixed
 

@@ -23,6 +23,8 @@
 # Both functions accept `cutoff` and `maxdim` to control truncation
 # at each MPO-MPO multiplication step.
 #
+# 0.3: the initial guess is an exact term sum (purification_initial_guess).
+#
 # Entry points: get_density, mcweeny_purify, sp2_purify, purification_initial_guess,
 #   sign_mpo, get_ldos_drho, get_dos_drho. The dispatcher behind get_density,
 #   _density_matrix, also computes the density matrices of the RPA bubbles
@@ -323,8 +325,8 @@ end
 # ============================================================
 
 """
-    purification_initial_guess(H_mpo, scale, sites; maxdim=40, cutoff=1e-8) -> MPO
-    purification_initial_guess(H::TBHamiltonian; ϵF=0.0, maxdim=40, cutoff=1e-8) -> MPO
+    purification_initial_guess(H_mpo, scale, sites; maxdim=40, cutoff=nothing) -> MPO
+    purification_initial_guess(H::TBHamiltonian; ϵF=0.0, maxdim=40, cutoff=nothing) -> MPO
 
 Construct the simplest valid initial guess for purification:
 
@@ -336,33 +338,39 @@ the required input range for both `mcweeny_purify` and `sp2_purify`.
 The `TBHamiltonian` overload calls `_ensure_scale!` automatically and
 accounts for a non-zero spectral center; `ϵF` shifts the level of the guess,
 ρ₀ = (I − (H − (center + ϵF)·I)/scale) / 2.
+
+The sum is exact, as a term sum (a direct sum, then one `truncate!` at the term-sum rule
+of the site space, `maxdim` as a cap; core/MPOTools.jl §7), so ρ₀ holds H as built.
+`cutoff` is accepted and not used (0.3). Up to 0.2 the guess was the density-matrix `+`
+truncated at the purification's cutoff, which dropped the bond across the middle of a
+chain from 2^24 sites at `1e-8` (review of 7 Dec 2026).
 """
-function purification_initial_guess(H_mpo::MPO, scale::Float64, sites; maxdim::Int= 40,
-                                    cutoff::Float64 = 1e-8)
-    Id  = MPO(sites, "Id")
-    ρ0  = +(0.5 * Id, (-0.5 / scale) * H_mpo; cutoff)
-    ITensorMPS.truncate!(ρ0; maxdim=maxdim, cutoff)
-    return ρ0
+function purification_initial_guess(H_mpo::MPO, scale::Real, sites; maxdim::Int= 40,
+                                    cutoff = nothing)
+    return _linear_density_guess(H_mpo, MPO(sites, "Id"); ϵF=0.0, center=0.0,
+                                 scale=scale, maxdim=maxdim)
 end
 
 function purification_initial_guess(H::TBHamiltonian; ϵF::Real=0.0,
-                                    maxdim::Int=40, cutoff::Float64=1e-8)
+                                    maxdim::Int=40, cutoff = nothing)
     _require_all_cells(H, "purification_initial_guess")
     _ensure_scale!(H)
     return _linear_density_guess(H.mpo, MPO(H.sites, "Id"); ϵF=ϵF, center=H.center,
-                                 scale=H.scale, maxdim=maxdim, cutoff=cutoff)
+                                 scale=H.scale, maxdim=maxdim)
 end
 
-# ρ₀ = (1/2 + (ϵF + center)/(2 scale))·Id − H/(2 scale), summed with `cutoff` and
-# truncated with `maxdim` and `cutoff`: the guess of the TBHamiltonian method above,
-# also formed from GPU MPOs by _purification_initial_guess_gpu (gpu/purification.jl).
+# ρ₀ = (1/2 + (ϵF + center)/(2 scale))·Id − H/(2 scale), an exact term sum truncated once
+# at `_kpm_shift_cutoff(D, T)` (the term-sum rule above the resolution of the element type
+# T of H) with `maxdim` as a cap: the guess of the methods above, also formed from GPU MPOs
+# by _purification_initial_guess_gpu (gpu/purification.jl). `cutoff` is accepted and not
+# used (0.3; up to 0.2 the sum and the truncation ran at it).
 function _linear_density_guess(H_mpo::MPO, Id::MPO; ϵF::Real, center::Real, scale::Real,
-                               maxdim::Int, cutoff::Real)
+                               maxdim::Int, cutoff = nothing)
     coeff_I  = 0.5 + (ϵF + center) / (2 * scale)
     coeff_H  = -0.5 / scale
-    ρ0       = +(coeff_I * Id, coeff_H * H_mpo; cutoff)
-    ITensorMPS.truncate!(ρ0; maxdim=maxdim, cutoff)
-    return ρ0
+    D        = _site_space_dim(_mpo_ket_sites(H_mpo))
+    return _sum_terms(coeff_I * Id, coeff_H * H_mpo;
+                      cutoff = _kpm_shift_cutoff(D, eltype(H_mpo[1])), maxdim)
 end
 
 
@@ -386,7 +394,7 @@ function mcweeny_purify(H::TBHamiltonian;
                         tol::Float64    = 1e-5,
                         verbose::Bool   = false)
     _require_all_cells(H, "mcweeny_purify")
-    ρ0 = purification_initial_guess(H; ϵF=ϵF, maxdim=maxdim, cutoff=cutoff)
+    ρ0 = purification_initial_guess(H; ϵF=ϵF, maxdim=maxdim)
     ρ  = mcweeny_purify(ρ0; maxiters=maxiters, maxdim=maxdim, cutoff=cutoff,
                             tol=tol, verbose=verbose)
     return _store_density!(H, ρ, _density_key(:mcweeny; ϵF=ϵF))
@@ -411,7 +419,7 @@ function sp2_purify(H::TBHamiltonian;
                     tol::Float64    = 1e-5,
                     verbose::Bool   = false)
     _require_all_cells(H, "sp2_purify")
-    ρ0 = purification_initial_guess(H; maxdim=maxdim, cutoff=cutoff)
+    ρ0 = purification_initial_guess(H; maxdim=maxdim)
     ρ  = sp2_purify(ρ0, Nel; maxiters=maxiters, maxdim=maxdim, cutoff=cutoff,
                               tol=tol, verbose=verbose)
     return _store_density!(H, ρ, _density_key(:sp2; Nel=Nel))
@@ -579,6 +587,8 @@ correct when A has already been constructed with normalised eigenvalues (e.g.
 from `get_valley_operator` whose spectrum lies in (−1, +1)).
 
 The returned MPO has eigenvalues in {−1, +1}.
+
+The initial guesses are exact sums (as in `purification_initial_guess`, 0.3).
 """
 function sign_mpo(A::MPO, sites;
                   scale::Real     = 1.0,
@@ -588,13 +598,11 @@ function sign_mpo(A::MPO, sites;
                   tol::Float64    = 1e-5,
                   verbose::Bool   = false)
     Id = MPO(sites, "Id")
+    D  = _site_space_dim(_mpo_ket_sites(A))
 
-    # ρ₀± = (I ± A/scale) / 2
-    function guess(c)
-        ρ0 = 0.5 * +(Id, c * A; maxdim=maxdim, cutoff=cutoff)
-        ITensorMPS.truncate!(ρ0; maxdim=maxdim, cutoff=cutoff)
-        return ρ0
-    end
+    # ρ₀± = (I ± A/scale) / 2, summed exactly
+    guess(c) = 0.5 * _sum_terms(Id, c * A; cutoff = _kpm_shift_cutoff(D, eltype(A[1])),
+                                maxdim)
     ρ_p, ρ_m = _purified_pair(guess, 1.0 / scale, -1.0 / scale;
                               maxiters=maxiters, maxdim=maxdim, cutoff=cutoff,
                               tol=tol, verbose=verbose)
@@ -661,7 +669,7 @@ function get_ldos_drho(H::TBHamiltonian, ω::Real;
         error("get_ldos_drho: mode must be :mpo or :mps, got :$mode")
     _ensure_scale!(H)
 
-    guess(ϵ) = purification_initial_guess(H; ϵF=ϵ, maxdim=maxdim, cutoff=cutoff)
+    guess(ϵ) = purification_initial_guess(H; ϵF=ϵ, maxdim=maxdim)
     ρ_p, ρ_m = _purified_pair(guess, ω + dmu, ω - dmu;
                               maxiters=maxiters, maxdim=maxdim, cutoff=cutoff,
                               tol=tol, verbose=verbose)
@@ -704,7 +712,7 @@ function get_dos_drho(H::TBHamiltonian, ω::Real;
     _in_layout(H) || _require_binary_position_space(H, "get_dos_drho")
     _ensure_scale!(H)
 
-    guess(ϵ) = purification_initial_guess(H; ϵF=ϵ, maxdim=maxdim, cutoff=cutoff)
+    guess(ϵ) = purification_initial_guess(H; ϵF=ϵ, maxdim=maxdim)
     ρ_p, ρ_m = _purified_pair(guess, ω + dmu, ω - dmu;
                               maxiters=maxiters, maxdim=maxdim, cutoff=cutoff,
                               tol=tol, verbose=verbose)
