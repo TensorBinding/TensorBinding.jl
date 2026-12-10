@@ -383,6 +383,20 @@ bonds small, and the auxiliary factors live in a register. This is a breaking re
 
 ### Changed
 
+- **The Chern markers warn on the operator path; the docs name the column evaluation as the
+  route for local markers** (`get_C_op_MPO_from_P`, `chern_marker`, `valley_chern_marker`,
+  `chern_marker_gpu`; the section **Accuracy** of `get_C_op_MPO_from_P`).
+  - **Why:** the marker operator is assembled from up to 24 MPO × MPO zip-up products,
+    which neither `cutoff` nor `maxdim` controls. On a 16 × 16 Chern insulator, from the
+    exact P at `maxdim = 300`, the local marker was off by 3e-2 (quenched) and 0.2–0.3
+    (flat) at any cutoff; on a 32 × 32 lattice with a domain wall at `maxdim = 48` the bulk
+    marker came out 0.26 (binary order) and 0.47 (anti-mirror) instead of 0.99 (review of
+    the P·P products, 7 Dec 2026).
+  - **What to use:** `sequential = true` (quenched mode, on the CPU) evaluates the columns
+    of P on each basis state instead, and gave 1e-4 and 0.991 on the same systems.
+  - The operator path (the default `sequential = false`, and `quenched = false`) now warns
+    once per session; its values do not change.
+  - Test `test/bugfix_marker_operator_warning.jl`.
 - **The SCF profile readouts take `cutoff = nothing`, and the SCF loops a `readout_cutoff`**
   (`swave_anomalous_profile`, `swave_normal_profiles`, `pwave_equalspin_anomalous_profiles`;
   `scf_swave_superconducting`, `scf_swave_hubbard`, `scf_pwave_equalspin`).

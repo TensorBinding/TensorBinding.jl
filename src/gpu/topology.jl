@@ -33,7 +33,9 @@ Returns the same closure `C_at(uc::Int) -> ComplexF64` as `chern_marker`.
   purification loop runs there. For `method=:kpm` the whole projector is built
   on CPU (via `_get_projector`), then moved to GPU.
 - `chern_marker`'s `sequential` keyword is not accepted; the quenched marker is always
-  assembled from the C1–C4 MPOs.
+  assembled from the C1–C4 MPOs, the operator path, which `cutoff` and `maxdim` do not
+  control (see **Accuracy** in `get_C_op_MPO_from_P`; it warns once per session). For
+  local markers use the CPU `chern_marker(…; sequential = true)`.
 - The default `method` is `:mcweeny` (`chern_marker` defaults to `:kpm`), and
   `printinfo` prints progress.
 

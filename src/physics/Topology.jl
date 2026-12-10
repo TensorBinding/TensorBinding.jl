@@ -373,6 +373,19 @@ Position operators use xfunc/yfunc directly:
 
 Most accurate for OBC systems or bulk-averaged quantities (no per-site centring).
 
+# Accuracy
+
+The operator path (the quenched mode without `sequential`, and the flat mode) assembles the
+marker operator from up to 24 MPO × MPO products by ITensorMPS's zip-up (`apply`), which
+truncates in a non-orthonormal basis (core/MPOTools.jl §8): neither a smaller `cutoff` nor a
+larger `maxdim` brings it under control. On a 16 × 16 Chern insulator, from the exact P at
+`maxdim = 300`, the local marker was off by 3e-2 (quenched) and 0.2–0.3 (flat) at any cutoff; on
+a 32 × 32 lattice with a domain wall at `maxdim = 48` the bulk marker came out 0.26 (binary
+order) and 0.47 (anti-mirror) instead of 0.99 (review of 7 Dec 2026). `sequential = true`
+evaluates the columns of P on each basis state instead (MPO × MPS products) and gave 1e-4 and
+0.991 on the same systems: use it for local markers. The operator path warns once per
+session.
+
 In both modes the marker is divided by the unit-cell area `A_cell = |a₁ × a₂|`,
 with `a₁`, `a₂` the steps of `xfunc`/`yfunc` from unit cell 0 to unit cells 1 and
 `L_chain`.
@@ -394,7 +407,7 @@ traceless anti-Hermitian part gave the local markers imaginary parts of O(0.1)
 - `quenched`: `true` = 4-term sin/cos decomposition; `false` = flat operators
 - `sequential`: quenched mode only; `true` skips the C1–C4 MPO×MPO products and
   applies `P` and the position operators to each basis state inside the closure
-  (see `chern_marker`)
+  (see `chern_marker`): the controlled evaluation (see **Accuracy**)
 - `pk_mpo`  : optional MPO `PK` (e.g. a valley projector, see `valley_chern_marker`);
   when given, the marker is evaluated as `⟨α|PK C_op PK|α⟩`
 
@@ -455,6 +468,14 @@ it is up to 0.16i per unit cell. Up to v0.1.1 it was the imaginary part of every
 """
 _hermitian_diag(z::Number) = complex(real(z))
 
+# The once-per-session warning of the operator path (see **Accuracy** in
+# get_C_op_MPO_from_P): the quenched mode without `sequential`, and the flat mode.
+_warn_marker_operator_path() =
+    @warn "Chern marker: the marker operator is assembled from MPO × MPO zip-up products, " *
+          "whose truncation neither cutoff nor maxdim controls (local errors of 3e-2 to 0.3 " *
+          "on a 16 × 16 Chern insulator from the exact P); sequential = true (quenched mode, " *
+          "on the CPU) evaluates the columns of P instead." maxlog=1 _id=:chern_marker_operator_path
+
 """
     _chern_marker(P, L, sites, xfunc, yfunc; l, Λ, maxdim, cutoff, quenched,
                   sequential, pk_mpo, to_device=_on_host, device_type=ComplexF64,
@@ -491,6 +512,7 @@ function _chern_marker(P, L, sites, xfunc, yfunc;
                        after_step      = nothing,
                        layout_H        = nothing)
     step!() = after_step === nothing || after_step()
+    (quenched && sequential) || _warn_marker_operator_path()
     l_bits  = l === nothing ? div(L, 2) : l
     L_chain = 2^l_bits
 
@@ -771,7 +793,10 @@ was `get_C`; its keywords `Λ` and `Nchebychev` and the value `method=:KPM` went
 
 `sequential=true` (quenched mode only) skips the C1–C4 MPO×MPO products and
 instead applies `P` and the position operators to each basis state inside the
-closure: cheaper setup, more MPO–MPS applies per evaluated unit cell.
+closure: cheaper setup, more MPO–MPS applies per evaluated unit cell, and the
+evaluation to use for local markers. The default operator path is not controlled by
+`cutoff` or `maxdim` (see **Accuracy** in `get_C_op_MPO_from_P`) and warns once per
+session.
 
 See `get_C_op_MPO_from_P` for full documentation of the remaining arguments.
 
@@ -928,7 +953,9 @@ to `get_C_op_MPO_from_P`, which evaluates the Chern marker as
 
 All remaining arguments are forwarded to `_get_projector` and
 `get_C_op_MPO_from_P`; see those functions for documentation (up to v0.1.1 this function
-was `get_valley_C`).
+was `get_valley_C`). As for `chern_marker`, `sequential = true` is the evaluation to use for
+local values (see **Accuracy** in `get_C_op_MPO_from_P`); PK itself is still formed by
+MPO × MPO products.
 """
 function valley_chern_marker(H::TBHamiltonian,
                       xfunc=nothing, yfunc=nothing;
