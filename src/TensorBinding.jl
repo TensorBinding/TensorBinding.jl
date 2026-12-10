@@ -235,8 +235,9 @@ export chern_marker_gpu, get_bands_gpu, get_dos_stochastic_gpu,
 #                              rpa/bubble, qft/conjugation
 # physics/rpa/dyson.jl       RPA Dyson solve, Wynn series, magnon channel
 #                            → MPOTools, TBSystem, AuxDOF, Krylov, rpa/bubble, qft/conjugation
-# physics/Topology.jl        Chern/winding markers, valley operators, Thouless pump
-#                            → Utils, TBSystem, NNNeighbor, kpm/recursion, Purification
+# physics/Topology.jl        Chern/winding markers (the Chern marker's evaluations: operator,
+#                            sequential, columns), valley operators, Thouless pump
+#                            → Utils, MPOTools, TBSystem, NNNeighbor, kpm/recursion, Purification
 # physics/nh/model.jl        NonHermitianHamiltonian, hermitize, add_loss!/add_nh_*
 #                            → Utils, MPOTools, TBSystem
 # physics/nh/kpm.jl          NH KPM, spectral function, nh_spectrum_grid

@@ -366,7 +366,8 @@ end
 """
     get_C_op_MPO_from_P(P, L, sites, xfunc, yfunc;
                         l=nothing, Lambda=10, maxdim=500, cutoff=1e-8,
-                        quenched=true, sequential=false, pk_mpo=nothing) -> Function
+                        quenched=true, sequential=false, evaluation=nothing,
+                        column_cutoff=nothing, pk_mpo=nothing) -> Function
 
 Build the real-space Chern marker and return a closure `calculate_chern_number(uc)`
 that evaluates it for unit cell `uc` (1-indexed; see Returns).
@@ -407,18 +408,47 @@ Position operators use xfunc/yfunc directly:
 
 Most accurate for OBC systems or bulk-averaged quantities (no per-site centring).
 
+# Evaluation (`evaluation`, 0.3)
+
+The quenched marker of an orbital α is evaluated in one of three ways:
+
+- `:operator` (the default): the C1–C4 MPOs above, built once, read on each orbital.
+- `:sequential` (`sequential = true`, as up to 0.2): `P` and the position operators are
+  applied to the basis state |α⟩ inside the closure, three MPO × MPS products with `P` per
+  orbital, each truncated at `maxdim` and `cutoff`. It assumes a Hermitian `P`.
+- `:columns`: the column and the row of `P` at the orbital, |p_R⟩ = P|α⟩ and
+  |p_L⟩ = P†|α⟩. With A = sin((x̂ − x_α)/Λ), B = sin((ŷ − y_α)/Λ) (diagonal,
+  A|α⟩ = a|α⟩, B|α⟩ = b|α⟩), |u⟩ = A|p_L⟩, |v⟩ = B|p_R⟩ and Q = 1 − P,
+
+      ⟨α|Q A P B Q − P A Q B P|α⟩ = 2⟨u|P|v⟩ − ⟨u|v⟩ + a b ⟨α|p_R⟩ − a ⟨p_L|v⟩ − b ⟨u|p_R⟩,
+
+  exactly, for any `P` (a truncated `P` is not Hermitian). The four vectors are MPSs
+  truncated in canonical form at `column_cutoff` (`nothing`: 1e-13), the discarded weight
+  per bond relative to the vector's squared norm, which does not grow with the system
+  (a column of an insulator's `P` is localised); `maxdim` does not cap them. ⟨u|P|v⟩ is an
+  exact MPS–MPO–MPS contraction. Two products of `P` with a basis state and one bracket
+  per orbital: the cheapest per evaluated cell, and the marker of the given `P` up to the
+  column truncation, whose bound grows with the number of bonds. From the exact `P` of a
+  Chern insulator at the default: 2e-10 over the 256 cells of a 16 × 16 lattice, 6e-11 at
+  six cells of a 32 × 32 one, where the columns had bonds of 23–27 and `P` 428. Quenched
+  mode only, without `pk_mpo`. Port of Tiago Antão's local marker (APSOS shared copy).
+
+The cost of `:sequential` and `:columns` grows with the number of evaluated cells; the
+operator path pays its products once.
+
 # Accuracy
 
-The operator path (the quenched mode without `sequential`, and the flat mode) assembles the
-marker operator from up to 24 MPO × MPO products by ITensorMPS's zip-up (`apply`), which
+The operator path (`evaluation = :operator`, and the flat mode) assembles the marker
+operator from up to 24 MPO × MPO products by ITensorMPS's zip-up (`apply`), which
 truncates in a non-orthonormal basis (core/MPOTools.jl §8): neither a smaller `cutoff` nor a
 larger `maxdim` brings it under control. On a 16 × 16 Chern insulator, from the exact P at
 `maxdim = 300`, the local marker was off by 3e-2 (quenched) and 0.2–0.3 (flat) at any cutoff; on
 a 32 × 32 lattice with a domain wall at `maxdim = 48` the bulk marker came out 0.26 (binary
 order) and 0.47 (anti-mirror) instead of 0.99 (review of 7 Dec 2026). `sequential = true`
 evaluates the columns of P on each basis state instead (MPO × MPS products) and gave 1e-4 and
-0.991 on the same systems: use it for local markers. The operator path warns once per
-session.
+0.991 on the same systems; `evaluation = :columns` reads the marker of the given P to the
+truncation of its columns. Use one of the two for local markers. The operator path warns
+once per session.
 
 In both modes the marker is divided by the unit-cell area `A_cell = |a₁ × a₂|`,
 with `a₁`, `a₂` the steps of `xfunc`/`yfunc` from unit cell 0 to unit cells 1 and
@@ -438,12 +468,18 @@ traceless anti-Hermitian part gave the local markers imaginary parts of O(0.1)
 - `Lambda`  : quenching period Λ (quenching angle = coord / Λ)
 - `maxdim`  : MPO bond dimension during all multiplications
 - `cutoff`  : truncation threshold during all multiplications and subtractions
+  (not the columns of `evaluation = :columns`)
 - `quenched`: `true` = 4-term sin/cos decomposition; `false` = flat operators
-- `sequential`: quenched mode only; `true` skips the C1–C4 MPO×MPO products and
-  applies `P` and the position operators to each basis state inside the closure
-  (see `chern_marker`): the controlled evaluation (see **Accuracy**)
+- `sequential`: quenched mode only; `true` is `evaluation = :sequential`: it skips the
+  C1–C4 MPO×MPO products and applies `P` and the position operators to each basis state
+  inside the closure (see **Evaluation** and **Accuracy**)
+- `evaluation`: `:operator`, `:sequential` or `:columns` (see **Evaluation**); `nothing`
+  (default) follows `sequential`. `:sequential` and `:columns` need `quenched = true`
+  (`sequential = true` with `quenched = false` runs the flat operator path, as up to 0.2)
+- `column_cutoff`: the truncation of the columns of `:columns` (`nothing`: 1e-13); an
+  error with another evaluation
 - `pk_mpo`  : optional MPO `PK` (e.g. a valley projector, see `valley_chern_marker`);
-  when given, the marker is evaluated as `⟨α|PK C_op PK|α⟩`
+  when given, the marker is evaluated as `⟨α|PK C_op PK|α⟩` (not with `:columns`)
 
 # Returns
 `calculate_chern_number(uc::Int) -> ComplexF64` where `uc` is a 1-indexed
@@ -477,10 +513,12 @@ function get_C_op_MPO_from_P(P, L, sites, xfunc, yfunc;
                               cutoff::Float64 = 1e-8,
                               quenched::Bool  = true,
                               sequential::Bool = false,
+                              evaluation      = nothing,
+                              column_cutoff   = nothing,
                               pk_mpo          = nothing)
     Λ = something(Lambda, 10)
     return _chern_marker(P, L, sites, xfunc, yfunc; l, Λ, maxdim, cutoff, quenched,
-                         sequential, pk_mpo)
+                         sequential, evaluation, column_cutoff, pk_mpo)
 end
 
 """
@@ -507,14 +545,45 @@ _hermitian_diag(z::Number) = complex(real(z))
 _warn_marker_operator_path() =
     @warn "Chern marker: the marker operator is assembled from MPO × MPO zip-up products, " *
           "whose truncation neither cutoff nor maxdim controls (local errors of 3e-2 to 0.3 " *
-          "on a 16 × 16 Chern insulator from the exact P); sequential = true (quenched mode, " *
-          "on the CPU) evaluates the columns of P instead." maxlog=1 _id=:chern_marker_operator_path
+          "on a 16 × 16 Chern insulator from the exact P); evaluation = :columns or " *
+          "sequential = true (quenched mode, on the CPU) evaluates the columns of P instead." maxlog=1 _id=:chern_marker_operator_path
+
+# The evaluation of a Chern marker (0.3): `evaluation` when given, else `sequential` (the 0.2
+# keyword) picks :sequential or :operator; the checks of the keywords that go with it.
+# `sequential = true` with `quenched = false` runs the flat operator path, as up to 0.2.
+function _marker_evaluation(evaluation, sequential::Bool; quenched::Bool = true,
+                            pk_mpo = nothing, column_cutoff = nothing)
+    mode = if evaluation === nothing
+        sequential ? :sequential : :operator
+    else
+        evaluation in (:operator, :sequential, :columns) ||
+            throw(ArgumentError("evaluation must be :operator, :sequential or :columns, " *
+                                "got $(repr(evaluation))"))
+        sequential && evaluation !== :sequential &&
+            throw(ArgumentError("sequential = true is evaluation = :sequential; got also " *
+                                "evaluation = $(repr(evaluation))"))
+        evaluation !== :operator && !quenched &&
+            throw(ArgumentError("evaluation = $(repr(evaluation)) needs quenched = true"))
+        evaluation
+    end
+    mode === :columns && pk_mpo !== nothing &&
+        throw(ArgumentError("evaluation = :columns does not take pk_mpo (valley_chern_marker)"))
+    column_cutoff === nothing || mode === :columns ||
+        throw(ArgumentError("column_cutoff applies to evaluation = :columns only"))
+    return mode
+end
+
+# The default truncation of the columns of P in `evaluation = :columns`: discarded weight
+# per bond relative to the column's squared norm (the column is localised, its norm does
+# not grow with the system).
+const _COLUMN_CUTOFF = 1e-13
 
 """
     _chern_marker(P, L, sites, xfunc, yfunc; l, Λ, maxdim, cutoff, quenched,
-                  sequential, pk_mpo, to_device=_on_host, device_type=ComplexF64,
+                  sequential, evaluation=nothing, column_cutoff=nothing, pk_mpo,
+                  to_device=_on_host, device_type=ComplexF64,
                   q_add=(), q_trunc=(), c_trunc=(), flat_trunc=(:maxdim, :cutoff),
-                  progress=nothing, after_step=nothing) -> Function
+                  progress=nothing, after_step=nothing, layout_H=nothing) -> Function
 
 The Chern-marker assembly of `get_C_op_MPO_from_P` (documented there), also run on
 GPU MPOs by `chern_marker_gpu`. The operators the kernel builds itself (the identity of
@@ -527,6 +596,8 @@ differs, with the CPU values as defaults: `q_add` for the sum `Q = +(I, −1.0·
 `progress(stage, M)` is called with `:positions` (quenched position operators
 built), `:products` (the eight P/Q products), `:C1` … `:C4` (with that operator)
 and `after_step()` after Q, the products, each of C1–C4 and the flat operator.
+`layout_H`, a Hamiltonian in another site layout on the sites of `P`, gives the
+sublattice, the position sites and the probes of that layout (`chern_marker`).
 """
 function _chern_marker(P, L, sites, xfunc, yfunc;
                        l               = nothing,
@@ -535,6 +606,8 @@ function _chern_marker(P, L, sites, xfunc, yfunc;
                        cutoff::Real    = 1e-8,
                        quenched::Bool  = true,
                        sequential::Bool = false,
+                       evaluation      = nothing,
+                       column_cutoff   = nothing,
                        pk_mpo          = nothing,
                        to_device       = _on_host,
                        device_type::Type = ComplexF64,
@@ -546,7 +619,8 @@ function _chern_marker(P, L, sites, xfunc, yfunc;
                        after_step      = nothing,
                        layout_H        = nothing)
     step!() = after_step === nothing || after_step()
-    (quenched && sequential) || _warn_marker_operator_path()
+    mode = _marker_evaluation(evaluation, sequential; quenched, pk_mpo, column_cutoff)
+    (quenched && mode !== :operator) || _warn_marker_operator_path()
     l_bits  = l === nothing ? div(L, 2) : l
     L_chain = 2^l_bits
 
@@ -623,7 +697,7 @@ function _chern_marker(P, L, sites, xfunc, yfunc;
         cosY_op = to_device(lift_pos(cosY_op_p), device_type)
         progress === nothing || progress(:positions, nothing)
 
-        if sequential
+        if mode === :sequential
             # Sequential mode: skip C1–C4 MPO construction; instead apply MPOs to
             # the basis MPS |α⟩ inside the closure.  Avoids expensive MPO×MPO products
             # at the cost of more MPS-MPO applies per site.
@@ -667,6 +741,44 @@ function _chern_marker(P, L, sites, xfunc, yfunc;
                          sin_x * inner(Pα', cosX_op, Q_sinΔY_Pα)
 
                     (cq - cp) * 2im * π * Λ^2
+                end, 1:n_sub) / A_cell |> _hermitian_diag
+            end
+
+        elseif mode === :columns
+            # The column and the row of P at each orbital (0.3; port of Tiago Antão's
+            # local marker, APSOS shared copy). With A = sin((x̂ − x_α)/Λ) and
+            # B = sin((ŷ − y_α)/Λ) (diagonal: A|α⟩ = a|α⟩, B|α⟩ = b|α⟩),
+            # |p_R⟩ = P|α⟩, |p_L⟩ = P†|α⟩, |u⟩ = A|p_L⟩, |v⟩ = B|p_R⟩, Q = 1 − P:
+            #   ⟨α|Q A P B Q − P A Q B P|α⟩
+            #     = 2⟨u|P|v⟩ − ⟨u|v⟩ + a b ⟨α|p_R⟩ − a ⟨p_L|v⟩ − b ⟨u|p_R⟩,
+            # exactly, for any P (a truncated P is not Hermitian). The columns are MPSs,
+            # truncated in canonical form at `column_cutoff` only: a `maxdim` cap would
+            # truncate u and v (bond up to 4χ(p)) whatever the cutoff. ⟨u|P|v⟩ is an exact
+            # MPS–MPO–MPS contraction.
+            Pd   = swapprime(dag(P), 0 => 1)
+            ccut = Float64(something(column_cutoff, _COLUMN_CUTOFF))
+            col(O, ψ) = apply(O, ψ; alg = "naive", truncate = true, cutoff = ccut)
+            calculate_chern_number = uc -> begin
+                xc = xfunc_pos(uc - 1, L_chain)    # the position operators' value on the cell
+                yc = yfunc_pos(uc - 1, L_chain)
+                sum(sub -> begin
+                    alpha = (uc - 1) * n_sub + sub
+                    α     = make_alpha_mps(alpha)
+                    x     = xfunc(alpha - 1, L_chain)
+                    y     = yfunc(alpha - 1, L_chain)
+                    cos_x, sin_x = cos(x / Λ), sin(x / Λ)
+                    cos_y, sin_y = cos(y / Λ), sin(y / Λ)
+                    a = sin((xc - x) / Λ)          # 0 unless x_α is not the cell's position
+                    b = sin((yc - y) / Λ)
+                    A = _dsum(cos_x * sinX_op, -sin_x * cosX_op)
+                    B = _dsum(cos_y * sinY_op, -sin_y * cosY_op)
+                    pR = col(P, α)
+                    pL = col(Pd, α)
+                    u  = col(A, pL)
+                    v  = col(B, pR)
+                    ch = 2 * inner(u', P, v) - inner(u, v) + a * b * inner(α, pR) -
+                         a * inner(pL, v) - b * inner(u, pR)
+                    ch * 2im * π * Λ^2
                 end, 1:n_sub) / A_cell |> _hermitian_diag
             end
 
@@ -800,7 +912,8 @@ end
     chern_marker(H::TBHamiltonian, xfunc=nothing, yfunc=nothing;
                  method=:kpm, fermi=0.0, l=nothing, Lambda=10,
                  Ncheb=300, maxdim=500, cutoff=nothing,
-                 Nel=nothing, quenched=true, sequential=false, product=:zipup) -> Function
+                 Nel=nothing, quenched=true, sequential=false, evaluation=nothing,
+                 column_cutoff=nothing, product=:zipup) -> Function
 
 High-level wrapper: compute the ground-state projector via `method` and
 return the Chern marker closure from `get_C_op_MPO_from_P`.
@@ -820,21 +933,24 @@ For a sublattice model the functions still receive the physical site number
 
 Reuses `H._tn_cache` or `H._density_cache` when available.  `maxdim` and
 `cutoff` (`nothing`: 1e-8) are forwarded to the projector computation and to all
-MPO multiplications in the Chern marker assembly.
+MPO multiplications in the Chern marker assembly; the columns of
+`evaluation = :columns` are truncated at `column_cutoff` (`nothing`: 1e-13) instead.
 
-$(_MARKER_PRODUCT_DOC) The column evaluation (`sequential = true`) reads the
-boundary of whatever `P` it is given: for edges and domain walls combine it with a
-true-metric `product`.
+$(_MARKER_PRODUCT_DOC) The column evaluations (`evaluation = :columns`, `sequential = true`)
+read the boundary of whatever `P` they are given: for edges and domain walls combine them
+with a true-metric `product`.
 
 `Lambda` is the quenching period Λ (see `get_C_op_MPO_from_P`). Up to v0.1.1 this function
 was `get_C`; its keywords `Λ` and `Nchebychev` and the value `method=:KPM` went in 0.3.
 
-`sequential=true` (quenched mode only) skips the C1–C4 MPO×MPO products and
-instead applies `P` and the position operators to each basis state inside the
-closure: cheaper setup, more MPO–MPS applies per evaluated unit cell, and the
-evaluation to use for local markers. The default operator path is not controlled by
-`cutoff` or `maxdim` (see **Accuracy** in `get_C_op_MPO_from_P`) and warns once per
-session.
+`evaluation` (0.3; quenched mode, CPU) chooses how the marker is read from `P` (see
+**Evaluation** in `get_C_op_MPO_from_P`): `:operator` (the default, the C1–C4 MPOs),
+`:sequential` (`sequential = true`: `P` and the position operators applied to each basis
+state, three truncated products with `P` per orbital) or `:columns` (the column and the row
+of `P` at each orbital and one exact bracket: the marker of the given `P` to the truncation
+of its columns, the cheapest per evaluated cell). Use `:columns` or `:sequential` for local
+markers: the operator path is not controlled by `cutoff` or `maxdim` (see **Accuracy** in
+`get_C_op_MPO_from_P`) and warns once per session.
 
 See `get_C_op_MPO_from_P` for full documentation of the remaining arguments.
 
@@ -855,10 +971,13 @@ function chern_marker(H::TBHamiltonian, xfunc=nothing, yfunc=nothing;
                Nel              = nothing,
                quenched::Bool   = true,
                sequential::Bool = false,
+               evaluation       = nothing,
+               column_cutoff    = nothing,
                product::Symbol  = :zipup)
     Λ_val = Float64(something(Lambda, 10))
     Ncheb  = something(Ncheb, 300)
     _check_purification_product(product, "chern_marker")
+    _marker_evaluation(evaluation, sequential; quenched, column_cutoff)   # before the projector
     cutoff, cutoff_P = _marker_cutoffs(cutoff, product)
     if _in_layout(H)
         # another layout: the same assembly, with the position operators and probes of the
@@ -881,10 +1000,9 @@ function chern_marker(H::TBHamiltonian, xfunc=nothing, yfunc=nothing;
                        maxdim=maxdim, cutoff=cutoff_P, Nel=Nel, product=product)
     _in_layout(H) &&
         return _chern_marker(P, H.L, H.sites, xfunc, yfunc; l, Λ = Λ_val, maxdim, cutoff,
-                             quenched, sequential, layout_H = H)
-    return get_C_op_MPO_from_P(P, H.L, H.sites, xfunc, yfunc;
-                                l=l, Lambda=Λ_val, maxdim=maxdim, cutoff=cutoff,
-                                quenched=quenched, sequential=sequential)
+                             quenched, sequential, evaluation, column_cutoff, layout_H = H)
+    return _chern_marker(P, H.L, H.sites, xfunc, yfunc; l, Λ = Λ_val, maxdim, cutoff,
+                         quenched, sequential, evaluation, column_cutoff)
 end
 
 

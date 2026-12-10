@@ -307,8 +307,8 @@ At χ in the hundreds no true-metric product fits (`:wide` at 4·`maxdim` costs 
 zip-up): there the zip-up runs (`:lean` where its intermediate does not fit in memory),
 with the stop at the residual minimum, and the boundary
 content of the projector (edges, domain walls) is not reliable. For a local Chern marker
-evaluate the columns of P (`chern_marker(…; sequential = true)`) rather than operator
-products.
+evaluate the columns of P (`chern_marker(…; evaluation = :columns)`, or `sequential = true`)
+rather than operator products.
 
 # Returns
 Purified density matrix MPO.

@@ -418,6 +418,30 @@ bonds small, and the auxiliary factors live in a register. This is a breaking re
     `:zipup` or `:lean` request reuses any, as before, so a projector computed first with
     `get_density(H; product)` still serves the RPA bubbles.
   - Test `test/bugfix_marker_product.jl`.
+- **`evaluation = :columns` for the Chern marker** (`chern_marker`, `get_C_op_MPO_from_P`;
+  opt-in, quenched mode, CPU): the marker of an orbital α from the column and the row of P
+  at α (P|α⟩, P†|α⟩) and one exact MPS–MPO–MPS bracket, with no MPO × MPO product.
+  - **Why:** the operator path is not controlled by `cutoff` or `maxdim` (see **Changed**,
+    the marker warning), and `sequential = true` applies P three times per orbital, truncating
+    each product, and assumes a Hermitian P. The columns are MPSs truncated in canonical form,
+    and a column of an insulator's P is localised.
+  - It returns the marker of the given P, Hermitian or not, to the truncation of its columns.
+    From the exact P of a Chern insulator it is within 2e-10 (all cells, 16 × 16) and 6e-11
+    (six cells, 32 × 32) of the dense evaluation of the definition at the default column
+    cutoff (6e-6 at 1e-8 on 16 × 16), in 4 s for all 256 cells of the 16 × 16 lattice; at
+    32 × 32 the columns had bonds of 23–27, P 428. On the same lattice, from the
+    package's McWeeny P at `maxdim = 64` (4–15 % non-Hermitian), `sequential = true`, which
+    assumes a Hermitian P, was 2e-2 to 0.3 off the definition, and the operator path 0.35
+    to 0.5.
+  - `evaluation` takes `:operator` (the default), `:sequential` (the same as
+    `sequential = true`, which stays) or `:columns`. The columns are truncated at the new
+    keyword `column_cutoff` (`nothing`: 1e-13; an error with another evaluation), not at
+    `cutoff` or `maxdim`, which keep their meaning. `:columns` and `:sequential` need
+    `quenched = true` (`sequential = true` with `quenched = false` still runs the flat
+    operator path); `:columns` does not take `pk_mpo` (`valley_chern_marker`), and
+    `chern_marker_gpu` has no `evaluation`.
+  - Port of Tiago Antão's local marker (APSOS shared copy, Dec 2026).
+  - Test `test/bugfix_marker_columns.jl`.
 - **`get_ldos_spatial_gpu` warns when a 32-bit `type` meets more than 2^12 states**: single
   precision does not resolve the boundary of such a system (in Float32 the zip-up lost the ends
   of a chain from 2^12 sites). The type is used as given.
@@ -434,7 +458,9 @@ bonds small, and the auxiliary factors live in a register. This is a breaking re
     marker came out 0.26 (binary order) and 0.47 (anti-mirror) instead of 0.99 (review of
     the P·P products, 7 Dec 2026).
   - **What to use:** `sequential = true` (quenched mode, on the CPU) evaluates the columns
-    of P on each basis state instead, and gave 1e-4 and 0.991 on the same systems.
+    of P on each basis state instead, and gave 1e-4 and 0.991 on the same systems;
+    `evaluation = :columns` (**Added**) reads the marker of the given P to the truncation of
+    its columns.
   - The operator path (the default `sequential = false`, and `quenched = false`) now warns
     once per session; its values do not change.
   - Test `test/bugfix_marker_operator_warning.jl`.

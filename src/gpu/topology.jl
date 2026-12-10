@@ -32,10 +32,12 @@ Returns the same closure `C_at(uc::Int) -> ComplexF64` as `chern_marker`.
   (`purification_initial_guess`) is built on CPU; it is moved to GPU and the
   purification loop runs there. For `method=:kpm` the whole projector is built
   on CPU (via `_get_projector`), then moved to GPU.
-- `chern_marker`'s `sequential` keyword is not accepted; the quenched marker is always
-  assembled from the C1–C4 MPOs, the operator path, which `cutoff` and `maxdim` do not
-  control (see **Accuracy** in `get_C_op_MPO_from_P`; it warns once per session). For
-  local markers use the CPU `chern_marker(…; sequential = true)`.
+- `chern_marker`'s `sequential` and `evaluation` keywords are not accepted; the quenched
+  marker is always assembled from the C1–C4 MPOs, the operator path, which `cutoff` and
+  `maxdim` do not control (see **Accuracy** in `get_C_op_MPO_from_P`; it warns once per
+  session). For local markers use the CPU `chern_marker(…; evaluation = :columns)` (or
+  `sequential = true`), or `get_C_op_MPO_from_P(…; evaluation = :columns)` on a projector
+  moved to the host.
 - The default `method` is `:mcweeny` (`chern_marker` defaults to `:kpm`), and
   `printinfo` prints progress.
 - `product` (0.3) is the MPO × MPO product of the McWeeny and SP2 loops: `:zipup` (default,
