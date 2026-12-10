@@ -67,7 +67,7 @@
 
 """
     _get_projector(H; method=:kpm, fermi=0.0, Ncheb=300, maxdim=40,
-                   cutoff=1e-8, Nel=nothing) -> MPO
+                   cutoff=1e-8, Nel=nothing, product=:zipup) -> MPO
 
 Compute or retrieve the ground-state projector P for `H`.
 
@@ -80,7 +80,11 @@ Compute or retrieve the ground-state projector P for `H`.
 - `method=:sp2`: same (at the same `Nel`) but uses SP2 purification.  `Nel` sets the
   target electron count (default: half the number of states, `prod(dim, H.sites) ÷ 2`).
 - `maxdim`, `cutoff`: bond dimension and truncation threshold forwarded to the
-  underlying method.
+  underlying method (`cutoff = nothing`: the purification's default for `product`, 1e-8
+  for `:kpm`).
+- `product`: the MPO × MPO product of the purifications (0.3; see `mcweeny_purify`);
+  `:kpm` takes `:zipup` only. A cached projector answers a true-metric `product` only if
+  it was purified with it; `:zipup` and `:lean` take any cached projector of the method.
 
 The projector comes from `get_density`'s dispatcher (`_density_matrix`,
 physics/Purification.jl), with the rules above: `:kpm` here, unlike `get_density`'s,
@@ -95,27 +99,50 @@ function _get_projector(H::TBHamiltonian;
                          fermi::Real      = 0.0,
                          Ncheb::Int       = 300,
                          maxdim::Int      = 40,
-                         cutoff::Float64  = 1e-8,
-                         Nel              = nothing)
+                         cutoff::Union{Nothing,Real} = 1e-8,
+                         Nel              = nothing,
+                         product::Symbol  = :zipup)
+    _check_purification_product(product, "_get_projector")
     if method == :kpm
+        product === :zipup ||
+            throw(ArgumentError("product applies to the purifications (method = :mcweeny " *
+                                "or :sp2), not to method = :kpm, got $(repr(product))"))
         # H._tn_cache when it has ≥ Ncheb moments, else a fresh KPM_Tn(H, Ncheb)
         return _density_matrix(H, :kpm; ϵF=fermi, Ncheb=Ncheb, maxdim=maxdim,
                                cutoff=cutoff, store=false)
     elseif method == :mcweeny
-        cached = _cached_density(H, _density_key(:mcweeny; ϵF=fermi))
+        cached = _cached_density(H, _density_key(:mcweeny; ϵF=fermi); product)
         cached === nothing || return cached
         return _density_matrix(H, :mcweeny; ϵF=fermi, maxiters=30, maxdim=maxdim,
-                               cutoff=cutoff, tol=1e-5, verbose=false)
+                               cutoff=cutoff, tol=1e-5, verbose=false, product=product)
     elseif method == :sp2
         Nel_val = Nel === nothing ? _half_filling(H) : Int(Nel)
-        cached = _cached_density(H, _density_key(:sp2; Nel=Nel_val))
+        cached = _cached_density(H, _density_key(:sp2; Nel=Nel_val); product)
         cached === nothing || return cached
         return _density_matrix(H, :sp2; Nel=Nel_val, maxiters=40, maxdim=maxdim,
-                               cutoff=cutoff, tol=1e-5, verbose=false)
+                               cutoff=cutoff, tol=1e-5, verbose=false, product=product)
     else
         error("Unknown method: :$method. Choose :kpm, :mcweeny, or :sp2")
     end
 end
+
+# The two cutoffs of a marker (`cutoff = nothing` by default, 0.3): the value you set for
+# both, else 1e-8 for its own MPO products and, for the projector, 1e-8 with the zip-up or
+# lean product (as up to 0.2) and `nothing`, the purification's size-aware default
+# min(1e-8, 1e-4/D), with a true-metric one.
+_marker_cutoffs(cutoff, product::Symbol) =
+    (Float64(something(cutoff, 1e-8)),
+     cutoff !== nothing ? cutoff : (_zipup_loop(product) ? 1e-8 : nothing))
+
+# The `product` text of the marker docstrings.
+const _MARKER_PRODUCT_DOC = """
+`product` (0.3) is the MPO × MPO product of the purification of `P` (`method = :mcweeny` or
+`:sp2`; `:kpm` takes `:zipup` only): `:zipup` (default, the 0.2 loop), `:lean`, or a
+true-metric `:densitymatrix`, `:exact` or `:wide`, which keep the boundary of `P` (the ends
+of a chain, edges, domain walls) that the zip-up loop loses (see `mcweeny_purify`), at
+10–30× the time. With a true-metric product `cutoff = nothing` purifies at the size-aware
+min(1e-8, 1e-4/D), D the dimension of the site space; the marker's own products keep the
+zip-up at 1e-8. A cached projector is reused only if it was purified with that product."""
 
 
 # ============================================================
@@ -125,8 +152,8 @@ end
 """
     winding_marker(H::TBHamiltonian, xfunc=nothing;
                    method=:kpm, fermi=0.0, Ncheb=300,
-                   maxdim=15, cutoff=1e-8, Nel=nothing,
-                   quenched=true, l=nothing, Lambda=10) -> Function
+                   maxdim=15, cutoff=nothing, Nel=nothing,
+                   quenched=true, l=nothing, Lambda=10, product=:zipup) -> Function
 
 Compute the real-space winding number and return a closure
 `calculate_winding(uc::Int) -> ComplexF64` that evaluates the local winding
@@ -164,11 +191,15 @@ assigns the same x-coordinate to both A and B sites of each UC.
 - `fermi`     : Fermi level in physical energy units (`:kpm` and `:mcweeny`).
 - `Ncheb`     : Chebyshev order when `method=:kpm` and no cache is present.
 - `maxdim`    : MPO bond dimension during all multiplications.
-- `cutoff`    : truncation threshold during all multiplications.
+- `cutoff`    : truncation threshold during all multiplications (`nothing`: 1e-8; see
+                `product` for the projector's).
 - `Nel`       : target electron count for SP2 (default: half the number of states,
                 `prod(dim, H.sites) ÷ 2`).
 - `l`         : qubits per direction; inferred as `H.L ÷ 2` if `nothing`.
 - `Lambda`    : quenching period Λ (angle = xfunc/Λ); sets the Λ prefactor.
+- `product`   : see below.
+
+$(_MARKER_PRODUCT_DOC)
 
 Up to v0.1.1 this function was `get_W`, with the keywords `Nchebychev` and `Λ` and the
 value `method=:KPM`; those spellings went in 0.3.
@@ -183,13 +214,16 @@ function winding_marker(H::TBHamiltonian, xfunc=nothing;
                fermi::Real      = 0.0,
                Ncheb::Union{Nothing,Int}  = nothing,
                maxdim::Int      = 15,
-               cutoff::Float64  = 1e-8,
+               cutoff::Union{Nothing,Real} = nothing,
                Nel              = nothing,
                quenched::Bool   = true,
                l                = nothing,
-               Lambda::Union{Nothing,Real} = nothing)
+               Lambda::Union{Nothing,Real} = nothing,
+               product::Symbol  = :zipup)
     Ncheb  = something(Ncheb, 300)
     Λ      = something(Lambda, 10)
+    _check_purification_product(product, "winding_marker")
+    cutoff, cutoff_P = _marker_cutoffs(cutoff, product)
     _require_binary_position_space(H, "winding_marker")
     !has_aux(H, :sublattice) || aux_dim(H, :sublattice) == 2 ||
         error("winding_marker requires a 2-component sublattice index (dim=2); got dim=$(aux_dim(H, :sublattice)).")
@@ -215,7 +249,7 @@ function winding_marker(H::TBHamiltonian, xfunc=nothing;
     xfunc_pos = (i, Lc) -> xfunc(i * 2, Lc)
 
     P       = _get_projector(H; method=method, fermi=fermi, Ncheb=Ncheb,
-                              maxdim=maxdim, cutoff=cutoff, Nel=Nel)
+                              maxdim=maxdim, cutoff=cutoff_P, Nel=Nel, product=product)
     Q       = MPO(H.sites, "Id") - P
     l_bits  = l === nothing ? div(H.L, 2) : l
     L_chain = 2^l_bits
@@ -765,8 +799,8 @@ end
 """
     chern_marker(H::TBHamiltonian, xfunc=nothing, yfunc=nothing;
                  method=:kpm, fermi=0.0, l=nothing, Lambda=10,
-                 Ncheb=300, maxdim=500, cutoff=1e-8,
-                 Nel=nothing, quenched=true, sequential=false) -> Function
+                 Ncheb=300, maxdim=500, cutoff=nothing,
+                 Nel=nothing, quenched=true, sequential=false, product=:zipup) -> Function
 
 High-level wrapper: compute the ground-state projector via `method` and
 return the Chern marker closure from `get_C_op_MPO_from_P`.
@@ -785,8 +819,12 @@ For a sublattice model the functions still receive the physical site number
 `uc ∈ 1 … 2^L` and sums over the `n_sub` atoms of that cell (see Returns).
 
 Reuses `H._tn_cache` or `H._density_cache` when available.  `maxdim` and
-`cutoff` are forwarded uniformly to the projector computation and to all
+`cutoff` (`nothing`: 1e-8) are forwarded to the projector computation and to all
 MPO multiplications in the Chern marker assembly.
+
+$(_MARKER_PRODUCT_DOC) The column evaluation (`sequential = true`) reads the
+boundary of whatever `P` it is given: for edges and domain walls combine it with a
+true-metric `product`.
 
 `Lambda` is the quenching period Λ (see `get_C_op_MPO_from_P`). Up to v0.1.1 this function
 was `get_C`; its keywords `Λ` and `Nchebychev` and the value `method=:KPM` went in 0.3.
@@ -813,12 +851,15 @@ function chern_marker(H::TBHamiltonian, xfunc=nothing, yfunc=nothing;
                Lambda::Union{Nothing,Real} = nothing,
                Ncheb::Union{Nothing,Int}   = nothing,
                maxdim::Int      = 500,
-               cutoff::Float64  = 1e-8,
+               cutoff::Union{Nothing,Real} = nothing,
                Nel              = nothing,
                quenched::Bool   = true,
-               sequential::Bool = false)
+               sequential::Bool = false,
+               product::Symbol  = :zipup)
     Λ_val = Float64(something(Lambda, 10))
     Ncheb  = something(Ncheb, 300)
+    _check_purification_product(product, "chern_marker")
+    cutoff, cutoff_P = _marker_cutoffs(cutoff, product)
     if _in_layout(H)
         # another layout: the same assembly, with the position operators and probes of the
         # layout (_chern_marker's `layout_H`); a sublattice factor at most, as below
@@ -837,7 +878,7 @@ function chern_marker(H::TBHamiltonian, xfunc=nothing, yfunc=nothing;
         yfunc === nothing && (yfunc = (i, _) -> geom(i + 1)[2])
     end
     P = _get_projector(H; method=method, fermi=fermi, Ncheb=Ncheb,
-                       maxdim=maxdim, cutoff=cutoff, Nel=Nel)
+                       maxdim=maxdim, cutoff=cutoff_P, Nel=Nel, product=product)
     _in_layout(H) &&
         return _chern_marker(P, H.L, H.sites, xfunc, yfunc; l, Λ = Λ_val, maxdim, cutoff,
                              quenched, sequential, layout_H = H)
@@ -927,8 +968,9 @@ end
 """
     valley_chern_marker(H, xfunc=nothing, yfunc=nothing;
                         valley=:K, use_sign=true, method=:mcweeny, fermi=0.0, l=nothing,
-                        Lambda=10, Ncheb=300, maxdim=500, cutoff=1e-8,
-                        Nel=nothing, quenched=true, sequential=false) -> Function
+                        Lambda=10, Ncheb=300, maxdim=500, cutoff=nothing,
+                        Nel=nothing, quenched=true, sequential=false,
+                        product=:zipup) -> Function
 
 Compute the valley-resolved Chern marker and return a closure
 `calculate_valley_chern(uc::Int) -> ComplexF64`.
@@ -955,7 +997,10 @@ All remaining arguments are forwarded to `_get_projector` and
 `get_C_op_MPO_from_P`; see those functions for documentation (up to v0.1.1 this function
 was `get_valley_C`). As for `chern_marker`, `sequential = true` is the evaluation to use for
 local values (see **Accuracy** in `get_C_op_MPO_from_P`); PK itself is still formed by
-MPO × MPO products.
+MPO × MPO products. `cutoff = nothing` is 1e-8.
+
+$(_MARKER_PRODUCT_DOC) With `use_sign` the sign of V is purified with
+`product` too (`sign_mpo`).
 """
 function valley_chern_marker(H::TBHamiltonian,
                       xfunc=nothing, yfunc=nothing;
@@ -967,12 +1012,15 @@ function valley_chern_marker(H::TBHamiltonian,
                       Lambda::Union{Nothing,Real} = nothing,
                       Ncheb::Union{Nothing,Int}   = nothing,
                       maxdim::Int     = 500,
-                      cutoff::Float64 = 1e-8,
+                      cutoff::Union{Nothing,Real} = nothing,
                       Nel             = nothing,
                       quenched::Bool  = true,
-                      sequential::Bool = false)
+                      sequential::Bool = false,
+                      product::Symbol = :zipup)
     Λ     = something(Lambda, 10)
     Ncheb  = something(Ncheb, 300)
+    _check_purification_product(product, "valley_chern_marker")
+    cutoff, cutoff_P = _marker_cutoffs(cutoff, product)
     _in_layout(H) || _require_binary_position_space(H, "valley_chern_marker")
     _in_layout(H) && (has_aux(H, :spin) || has_aux(H, :nambu) || has_aux(H, :layer)) &&
         throw(ArgumentError("valley_chern_marker takes a sublattice factor only"))
@@ -988,9 +1036,10 @@ function valley_chern_marker(H::TBHamiltonian,
     end
 
     V_mpo = get_valley_operator(H; maxdim=maxdim, cutoff=cutoff)
-    S     = use_sign ? sign_mpo(V_mpo, collect(H.sites); maxdim=maxdim, cutoff=cutoff) : V_mpo
+    S     = use_sign ? sign_mpo(V_mpo, collect(H.sites); maxdim=maxdim, cutoff=cutoff_P,
+                                product=product) : V_mpo
     P     = _get_projector(H; method=method, fermi=fermi, Ncheb=Ncheb,
-                           maxdim=maxdim, cutoff=cutoff, Nel=Nel)
+                           maxdim=maxdim, cutoff=cutoff_P, Nel=Nel, product=product)
     vsign = valley == :K ? 1.0 : -1.0
     I_mpo = MPO(H.sites, "Id")
     PK_v  = 0.5 * +(I_mpo, vsign * S; maxdim=maxdim, cutoff=cutoff)
@@ -1157,9 +1206,10 @@ end
 """
     get_thouless_pump(H_of_t, Nt, T, xfunc;
                       P_method=:mcweeny, fermi=0.0, Ncheb=200,
-                      maxdim=100, cutoff=1e-8,
+                      maxdim=100, cutoff=nothing,
                       quenched=false, Lambda=-1.0,
-                      Nel=nothing, r_center=nothing, verbose=false) -> Float64
+                      Nel=nothing, r_center=nothing, verbose=false,
+                      product=:zipup) -> Float64
 
 High-level Thouless pump: build `P(t_k)` for `k = 0…Nt-1` via `P_method`,
 then compute the M1Q invariant C = M1Q(T) − M1Q(0).
@@ -1176,19 +1226,27 @@ then compute the M1Q invariant C = M1Q(T) − M1Q(0).
 - `quenched` : `false` = flat x̂; `true` = sin-quenched (removes PBC discontinuity).
 - `Lambda`   : quenching period of the sin-quenched x̂ (see `get_pump_xop`).
 - `verbose`  : print progress.
+- `cutoff`   : truncation of the pump's MPO products (`nothing`: 1e-8) and of `P(t_k)`.
+- `product`  : the MPO × MPO product of the purifications of `P(t_k)` (`P_method =
+               :mcweeny` or `:sp2`; 0.3). As for the markers:
+
+$(_MARKER_PRODUCT_DOC)
 """
 function get_thouless_pump(H_of_t::Function, Nt::Int, T::Real, xfunc;
                            P_method::Symbol             = :mcweeny,
                            fermi::Real                  = 0.0,
                            Ncheb::Union{Nothing,Int}    = nothing,
                            maxdim::Int                  = 100,
-                           cutoff::Float64              = 1e-8,
+                           cutoff::Union{Nothing,Real}  = nothing,
                            quenched::Bool               = false,
                            Lambda::Union{Nothing,Real}  = nothing,
                            Nel                          = nothing,
                            r_center::Union{Nothing,Int} = nothing,
-                           verbose::Bool                = false)
+                           verbose::Bool                = false,
+                           product::Symbol              = :zipup)
     Ncheb    = something(Ncheb, 200)
+    _check_purification_product(product, "get_thouless_pump")
+    cutoff, cutoff_P = _marker_cutoffs(cutoff, product)
     Λ        = something(Lambda, -1.0)
     dt    = T / Nt
     H0    = H_of_t(0.0)
@@ -1204,7 +1262,7 @@ function get_thouless_pump(H_of_t::Function, Nt::Int, T::Real, xfunc;
         H_k = H_of_t(t_k)
         P_k = _get_projector(H_k; method=P_method, fermi=fermi,
                               Ncheb=Ncheb, maxdim=maxdim,
-                              cutoff=cutoff, Nel=Nel)
+                              cutoff=cutoff_P, Nel=Nel, product=product)
         push!(P_array, P_k)
     end
 

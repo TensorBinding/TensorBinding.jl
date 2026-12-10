@@ -164,6 +164,13 @@ _half_filling(H) = prod(dim, H.sites) ÷ 2
 # v0.1.1 a cached density answered every method and every ϵF, Nel and Chebyshev order.
 const _DENSITY_KEY = WeakKeyDict{MPO,Tuple}()
 
+# The MPO × MPO product each cached density was purified with (`product`, 0.3; `:zipup` for
+# the KPM density). A request with a true-metric product reuses only a density of that
+# product; one with the zip-up or lean product reuses any density at its key, as up to 0.2,
+# so that a projector computed first with `get_density(H; product)` serves the callers that
+# keep the zip-up (the RPA bubbles).
+const _DENSITY_PRODUCT = WeakKeyDict{MPO,Symbol}()
+
 # The key of a density matrix: (:mcweeny, ϵF), (:sp2, Nel) or
 # (:kpm, ϵF, order, kernel, lambda), with `Ncheb` the order actually expanded
 # (`_kpm_density_order`).
@@ -178,17 +185,20 @@ end
 _kpm_density_order(H, Ncheb) =
     H._tn_cache === nothing ? Ncheb : max(_tn_order(H._tn_cache), Ncheb)
 
-function _store_density!(H, ρ::MPO, key::Tuple)
+function _store_density!(H, ρ::MPO, key::Tuple; product::Symbol = :zipup)
     H._density_cache = ρ
     _DENSITY_KEY[ρ] = key
+    _DENSITY_PRODUCT[ρ] = product
     return ρ
 end
 
-function _cached_density(H, key::Tuple)
+function _cached_density(H, key::Tuple; product::Symbol = :zipup)
     ρ = H._density_cache
     ρ === nothing && return nothing
     stored = get(_DENSITY_KEY, ρ, nothing)
-    return (stored === nothing || stored == key) ? ρ : nothing
+    stored === nothing && return ρ
+    stored == key || return nothing
+    return (_zipup_loop(product) || get(_DENSITY_PRODUCT, ρ, :zipup) === product) ? ρ : nothing
 end
 
 # `deepcopy(H)` copies the cached density with its record (the record is keyed by the MPO
@@ -200,6 +210,8 @@ function Base.deepcopy_internal(H::TBHamiltonian, dict::IdDict)
     if ρ !== nothing
         key = get(_DENSITY_KEY, ρ, nothing)
         key === nothing || (_DENSITY_KEY[getfield(Hc, :_density_cache)] = key)
+        prod = get(_DENSITY_PRODUCT, ρ, nothing)
+        prod === nothing || (_DENSITY_PRODUCT[getfield(Hc, :_density_cache)] = prod)
     end
     return Hc
 end
@@ -610,7 +622,7 @@ function mcweeny_purify(H::TBHamiltonian;
     ρ0 = purification_initial_guess(H; ϵF=ϵF, maxdim=maxdim)
     ρ  = mcweeny_purify(ρ0; maxiters=maxiters, maxdim=maxdim, cutoff=cutoff,
                             tol=tol, verbose=verbose, product=product)
-    return _store_density!(H, ρ, _density_key(:mcweeny; ϵF=ϵF))
+    return _store_density!(H, ρ, _density_key(:mcweeny; ϵF=ϵF); product)
 end
 
 
@@ -638,7 +650,7 @@ function sp2_purify(H::TBHamiltonian;
     ρ0 = purification_initial_guess(H; maxdim=maxdim)
     ρ  = sp2_purify(ρ0, Nel; maxiters=maxiters, maxdim=maxdim, cutoff=cutoff,
                               tol=tol, verbose=verbose, product=product)
-    return _store_density!(H, ρ, _density_key(:sp2; Nel=Nel))
+    return _store_density!(H, ρ, _density_key(:sp2; Nel=Nel); product)
 end
 
 
@@ -715,7 +727,7 @@ function get_density(H::TBHamiltonian;
 
     key = _density_key(method; ϵF=ϵF, Nel=Nel, Ncheb=_kpm_density_order(H, Ncheb),
                        kernel=kernel, lambda=lambda)
-    cached = _cached_density(H, key)
+    cached = _cached_density(H, key; product)
     if cached !== nothing
         verbose && println("get_density: returning cached density matrix")
         return cached

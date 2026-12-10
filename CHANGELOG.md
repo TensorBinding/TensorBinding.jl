@@ -107,7 +107,9 @@ bonds small, and the auxiliary factors live in a register. This is a breaking re
     finite. At the defaults (`tol = 1e-5`, `cutoff = 1e-8`) most runs end quietly at a
     floor of about 1e-4.
   - The purifications take `cutoff = nothing` by default: `1e-8`, as before, with the
-    default product (see **Added**, `product`).
+    default product (see **Added**, `product`). So do `chern_marker`,
+    `valley_chern_marker`, `winding_marker` and `get_thouless_pump`: `1e-8` everywhere with
+    the default product.
 - **The 0.1 names are gone** (see **Removed**).
 
 ### Added
@@ -372,11 +374,11 @@ bonds small, and the auxiliary factors live in a register. This is a breaking re
     in 2D. At χ in the hundreds no true-metric product fits; the zip-up with the stop rule
     is what runs there, and the boundary of the projector (edges, domain walls) is not
     reliable.
-  - **What keeps the zip-up:** the SCF loops, the RPA bubbles, the markers and the GPU
-    purifications, which also take `:lean` (below). A projector computed first with
-    `get_density(H; product)` is reused from the density cache by the markers and by the
-    RPA bubbles at the same method and level; the SCF loops recompute theirs at every
-    iteration.
+  - **What keeps the zip-up:** the SCF loops, the RPA bubbles and the GPU purifications,
+    which also take `:lean` (below); the markers take `product` (below). A projector
+    computed first with `get_density(H; product)` is reused from the density cache by the
+    RPA bubbles at the same method and level; the SCF loops recompute theirs, with the
+    zip-up, at every iteration.
   - Test `test/bugfix_purification_product.jl`.
 - **`product = :lean`: the zip-up of the purifications with less memory** (`mcweeny_purify`,
   `sp2_purify`, `get_density`, `sign_mpo`, the drho functions, `chern_marker_gpu`).
@@ -399,6 +401,23 @@ bonds small, and the auxiliary factors live in a register. This is a breaking re
     memory.
   - Port of Tiago Antão's lean zip-up (APSOS shared copy, Dec 2026).
   - Test `test/bugfix_lean_product.jl`.
+- **`product` on the markers' projector** (`chern_marker`, `valley_chern_marker`,
+  `winding_marker`, `get_thouless_pump`; default `:zipup`).
+  - **Why:** a marker at an edge or a domain wall reads the boundary of P, which the zip-up
+    loop loses (above); the column evaluation (`sequential = true`) evaluates whatever P it
+    is given.
+  - With `method = :mcweeny` or `:sp2` (`P_method` of the pump) the projector is purified
+    with `product`, and `valley_chern_marker` purifies the sign of the valley operator with
+    it too. `method = :kpm` takes `:zipup` only. The marker's own MPO products keep the
+    zip-up.
+  - Their `cutoff` is `nothing` by default: 1e-8 for the marker's products and for a zip-up
+    or lean projector, as before, and the purification's size-aware default with a
+    true-metric product. A value you set is used for both.
+  - **The density cache records the product:** a request with a true-metric product
+    (`get_density` included) reuses only a projector purified with that product; a
+    `:zipup` or `:lean` request reuses any, as before, so a projector computed first with
+    `get_density(H; product)` still serves the RPA bubbles.
+  - Test `test/bugfix_marker_product.jl`.
 - **`get_ldos_spatial_gpu` warns when a 32-bit `type` meets more than 2^12 states**: single
   precision does not resolve the boundary of such a system (in Float32 the zip-up lost the ends
   of a chain from 2^12 sites). The type is used as given.
