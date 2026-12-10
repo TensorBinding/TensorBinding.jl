@@ -51,7 +51,10 @@ end
         ρ32 = c32(ρ); N = length(ρ32)
         C32 = TB._lean_product(ρ32, ρ32; cutoff = 1e-8)
         @test eltype(C32[2]) == ComplexF32
-        @test rel(dense(C32), ρd * ρd) < 1e-4
+        # cutoff 1e-8 drops ~1e-8 of the weight per bond: ~1e-4 relative, as apply's (1.2e-4 seen)
+        err32 = rel(dense(C32), ρd * ρd)
+        @test err32 < 1e-3
+        @test err32 < 2 * rel(dense(apply(ρ32, ρ32; cutoff = 1e-8)), ρd * ρd) + 1e-6
         dsite(i) = prod(dim, siteinds(C32, i))
         @test all(linkdim(C32, i) <= min(dsite(i) * (i == 1 ? 1 : linkdim(C32, i - 1)),
                                          linkdim(ρ32, i)^2) for i in 1:(N - 2))
