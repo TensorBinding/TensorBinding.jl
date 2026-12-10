@@ -97,6 +97,15 @@ bonds small, and the auxiliary factors live in a register. This is a breaking re
     needs about 4× the zip-up's memory.
   - **What keeps the zip-up:** the density matrices, Chern markers, SCF and RPA built on
     `KPM_Tn`, the momentum transform of the bands, and the non-Hermitian recursions.
+- **McWeeny purification stops at its truncation floor** (see **Changed results**).
+  - It keeps the iterate with the smallest residual ‖ρ²−ρ‖, stops after three iterations
+    without a smaller one, and returns that iterate; up to 0.2 it ran all `maxiters`
+    iterations and returned the last update. `tol` is still tested on ‖ρ²−ρ‖/‖ρ‖. Runs that
+    reach `tol`, or whose residual falls to the end, return what they returned in 0.2.
+  - A run that stops above `tol` warns once per session when its bond is at `maxdim` or its
+    residual is above 30√cutoff, and every time when the residual is above 1e-2 or not
+    finite. At the defaults (`tol = 1e-5`, `cutoff = 1e-8`) most runs end quietly at a
+    floor of about 1e-4.
 - **The 0.1 names are gone** (see **Removed**).
 
 ### Added
@@ -972,6 +981,53 @@ Each old spelling warns once per name and session (a `@warn`; under
     `scf/get_scf/cdw_local_mcweeny_complement` by 2.6e-6.
   - **Not moved:** the GPU golden cases (within their single-precision tolerance).
   - Test `test/bugfix_purification_guess.jl`.
+- **McWeeny purification returns the iterate with the smallest residual** (every caller:
+  `mcweeny_purify`, `get_density`, the SCF loops, the RPA bubbles at
+  `P_method = :purification`, the markers at `method = :mcweeny`, `sign_mpo`, the drho
+  functions, the GPU purifications).
+  - **Why:** with truncation the residual reaches a floor, and from there each iteration
+    rotates the occupied subspace further while the residual stays flat. The 0.2 loop ran
+    all 30 iterations and returned the drifted end: on a 16 × 16 Chern insulator the
+    distance to the exact projector was 5.5e-3 at iteration 12 and 2.2e-2 at 40, and a
+    correct 2^16-site chain projector fed back lost its ends from 2e-4 to 2e-3 in six
+    iterations (review of the P·P products, 7 Dec 2026). At the defaults (`tol = 1e-5`,
+    `cutoff = 1e-8`, floor ~1e-4) most runs never reach `tol`.
+  - **Now** the loop keeps the iterate with the smallest absolute residual ‖ρ²−ρ‖ (which
+    falls in exact arithmetic; the ratio to ‖ρ‖ need not, at low filling), stops after three
+    iterations without a smaller one or at a residual that is not finite, evaluates the last
+    update after `maxiters`, and returns the best iterate. `tol` is tested on the ratio, as
+    before. It warns when it stops above `tol`: once per session when the bond is at
+    `maxdim` or the residual is above 30√cutoff, every time above 1e-2 or at a residual
+    that is not finite. Runs that reach `tol`, or whose residual falls to the end, return
+    their 0.2 result bit for bit; an empty or a full band, and a single bound state below a
+    band, still give tr P = 0, N and 1. SP2 keeps its own stop.
+  - **Golden data** (both data sets):
+    - scftopo `purification/mcweeny_mpo_defaults`, `purification/get_density/mcweeny`,
+      `purification/sign_mpo`, `purification/dos_drho`, `topology/_get_projector/mcweeny`,
+      `topology/get_W/mcweeny_explicit_xfunc`, `…/mcweeny_l_Lambda`,
+      `…/trivial_mcweeny_flat`, `topology/get_C_op_MPO_from_P/plain_quenched`,
+      `…/plain_flat`, `…/plain_sequential_l1`, `…/pk_mpo`, `topology/get_C/hofstadter_mcweeny`,
+      `…/hofstadter_mcweeny_sequential_Lambda`, `…/hofstadter_auto_geometry_staggered`,
+      `topology/valley/C_K`, `…/C_K_prime_nosign_flat`, `topology/pump/thouless_pump`,
+      `…/get_thouless_pump`, `scf/swave_profiles`, `scf/pwave_profiles`,
+      `scf/get_scf/cdw_local_mcweeny_complement`, `scf/scf_meanfield/fock_builder`,
+      `scf/get_scf/magnetic_spinless_mcweeny`, `scf/get_scf/swave_hubbard`,
+      `scf/get_scf/swave_hole_complement_mu_seed`, `scf/get_scf/pwave`,
+      `scf/scf_swave_superconducting/converges_first_iteration`,
+      `scf/scf_swave_hubbard/direct`, `scf/scf_pwave_equalspin/converges_first_iteration`;
+    - rpa `density_mcweeny`, `density_mcweeny_ef03`, `bubble_cplx_mcweeny`,
+      `haydock_bubble_cplx_pair_mcweeny_verbose`, `magnon_bubble_spin2_z_defaults`,
+      `magnon_chi_spin2_z_defaults`, `magnon_wynn_spin2_z_defaults`,
+      `cheb2d_mpo_pair_mcweeny_verbose`, `cheb2d_diag_chain3_mcweeny`;
+    - gpu `chern_honeycomb_nnn_sublattice_geometry_c64` (4.6e-5).
+  - **How much they moved:** these 8- to 64-state fixtures stop at the residual floor of the
+    default cutoff, where the 0.2 loop went on iterating: 2e-5 to 5e-3 in the projectors,
+    markers and drho DOS, 1e-4 to 3e-3 in the RPA bubbles, 8e-7 to 3e-4 in the SCF readouts
+    (`cdw_local_mcweeny_complement` now ends with a bond of 3 in its mean-field H instead of
+    4). They move toward the exact projector: on the 8-site chain of
+    `purification/mcweeny_mpo_defaults` the distance went from 1.5e-3 to 2.3e-4, and from
+    3.8e-4 to 2.0e-4 for `purification/get_density/mcweeny`.
+  - Test `test/bugfix_mcweeny_stop.jl`.
 
 ### Fixed
 

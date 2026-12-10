@@ -23,7 +23,8 @@
 # Both functions accept `cutoff` and `maxdim` to control truncation
 # at each MPO-MPO multiplication step.
 #
-# 0.3: the initial guess is an exact term sum (purification_initial_guess).
+# 0.3: the initial guess is an exact term sum; the McWeeny loop returns the iterate with
+# the smallest residual and stops at the truncation floor (_mcweeny_iterate).
 #
 # Entry points: get_density, mcweeny_purify, sp2_purify, purification_initial_guess,
 #   sign_mpo, get_ldos_drho, get_dos_drho. The dispatcher behind get_density,
@@ -58,11 +59,50 @@ end
 Compute ‖ρ² - ρ‖ / ‖ρ‖ as a measure of how far `ρ` is from a
 projection.  Returns 0 for an exact density matrix.
 """
-function _idempotency_error(ρ::MPO, ρ2::MPO)
+_idempotency_error(ρ::MPO, ρ2::MPO) = first(_idempotency_residuals(ρ, ρ2))
+
+# (‖ρ² − ρ‖/‖ρ‖, ‖ρ² − ρ‖): the residual above and its absolute value, which the McWeeny
+# stop rule follows (see _mcweeny_iterate).
+function _idempotency_residuals(ρ::MPO, ρ2::MPO)
     diff = +(ρ2, -1.0 * ρ; cutoff=1e-12)
     n_diff = norm(diff)
     n_rho  = norm(ρ)
-    return n_rho > 0 ? n_diff / n_rho : n_diff
+    return (n_rho > 0 ? n_diff / n_rho : n_diff), n_diff
+end
+
+# A McWeeny run stops when its residual has not gone below its smallest value for this many
+# iterations in a row: the truncation floor (see _mcweeny_iterate).
+const _MCWEENY_PATIENCE = 3
+
+# The warning of a run that ended above `tol` (`best` the iterate returned, `best_err` its
+# ‖ρ²−ρ‖/‖ρ‖, `best_iter` its iteration, 0 for the input). A truncation at relative weight
+# `cutoff` moves an MPO by ~√cutoff of its norm, so the default pair (tol 1e-5, cutoff 1e-8:
+# floor ~1e-4) ends above tol on most runs, and such runs stay quiet. It warns when the bond
+# of `best` is at `maxdim` (a direct sign that the bond limits the projector) or the residual
+# is above 30√cutoff, once per session; and every time when the residual is above 1e-2 or
+# not finite (the projector is then wrong, not merely truncated). Quiet is not correct: a run
+# at the floor can still have lost the boundary of the system (see `mcweeny_purify`).
+function _warn_not_purified(name::AbstractString, tol, cutoff, maxdim, best::MPO, best_err,
+                            best_iter, reason)
+    best_err < tol && return nothing
+    severe  = !isfinite(best_err) || best_err > 1e-2
+    limited = maxlinkdim(best) >= maxdim
+    (severe || limited || best_err > 30 * sqrt(cutoff)) || return nothing
+    what = best_iter == 0 ?
+        "no iterate had a finite residual, and the input is returned" :
+        "the iterate with the smallest ‖ρ²−ρ‖ is returned (iteration $best_iter, " *
+        "‖ρ²−ρ‖/‖ρ‖ = $best_err)"
+    cause = limited ?
+        "its bond is at maxdim = $maxdim, which limits the projector (raise maxdim)" :
+        "the residual stalls at a floor set by the truncation (cutoff, maxdim, the MPO " *
+        "product) or by states at the Fermi level"
+    msg = "$name purification stopped without reaching tol = $tol ($reason): $what; $cause."
+    if severe
+        @warn msg _id=Symbol(name, :_not_purified_severe)
+    else
+        @warn msg maxlog=1 _id=Symbol(name, :_not_purified)
+    end
+    return nothing
 end
 
 
@@ -153,7 +193,13 @@ end
                   tol=1e-5, verbose=false) -> MPO
 
 Iterate the McWeeny map  ρ_{n+1} = 3ρ_n² - 2ρ_n³  until the
-idempotency residual ‖ρ² - ρ‖/‖ρ‖ < `tol` or `maxiters` is reached.
+idempotency residual ‖ρ² - ρ‖/‖ρ‖ < `tol`, or until ‖ρ² - ρ‖ stops falling (the
+truncation floor), or `maxiters` is reached. When `tol` is not reached the iterate with the
+smallest ‖ρ² - ρ‖ is returned (see `_mcweeny_iterate`). The default `tol` (1e-5) is below the
+floor of the default cutoff (√1e-8 = 1e-4), so most runs at the defaults end at that floor,
+quietly; a warning comes when the bond is at `maxdim`, or the residual is above 30√`cutoff`
+(once per session), or above 1e-2 (every time). A quiet run is not necessarily right: the
+zip-up product truncates in a non-orthonormal basis and can lose the boundary of a system.
 
 
 # Arguments
@@ -187,27 +233,58 @@ end
 The McWeeny loop of `mcweeny_purify`, also run on GPU MPOs by `chern_marker_gpu` and the
 GPU purifications of gpu/purification.jl. Each iteration: `ρ² = apply(ρ, ρ; maxdim,
 cutoff)`, `truncate!(ρ²; <trunc>)`, the residual ‖ρ² − ρ‖/‖ρ‖, `progress(iter, err, ρ)`,
-a stop when it is below `tol`, then `ρ ← apply(ρ, +(3ρ, −2ρ²; cutoff); maxdim, cutoff)`,
-`truncate!(ρ; <trunc>)` and `after_step()`. `<trunc>` passes the parameters named in
-`trunc` (see `_trunc_kwargs`): both on the CPU, `(:cutoff,)` on the GPU. `ρ` is not
-copied.
+a stop when it is below `tol` (that iterate is returned), the stop rule below, then
+`ρ ← apply(ρ, +(3ρ, −2ρ²; cutoff); maxdim, cutoff)`, `truncate!(ρ; <trunc>)` and
+`after_step()`. `<trunc>` passes the parameters named in `trunc` (see `_trunc_kwargs`):
+both on the CPU, `(:cutoff,)` on the GPU. `ρ` is not copied.
+
+**Stop rule (0.3).** For a spectrum in [0, 1] the map x ↦ 3x² − 2x³ takes g = x(1 − x) to
+g²(3 + 4g) ≤ g, so in exact arithmetic the absolute residual ‖ρ² − ρ‖ never rises (and falls
+unless the spectrum lies in {0, 1/2, 1}); the ratio ‖ρ² − ρ‖/‖ρ‖ can rise, since ‖ρ‖ shrinks
+while weight sits below 1/2 (few or no occupied states). With truncation ‖ρ² − ρ‖ reaches a
+floor, and from there each iteration rotates the occupied subspace a little further while it
+stays flat (the distance to the exact P went from 5.5e-3 at iteration 12 to 2.2e-2 at 40 on
+a 16 × 16 Chern insulator, review of 7 Dec 2026). The loop therefore keeps the iterate with
+the smallest ‖ρ² − ρ‖ and stops once that has not gone down for `_MCWEENY_PATIENCE` (3)
+iterations in a row; after `maxiters` updates it evaluates the last iterate as well. `tol`
+is still tested on the ratio, and a ratio that is not finite stops the loop too (a
+safeguard: on the CPU a NaN iterate already fails inside the product). If the ratio never
+went below `tol`, the iterate with the smallest ‖ρ² − ρ‖ is returned, with a warning in the
+cases `_warn_not_purified` lists. Up to 0.2 the loop ran all `maxiters` iterations and
+returned the last update, unevaluated: the same result when ‖ρ² − ρ‖ fell to the end.
 """
 function _mcweeny_iterate(ρ::MPO; maxiters::Int, maxdim::Int, cutoff::Real, tol::Real,
                           trunc::Tuple = (:maxdim, :cutoff),
                           progress = nothing, after_step = nothing)
     trunc_kwargs = _trunc_kwargs(trunc, maxdim, cutoff)
-    for iter in 1:maxiters
+    best, best_res, best_err, best_iter, stale = ρ, Inf, Inf, 0, 0
+    reason = "maxiters = $maxiters reached"
+    for iter in 1:(maxiters + 1)
         ρ2  = _mpo_sq(ρ; maxdim, cutoff, trunc)
-        err = _idempotency_error(ρ, ρ2)
-        progress === nothing || progress(iter, err, ρ)
-        err < tol && break
+        err, res = _idempotency_residuals(ρ, ρ2)
+        iter <= maxiters && progress !== nothing && progress(iter, err, ρ)
+        err < tol && return ρ
+        if res < best_res
+            best, best_res, best_err, best_iter, stale = ρ, res, err, iter, 0
+        else
+            stale += 1
+        end
+        if !isfinite(err)
+            reason = "the residual is $err at iteration $iter"
+            break
+        elseif stale >= _MCWEENY_PATIENCE
+            reason = "no smaller ‖ρ²−ρ‖ in $stale iterations"
+            break
+        end
+        iter > maxiters && break
         # 3ρ² - 2ρ³ = ρ·(3ρ - 2ρ²)
         ρ_inte = +(3.0 * ρ , -2.0 * ρ2; cutoff)
         ρ  = apply(ρ, ρ_inte; maxdim, cutoff)
         ITensorMPS.truncate!(ρ; trunc_kwargs...)
         after_step === nothing || after_step()
     end
-    return ρ
+    _warn_not_purified("McWeeny", tol, cutoff, maxdim, best, best_err, best_iter, reason)
+    return best
 end
 
 
@@ -240,7 +317,8 @@ The spectrum of `ρ0` must lie in `[0, 1]`; normalise with
 # Arguments
 - `ρ0`    : initial density matrix MPO with spectrum ⊆ [0,1]
 - `Nel`   : target electron number (Tr of the converged projector)
-- remaining kwargs: same as `mcweeny_purify`
+- remaining kwargs: same as `mcweeny_purify`; the stop at the residual minimum of
+  `mcweeny_purify` is not SP2's, which has the stop above
 """
 function sp2_purify(ρ0::MPO, Nel::Real;
                     maxiters::Int   = 40,

@@ -7,6 +7,8 @@
 # CUDA.jl 5.9.5 on NVIDIA GeForce RTX 4060 Laptop GPU: state_traj_abs_block_c64, state_traj_abs_pointavg_abs_c64, state_traj_imag_xgroups_normalize_mpo_c64, state_traj_probability_pointavg_abs2_c64, state_traj_real_point_all_c64.
 # Rerun with --only from src/ tree 4afd2aba2b25 with Julia 1.12.3,
 # CUDA.jl 5.9.5 on NVIDIA GeForce RTX 4060 Laptop GPU: bands_bilayer_projlayer_c64, bands_honeycomb_projsl_grid2d_c64, bands_square_kpath_c64.
+# Rerun with --only from src/ tree e83166f4d672 with Julia 1.12.3,
+# CUDA.jl 5.9.5 on NVIDIA GeForce RTX 4060 Laptop GPU: chern_honeycomb_nnn_sublattice_geometry_c64.
 # Regenerate only for an intentional behaviour change; see the generator's header.
 #
 # Each entry is (name, gpu, cpu): `gpu` is the GPU output of the case of that
@@ -355,8 +357,8 @@ push!(GPU_GOLDEN_CASES, (name = "chern_chern8_kpm_lambda_c64",
     cpu = (C = ComplexF64[-0.3269521867273604 + 0.0im, -0.8416907228594814 + 0.0im],)))
 
 push!(GPU_GOLDEN_CASES, (name = "chern_honeycomb_nnn_sublattice_geometry_c64",
-    gpu = (C = ComplexF64[6.601534495189414e-5 + 0.0im, -6.603379649998901e-5 + 0.0im],),
-    cpu = (C = ComplexF64[6.597794543617257e-5 + 0.0im, -6.597831698670418e-5 + 0.0im],)))
+    gpu = (C = ComplexF64[2.0102573090036044e-5 + 0.0im, -2.0100159690234866e-5 + 0.0im],),
+    cpu = (C = ComplexF64[2.0100274435309276e-5 + 0.0im, -2.0100366237443764e-5 + 0.0im],)))
 
 push!(GPU_GOLDEN_CASES, (name = "chern_unknown_method_throws",
     gpu = (exception = :ErrorException, message_prefix = "chern_marker_gpu: unknown method :bogus. Choose :mcweeny, :s"),

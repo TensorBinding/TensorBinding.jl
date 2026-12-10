@@ -3,6 +3,8 @@
 # Pinned outputs of the GPU entry points (src/gpu/*.jl), checked by
 # test/golden_gpu.jl. Generated from src/ tree 61a183c55f66
 # with Julia 1.12.3, CUDA.jl 5.9.5 on NVIDIA GeForce RTX 4060 Laptop GPU.
+# Rerun with --only from src/ tree e83166f4d672 with Julia 1.12.3,
+# CUDA.jl 5.9.5 on NVIDIA GeForce RTX 4060 Laptop GPU: chern_honeycomb_nnn_sublattice_geometry_c64.
 # Regenerate only for an intentional behaviour change; see the generator's header.
 # In the :auto site layout (TB_GOLDEN_LAYOUT=auto: every case run with the builders' default at :auto).
 #
@@ -352,8 +354,8 @@ push!(GPU_GOLDEN_CASES, (name = "chern_chern8_kpm_lambda_c64",
     cpu = (C = ComplexF64[-0.3269521867273847 + 0.0im, -0.8416907228588424 + 0.0im],)))
 
 push!(GPU_GOLDEN_CASES, (name = "chern_honeycomb_nnn_sublattice_geometry_c64",
-    gpu = (C = ComplexF64[6.582313326488172e-5 + 0.0im, -6.581524305728207e-5 + 0.0im],),
-    cpu = (C = ComplexF64[6.597706082092808e-5 + 0.0im, -6.597734821600236e-5 + 0.0im],)))
+    gpu = (C = ComplexF64[2.0101329735990837e-5 + 0.0im, -2.0099040051139853e-5 + 0.0im],),
+    cpu = (C = ComplexF64[2.010040338306559e-5 + 0.0im, -2.010046124543748e-5 + 0.0im],)))
 
 push!(GPU_GOLDEN_CASES, (name = "chern_unknown_method_throws",
     gpu = (exception = :ErrorException, message_prefix = "chern_marker_gpu: unknown method :bogus. Choose :mcweeny, :s"),
