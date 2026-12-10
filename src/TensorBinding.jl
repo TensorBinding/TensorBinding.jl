@@ -105,8 +105,9 @@ export chern_marker_gpu, get_bands_gpu, get_dos_stochastic_gpu,
 # core/MPOTools.jl           mpo_kron, interleave_mpo & co., compose_power, _site_projector_mpo,
 #                            _mpo_distance, the size-aware default cutoff of the builders
 #                            (_default_mpo_cutoff, _mpo_cutoff), the rule of the term sums of the
-#                            adders (_sum_terms, _dsum, _sum_cutoff, _term_cutoff)
-#                            → Utils
+#                            adders (_sum_terms, _dsum, _sum_cutoff, _term_cutoff), the MPO × MPO
+#                            products (_mpo_product; _lean_product, the zip-up in slices)
+#                            → Utils, gpu/device*
 # lattice/automata.jl        exact carry-automaton MPOs of lattice operators (_automaton_mpo:
 #                            per-register carry transducers, direct sum, exact minimisation),
 #                            the row-major digit order, a dense reference

@@ -26,7 +26,8 @@
 # 0.3: the initial guess is an exact term sum; the McWeeny loop returns the iterate with
 # the smallest residual and stops at the truncation floor (_mcweeny_iterate); `product`
 # (default :zipup, the 0.2 loop) runs the loops with a true-metric MPO product
-# (core/MPOTools.jl §8), exact sums and the size-aware cutoff (_purification_cutoff).
+# (core/MPOTools.jl §8), exact sums and the size-aware cutoff (_purification_cutoff), or
+# (:lean) the 0.2 loop with a memory-lean zip-up (_lean_product).
 #
 # Entry points: get_density, mcweeny_purify, sp2_purify, purification_initial_guess,
 #   sign_mpo, get_ldos_drho, get_dos_drho. The dispatcher behind get_density,
@@ -42,14 +43,15 @@
 # ============================================================
 
 """
-    _mpo_sq(ρ; maxdim, cutoff, trunc=(:maxdim, :cutoff)) -> MPO
+    _mpo_sq(ρ; maxdim, cutoff, trunc=(:maxdim, :cutoff), product=:zipup) -> MPO
 
-Compute `ρ²` via `apply` and truncate immediately.  The intermediate
-bond dimension of `apply` is controlled by `maxdim`; the truncation receives the
-parameters named in `trunc` (`(:cutoff,)` in the GPU purifications).
+Compute `ρ²` via `apply` (`_lean_product` with `product = :lean`) and truncate
+immediately.  The intermediate bond dimension of the product is controlled by `maxdim`; the
+truncation receives the parameters named in `trunc` (`(:cutoff,)` in the GPU purifications).
 """
-function _mpo_sq(ρ::MPO; maxdim::Int, cutoff::Real, trunc::Tuple = (:maxdim, :cutoff))
-    ρ2 = apply(ρ, ρ; maxdim, cutoff)
+function _mpo_sq(ρ::MPO; maxdim::Int, cutoff::Real, trunc::Tuple = (:maxdim, :cutoff),
+                 product::Symbol = :zipup)
+    ρ2 = _zipup_apply(ρ, ρ; maxdim, cutoff, product)
     ITensorMPS.truncate!(ρ2; _trunc_kwargs(trunc, maxdim, cutoff)...)
     return ρ2
 end
@@ -72,7 +74,7 @@ function _idempotency_residuals(ρ::MPO, ρ2::MPO)
     return (n_rho > 0 ? n_diff / n_rho : n_diff), n_diff
 end
 
-# The same pair on the loops with a true-metric product (`product` ≠ :zipup): the distance
+# The same pair on the loops with a true-metric product (not :zipup or :lean): the distance
 # read off the exact difference (`_mpo_distance`), free of the ~√eps·‖ρ‖ floor of the
 # density-matrix `+` above.
 function _idempotency_distances(ρ::MPO, ρ2::MPO)
@@ -83,18 +85,27 @@ end
 
 # The MPO × MPO products a purification takes (`product`; core/MPOTools.jl §8).
 function _check_purification_product(product::Symbol, fname::AbstractString)
-    product in (:zipup, :exact, :densitymatrix, :wide) ||
-        throw(ArgumentError("$fname: product is :zipup, :exact, :densitymatrix or :wide, " *
-                            "got $(repr(product))"))
+    product in (:zipup, :lean, :exact, :densitymatrix, :wide) ||
+        throw(ArgumentError("$fname: product is :zipup, :lean, :exact, :densitymatrix or " *
+                            ":wide, got $(repr(product))"))
     return product
 end
 
+# The products that run the 0.2 loop (the density-matrix `+`, the residual of that `+`):
+# the zip-up and its memory-lean twin.
+_zipup_loop(product::Symbol) = product === :zipup || product === :lean
+
+# A·B in the 0.2 loop: `apply` (:zipup) or `_lean_product` (:lean), at `maxdim` and `cutoff`.
+_zipup_apply(A::MPO, B::MPO; maxdim, cutoff, product::Symbol) =
+    product === :lean ? _lean_product(A, B; cutoff, maxdim) : apply(A, B; maxdim, cutoff)
+
 # The truncation cutoff of a purification on a site space of dimension D: `cutoff = nothing`
-# is 1e-8 with the zip-up (the 0.2 default) and min(1e-8, 1e-4/D) with a true-metric
-# product; a value you set is used as given, with a warning above 1e-2/D on a true-metric
-# product (the convention of the KPM recursions, `_kpm_cutoff`).
+# is 1e-8 with the zip-up and the lean product (the 0.2 default) and min(1e-8, 1e-4/D) with a
+# true-metric product; a value you set is used as given, with a warning above 1e-2/D on a
+# true-metric product (the convention of the KPM recursions, `_kpm_cutoff`).
 _purification_cutoff(cutoff, product::Symbol, ρ::MPO, fname::AbstractString) =
-    _kpm_cutoff(cutoff, product, _site_space_dim(_mpo_ket_sites(ρ)), fname)
+    _kpm_cutoff(cutoff, _zipup_loop(product) ? :zipup : product,
+                _site_space_dim(_mpo_ket_sites(ρ)), fname)
 
 # A McWeeny run stops when its residual has not gone below its smallest value for this many
 # iterations in a row: the truncation floor (see _mcweeny_iterate).
@@ -216,9 +227,9 @@ function _purified_pair(guess, a_p, a_m; maxiters, maxdim, cutoff, tol, verbose,
 end
 
 # a·(ρ₊ − ρ₋), truncated with `maxdim` and `cutoff`: the density-matrix `+` with the
-# zip-up product (0.2), the exact difference truncated once with a true-metric one.
+# zip-up or lean product (0.2), the exact difference truncated once with a true-metric one.
 function _scaled_difference(a::Real, ρ_p, ρ_m; maxdim, cutoff, product::Symbol)
-    if product === :zipup
+    if _zipup_loop(product)
         d = a * +(ρ_p, -1.0 * ρ_m; maxdim=maxdim, cutoff=cutoff)
     else
         T = eltype(ρ_p[1])
@@ -251,14 +262,19 @@ quietly; a warning comes when the bond is at `maxdim`, or the residual is above 
 - `maxiters` : maximum number of iterations
 - `maxdim`   : maximum MPO bond dimension during multiplication
 - `cutoff`   : cutoff during truncation; `nothing` (default) is `1e-8` with the zip-up
-               product and `min(1e-8, 1e-4/D)` with the others (D the dimension of the
-               site space); a value you set is used as given
+               products (`:zipup`, `:lean`) and `min(1e-8, 1e-4/D)` with the others (D
+               the dimension of the site space); a value you set is used as given
 - `tol`      : convergence threshold on ‖ρ²−ρ‖/‖ρ‖
 - `verbose`  : print the residual every 15 iterations
 - `product`  : the MPO × MPO product (0.3). `:zipup` (default) is the 0.2 loop.
                `:densitymatrix`, `:exact` or `:wide` truncate in the true metric
                (core/MPOTools.jl §8): exact sums, the residual from the exact
-               difference and the size-aware cutoff above.
+               difference and the size-aware cutoff above. `:lean` is the 0.2 loop
+               with the zip-up assembled slice by slice (`_lean_product`): the same
+               products to rounding, without the zip-up's d²χ³ intermediate (8.6 GB
+               at χ = 512 in ComplexF64) once it exceeds the slice budget
+               (`TensorBinding._LEAN_MEM_BUDGET[]`, 4 GB); for P·P at χ in the
+               hundreds, on the GPU. Not more accurate than `:zipup`.
 
 # Products
 The default loop multiplies with the zip-up, which truncates in a non-orthonormal basis,
@@ -276,7 +292,8 @@ hold up to 4χ⁴ numbers per bond in the update product, whose second factor ha
 (~0.3 GB per bond at χ = 48 in ComplexF64, 1 GB at χ = 64; it warns above half the free
 memory): χ ≈ 50–64 in 2D. `:exact` holds the full product (bond χ²): small systems only.
 At χ in the hundreds no true-metric product fits (`:wide` at 4·`maxdim` costs ~16× the
-zip-up): there the zip-up runs, with the stop at the residual minimum, and the boundary
+zip-up): there the zip-up runs (`:lean` where its intermediate does not fit in memory),
+with the stop at the residual minimum, and the boundary
 content of the projector (edges, domain walls) is not reliable. For a local Chern marker
 evaluate the columns of P (`chern_marker(…; sequential = true)`) rather than operator
 products.
@@ -314,7 +331,8 @@ a stop when it is below `tol` (that iterate is returned), the stop rule below, t
 both on the CPU, `(:cutoff,)` on the GPU. `ρ` is not copied; `cutoff` is the value used
 (the callers resolve `nothing`).
 
-With `product` ≠ `:zipup` an iteration is instead `ρ² = _mpo_product(ρ, ρ)`, the residual
+With `product = :lean` the two products are `_lean_product` (the zip-up with less memory).
+With a true-metric `product` an iteration is instead `ρ² = _mpo_product(ρ, ρ)`, the residual
 `_mpo_distance(ρ², ρ)/‖ρ‖`, `M = truncate!(_dsum(3ρ, −2ρ²); cutoff, maxdim = 2maxdim)` and
 `ρ ← _mpo_product(ρ, M)`, each product truncated once at (`cutoff`, `maxdim`) in the true
 metric (`trunc` is then not used), with scalars of the element type of `ρ`.
@@ -338,7 +356,7 @@ function _mcweeny_iterate(ρ::MPO; maxiters::Int, maxdim::Int, cutoff::Real, tol
                           trunc::Tuple = (:maxdim, :cutoff), product::Symbol = :zipup,
                           progress = nothing, after_step = nothing)
     trunc_kwargs = _trunc_kwargs(trunc, maxdim, cutoff)
-    true_metric  = product !== :zipup
+    true_metric  = !_zipup_loop(product)
     best, best_res, best_err, best_iter, stale = ρ, Inf, Inf, 0, 0
     reason = "maxiters = $maxiters reached"
     for iter in 1:(maxiters + 1)
@@ -346,7 +364,7 @@ function _mcweeny_iterate(ρ::MPO; maxiters::Int, maxdim::Int, cutoff::Real, tol
             ρ2  = _mpo_product(ρ, ρ; alg = product, cutoff, maxdim)
             err, res = _idempotency_distances(ρ, ρ2)
         else
-            ρ2  = _mpo_sq(ρ; maxdim, cutoff, trunc)
+            ρ2  = _mpo_sq(ρ; maxdim, cutoff, trunc, product)
             err, res = _idempotency_residuals(ρ, ρ2)
         end
         iter <= maxiters && progress !== nothing && progress(iter, err, ρ)
@@ -372,7 +390,7 @@ function _mcweeny_iterate(ρ::MPO; maxiters::Int, maxdim::Int, cutoff::Real, tol
             ρ = _mpo_product(ρ, ρ_inte; alg = product, cutoff, maxdim)
         else
             ρ_inte = +(3.0 * ρ , -2.0 * ρ2; cutoff)
-            ρ  = apply(ρ, ρ_inte; maxdim, cutoff)
+            ρ  = _zipup_apply(ρ, ρ_inte; maxdim, cutoff, product)
             ITensorMPS.truncate!(ρ; trunc_kwargs...)
         end
         after_step === nothing || after_step()
@@ -441,7 +459,8 @@ The SP2 loop of `sp2_purify`, also run on GPU MPOs by `chern_marker_gpu`. Each i
 `ρ ← ρ²` when Tr ρ² ≥ `Nel`, else `ρ ← +(2ρ, −ρ²; <add_trunc>)` and
 `truncate!(ρ; <trunc>)`; `after_step()` ends every iteration that did not stop. The
 CPU truncates with both parameters and sums with `cutoff`; the GPU truncates with
-`cutoff` and sums with both. `ρ` is not copied. With `product` ≠ `:zipup`:
+`cutoff` and sums with both. `ρ` is not copied. `product = :lean` squares with
+`_lean_product`. With a true-metric `product`:
 `ρ² = _mpo_product(ρ, ρ)` truncated once in the true metric, the residual
 `_mpo_distance(ρ², ρ)/‖ρ‖`, and `ρ ← truncate!(_dsum(2ρ, −ρ²); cutoff, maxdim)`
 (`trunc` and `add_trunc` are then not used).
@@ -469,14 +488,14 @@ function _sp2_iterate(ρ::MPO, Nel::Real; maxiters::Int, maxdim::Int, cutoff::Re
                       progress = nothing, after_step = nothing)
     trunc_kwargs = _trunc_kwargs(trunc, maxdim, cutoff)
     add_kwargs   = _trunc_kwargs(add_trunc, maxdim, cutoff)
-    true_metric  = product !== :zipup
+    true_metric  = !_zipup_loop(product)
     best, best_err = ρ, Inf
     for iter in 1:maxiters
         if true_metric
             ρ2  = _mpo_product(ρ, ρ; alg = product, cutoff, maxdim)
             err = first(_idempotency_distances(ρ, ρ2))
         else
-            ρ2  = _mpo_sq(ρ; maxdim, cutoff, trunc)
+            ρ2  = _mpo_sq(ρ; maxdim, cutoff, trunc, product)
             err = _idempotency_error(ρ, ρ2)
         end
         progress === nothing || progress(iter, err, ρ)
@@ -667,7 +686,7 @@ method, Fermi level, `Nel` and order).
 - `tol`     : Idempotency convergence tolerance (purification). Default `1e-5`.
 - `verbose` : Print iteration progress. Default `false`.
 - `product` : The MPO × MPO product of the purifications (0.3; `:zipup`, the default,
-  `:densitymatrix`, `:exact` or `:wide`; see `mcweeny_purify`). The `:kpm` density
+  `:lean`, `:densitymatrix`, `:exact` or `:wide`; see `mcweeny_purify`). The `:kpm` density
   takes `:zipup` only: it expands the cached Chebyshev list, which `KPM_Tn(H, N;
   product)` builds with the product of your choice.
 """

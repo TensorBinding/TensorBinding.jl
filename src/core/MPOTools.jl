@@ -406,6 +406,8 @@ end
 #                   `truncate!(cutoff, maxdim)`: close to the true metric at ~16× the zip-up's
 #                   time and 4× its memory; for the GPU.
 # The cutoff of :exact, :densitymatrix and :wide is relative to ‖AB‖².
+# `_lean_product` (below) is the zip-up again, with less memory: the purification loops take it
+# (`product = :lean`), the KPM recursions do not (they need the true metric).
 function _mpo_product(A::MPO, B::MPO; alg::Symbol = :zipup, cutoff::Real, maxdim = nothing)
     mkw = maxdim === nothing ? (;) : (; maxdim)
     if alg === :zipup
@@ -479,5 +481,125 @@ function _densitymatrix_product(A::MPO, B::MPO; cutoff::Real, maxdim = nothing, 
         Rc = ((Rc * U) * sBc[j - 1]) * sAc[j - 1]
     end
     C[1] = R
+    return replaceprime(C, 2 => 1)
+end
+
+# The memory budget of one slice of the lean product (bytes; `_lean_product`).
+const _LEAN_MEM_BUDGET = Ref{Float64}(4.0e9)
+
+# The 0/1 matrix that picks the values `rng` of the index `big` into a new index, in the array
+# type of `like` (its device and element type; a 0/1 matrix is exact in any of them).
+function _slice_selector(like::ITensor, big::Index, rng::UnitRange{Int})
+    small = Index(length(rng), "slice")
+    mat = zeros(Float64, dim(big), length(rng))
+    for (j, v) in enumerate(rng)
+        mat[v, j] = 1.0
+    end
+    return NDTensors.Adapt.adapt(NDTensors.unwrap_array_type(like), ITensor(mat, big, small)), small
+end
+
+# A·B by the zip-up of `apply(A, B; cutoff, maxdim)` without its d²χ³ intermediate. At each
+# site the zip-up forms M = R·A_i·B_i, with the new bond and both right links of A and B
+# (d²χ_C χ_A χ_B numbers: 8.6 GB at χ = 512 in ComplexF64), and factorises it with the eigen
+# of ρ = M M† on the left indices (`factorize` above a cutoff of 1e-12). Here ρ is accumulated
+# over slices of A's right link of at most `mem_budget` bytes each, truncated as `factorize`
+# does (the same eigen call, `maxdim` clamped to the rank bound), and the remainder U†M is
+# assembled slice by slice. The peak is the remainder and its successor, χ_C χ_A χ_B numbers
+# each (2χ³ for P·P, 4χ³ for the McWeeny update, whose second factor has bond 2χ), plus about
+# three slices; with one slice (an intermediate below the budget) it is the zip-up's. The last
+# two sites are factorised as in the zip-up, and its closing `truncate!` follows (no cutoff:
+# it regauges and trims each bond to its local rank). The result is `apply(A, B; cutoff,
+# maxdim)` to rounding, bonds included. So the same non-orthonormal metric as the zip-up
+# (see above): for a memory-bound P·P, not for accuracy. At a cutoff ≤ 1e-12 the zip-up
+# switches to an SVD; the eigen step here squares the singular values (it warns).
+function _lean_product(A::MPO, B::MPO; cutoff::Real, maxdim = nothing, mindim::Int = 1,
+                       mem_budget::Real = _LEAN_MEM_BUDGET[])
+    N = length(A)
+    N != length(B) && throw(DimensionMismatch("_lean_product: lengths differ ($N vs $(length(B)))"))
+    mem_budget > 0 || throw(ArgumentError("_lean_product: mem_budget must be positive, got $mem_budget"))
+    cutoff = Float64(cutoff)
+    cutoff <= 1e-12 && @warn "_lean_product: at cutoff = $cutoff ≤ 1e-12 the eigen step squares " *
+        "the singular values (the zip-up takes an SVD there); bonds can fill with rounding " *
+        "noise up to maxdim." maxlog=1 _id=:lean_product_small_cutoff
+    md = something(maxdim, typemax(Int))
+    N <= 2 && return apply(A, B; cutoff, maxdim = md, mindim)
+    Ap = orthogonalize(prime(A), 1)       # apply(A, B) = replaceprime(A'·B, 2 => 1)
+    Bo = orthogonalize(B, 1)
+    Ap = sim(linkinds, Ap)                # A and B may be the same MPO
+    sA = siteinds(uniqueinds, Ap, Bo)
+    sB = siteinds(uniqueinds, Bo, Ap)
+    ElT = promote_type((eltype(Ap[j]) for j in 1:N)..., (eltype(Bo[j]) for j in 1:N)...)
+    ongpu = _is_gpu_tensor(Ap[1])
+
+    C  = MPO(N)
+    lC = Index[]                          # the link into C[i] from the left
+    R  = nothing                          # the remainder carried right: (lC, rA, rB)
+    for i in 1:(N - 2)
+        rA = commonind(Ap[i], Ap[i + 1])
+        rB = commonind(Bo[i], Bo[i + 1])
+        left_inds = Index[sA[i]..., sB[i]..., lC...]
+        # the values of rA that fit in one slice of the (lC, sA, sB, slice, rB) tensor
+        per_val = prod(dim.(left_inds)) * dim(rB) * sizeof(ElT)
+        m = mem_budget / per_val >= dim(rA) ? dim(rA) : max(1, floor(Int, mem_budget / per_val))
+        slices = [k:min(k + m - 1, dim(rA)) for k in 1:m:dim(rA)]
+        single = length(slices) == 1
+        # pass 1: ρ = Σ_k M_k M_k† on the left indices
+        Mfull = nothing; ρ = nothing; Lis = nothing; simLis = nothing
+        for rng in slices
+            if single
+                Mk = R === nothing ? Ap[i] * Bo[i] : (R * Ap[i]) * Bo[i]
+                Mfull = Mk
+            else
+                Sel, _ = _slice_selector(Ap[i], rA, rng)
+                Ak = Ap[i] * Sel
+                Mk = R === nothing ? Ak * Bo[i] : (R * Ak) * Bo[i]
+            end
+            if Lis === nothing
+                Lis = commoninds(Mk, left_inds)
+                simLis = sim(Lis)
+            end
+            contrib = Mk * replaceinds(dag(Mk), Lis, simLis)
+            ρ = ρ === nothing ? contrib : ρ + contrib
+        end
+        # the truncated eigendecomposition of factorize (factorize_eigen), with its rank clamp
+        mdi = min(md, prod(dim, Lis), dim(rA) * dim(rB))
+        F = eigen(ρ, Lis, simLis; ishermitian = true, mindim, maxdim = mdi, cutoff,
+                  tags = tags(rA))
+        ρ = nothing
+        lnew = uniqueind(F.Vt, Lis)
+        l0 = setprime(lnew, 0)            # factorize resets the new link to prime level 0
+        U = replaceind(F.Vt, lnew, l0)    # (Lis..., l0), orthonormal columns
+        lnew = l0
+        C[i] = U
+        # pass 2: the remainder U†M, assembled slice by slice into one array
+        if single
+            Rnew = dag(U) * Mfull
+            Mfull = nothing
+        else
+            like = NDTensors.data(NDTensors.storage(ITensors.tensor(U)))
+            Rfull = similar(like, ElT, (dim(lnew), dim(rA), dim(rB)))
+            for rng in slices
+                Sel, sk = _slice_selector(Ap[i], rA, rng)
+                part = dag(U) * (R === nothing ? (Ap[i] * Sel) * Bo[i] :
+                                                 (R * (Ap[i] * Sel)) * Bo[i])
+                Rfull[:, rng, :] .= ITensors.array(part, lnew, sk, rB)
+            end
+            Rnew = ITensors.itensor(Rfull, lnew, rA, rB)
+        end
+        R  = Rnew
+        lC = Index[lnew]
+        # free the previous remainder and the slices once they are large (above 256 MB, or
+        # sliced); on the GPU return the blocks to the driver after every site (the pool's
+        # fragmentation otherwise fails χ³ allocations at ~50 % occupancy)
+        (single && sizeof(ElT) * dim(lnew) * dim(rA) * dim(rB) < 2^28) || GC.gc(false)
+        ongpu && _gpu_gc!()
+    end
+    # the last two sites, as the zip-up
+    i = N - 1
+    M = R * Ap[i] * Bo[i] * Ap[i + 1] * Bo[i + 1]
+    C[N - 1], C[N] = factorize(M, Index[sA[i]..., sB[i]..., lC...]; ortho = "right",
+                               tags = tags(commonind(Ap[i], Ap[i + 1])), cutoff,
+                               maxdim = md, mindim)
+    ITensorMPS.truncate!(C)               # the zip-up's closing regauge (no cutoff, no maxdim)
     return replaceprime(C, 2 => 1)
 end

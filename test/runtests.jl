@@ -212,6 +212,7 @@ include("bugfix_kpm_product.jl")            # the true-metric KPM product, opt-i
 include("bugfix_purification_guess.jl")     # the exact initial guess of the purifications (0.3)
 include("bugfix_mcweeny_stop.jl")           # McWeeny stops at its truncation floor (0.3)
 include("bugfix_purification_product.jl")   # the opt-in product of the purifications (0.3)
+include("bugfix_lean_product.jl")           # the lean zip-up of the purifications (0.3)
 include("bugfix_marker_operator_warning.jl")  # the marker operator path warns (0.3)
 
 # The lattice builders as exact carry automata (src/lattice/automata.jl).

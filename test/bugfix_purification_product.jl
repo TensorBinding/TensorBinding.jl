@@ -78,7 +78,7 @@ end
     @testset "keywords" begin
         H = gapped(4)
         @test_throws ArgumentError mcweeny_purify(H; product = :foo)
-        @test_throws ArgumentError sp2_purify(H; product = :lean)
+        @test_throws ArgumentError sp2_purify(H; product = :foo)
         @test_throws ArgumentError TB.sign_mpo(H.mpo, H.sites; product = :foo)
         @test_throws ArgumentError TB.get_density(H; method = :kpm, product = :densitymatrix)
         D = 2.0^4; ρ = TB.purification_initial_guess(H)

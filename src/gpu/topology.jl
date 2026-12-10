@@ -15,7 +15,7 @@
                      method=:mcweeny, fermi=0.0, l=nothing, Lambda=10,
                      Ncheb=300, maxdim=500, cutoff=1e-8,
                      Nel=nothing, quenched=true, dtype=ComplexF32,
-                     printinfo=false) -> Function
+                     printinfo=false, product=:zipup) -> Function
 
 GPU-accelerated real-space Chern marker.  Mirrors `chern_marker` but runs all
 MPO×MPO products (projector assembly and C1–C4 construction) on GPU.
@@ -38,6 +38,11 @@ Returns the same closure `C_at(uc::Int) -> ComplexF64` as `chern_marker`.
   local markers use the CPU `chern_marker(…; sequential = true)`.
 - The default `method` is `:mcweeny` (`chern_marker` defaults to `:kpm`), and
   `printinfo` prints progress.
+- `product` (0.3) is the MPO × MPO product of the McWeeny and SP2 loops: `:zipup` (default,
+  the 0.2 loop) or `:lean`, the same loop with the zip-up assembled slice by slice
+  (`_lean_product`: the same products to rounding, without the d²χ³ intermediate once it
+  exceeds the slice budget). The marker assembly keeps the zip-up, at bonds of the same
+  size, and can still run out of memory where the purification no longer does.
 
 All other keyword arguments are identical to `chern_marker` (up to v0.1.1 this function
 was `get_C_gpu`).
@@ -53,7 +58,9 @@ function chern_marker_gpu(H::TBHamiltonian, xfunc=nothing, yfunc=nothing;
                    Nel              = nothing,
                    quenched::Bool   = true,
                    dtype::Type{<:Complex} = ComplexF32,
-                   printinfo::Bool  = false)
+                   printinfo::Bool  = false,
+                   product::Symbol  = :zipup)
+    _check_gpu_purification_product(product, "chern_marker_gpu")
 
     Λ_val = Float64(something(Lambda, 10))
     Ncheb = something(Ncheb, 300)
@@ -86,7 +93,7 @@ function chern_marker_gpu(H::TBHamiltonian, xfunc=nothing, yfunc=nothing;
     if method == :mcweeny
         printinfo && _gpu_log("McWeeny purification on GPU..."; indent=0)
         P = _mcweeny_iterate(P; maxiters=30, maxdim, cutoff=Float64(cutoff), tol=1e-5,
-                             trunc=(:cutoff,), after_step=_gpu_gc!,
+                             trunc=(:cutoff,), after_step=_gpu_gc!, product,
                              progress = printinfo ? function (iter, err, ρ)
                                  iter % 5 == 0 &&
                                      println("  McWeeny iter $iter: err=$err  maxlinkdim=$(maxlinkdim(ρ))")
@@ -97,6 +104,7 @@ function chern_marker_gpu(H::TBHamiltonian, xfunc=nothing, yfunc=nothing;
         printinfo && _gpu_log("SP2 purification on GPU (Nel=$Nel_val)..."; indent=0)
         P = _sp2_iterate(P, Nel_val; maxiters=40, maxdim, cutoff=Float64(cutoff), tol=1e-5,
                          trunc=(:cutoff,), add_trunc=(:cutoff, :maxdim), after_step=_gpu_gc!,
+                         product,
                          progress = printinfo ? function (iter, err, ρ)
                              println("  SP2 iter $iter: err=$err  maxlinkdim=$(maxlinkdim(ρ))")
                          end : nothing)

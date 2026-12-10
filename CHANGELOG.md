@@ -373,10 +373,32 @@ bonds small, and the auxiliary factors live in a register. This is a breaking re
     is what runs there, and the boundary of the projector (edges, domain walls) is not
     reliable.
   - **What keeps the zip-up:** the SCF loops, the RPA bubbles, the markers and the GPU
-    purifications. A projector computed first with `get_density(H; product)` is reused from
-    the density cache by the markers and by the RPA bubbles at the same method and level;
-    the SCF loops recompute theirs at every iteration.
+    purifications, which also take `:lean` (below). A projector computed first with
+    `get_density(H; product)` is reused from the density cache by the markers and by the
+    RPA bubbles at the same method and level; the SCF loops recompute theirs at every
+    iteration.
   - Test `test/bugfix_purification_product.jl`.
+- **`product = :lean`: the zip-up of the purifications with less memory** (`mcweeny_purify`,
+  `sp2_purify`, `get_density`, `sign_mpo`, the drho functions, `chern_marker_gpu`).
+  - **Why:** at each site the zip-up `apply(A, B)` forms an intermediate with the new bond
+    and both right links, d²χ³ numbers (8.6 GB at χ = 512 in ComplexF64), which bounds the
+    bond of a P·P on a GPU.
+  - **What it does** (`_lean_product`): it accumulates the reduced density matrix of that
+    intermediate over slices of A's right link, truncates it as the zip-up's `factorize`
+    does above a cutoff of 1e-12, and assembles the remainder slice by slice. The result is
+    `apply`'s product to rounding. The peak is two remainders (χ_C·χ_A·χ_B numbers each: 2χ³
+    for P·P, 4χ³ for the McWeeny update) plus about three slices of at most
+    `TensorBinding._LEAN_MEM_BUDGET[]` bytes (4 GB). An intermediate below the budget is
+    formed whole, as in the zip-up, so it saves memory only above it: for P·P in ComplexF64
+    from χ ≈ 400 at the default budget.
+  - It runs the 0.2 loop (`cutoff = nothing` is 1e-8) and is not more accurate than `:zipup`:
+    the boundary caveat above holds. At a cutoff ≤ 1e-12 it warns (its eigen step squares
+    the singular values where the zip-up takes an SVD). The KPM recursions do not take it.
+  - `chern_marker_gpu(…; product = :lean)` relieves only the purification: the marker
+    assembly multiplies with the zip-up at bonds of the same size and can still run out of
+    memory.
+  - Port of Tiago Antão's lean zip-up (APSOS shared copy, Dec 2026).
+  - Test `test/bugfix_lean_product.jl`.
 - **`get_ldos_spatial_gpu` warns when a 32-bit `type` meets more than 2^12 states**: single
   precision does not resolve the boundary of such a system (in Float32 the zip-up lost the ends
   of a chain from 2^12 sites). The type is used as given.
