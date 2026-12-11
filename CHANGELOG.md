@@ -442,6 +442,33 @@ bonds small, and the auxiliary factors live in a register. This is a breaking re
     `chern_marker_gpu` has no `evaluation`.
   - Port of Tiago Antão's local marker (APSOS shared copy, Dec 2026).
   - Test `test/bugfix_marker_columns.jl`.
+- **`expand_basis` for two-site TDVP** (`evolve_with_tdvp`, `tdvp_evolve`; opt-in, CPU):
+  before every `expand_every`-th step the bond bases of the state are enlarged with the
+  Krylov vectors H|ψ⟩, …, H^k|ψ⟩ (the loop of `ITensorMPS.expand(…; alg =
+  "global_krylov")`, Yang and White, PRB 102, 094315).
+  - **Why:** from a state of low bond dimension, two-site TDVP at a finite `cutoff` never
+    generates a hop that flips three or more qubits (the carries 0111 → 1000, such as the
+    middle bond of a chain), at t = 0 or when the state reaches such a boundary later, and
+    nothing signals it. On a 1024-site AAH chain at the default cutoff (`maxdim = 12`,
+    `dt = 0.05`, T = 6): from the middle site plain TDVP is off by 1.04 (1.13 at T = 15),
+    with `expand_basis` by 2.3e-4 (4.4e-4); from six sites away, where the state reaches
+    the middle at t ≈ 3, 0.66 against 2.6e-4, and one enlargement at t = 0 stays at 0.66.
+  - **Limits, in the docstring:** at a finite cutoff a hop is kept only if the weight it
+    moves in one step, about (dt·a)² for an amplitude a at the boundary, is above the
+    cutoff, and the error grows as √cutoff/dt (1.8e-5 at 1e-12, 2.9e-3 at 1e-8, 1.1e-3 at
+    `dt = 0.0125`). From a block of 256 sites ((dt·a)² = 1e-5) the crossing weight was
+    recovered at `cutoff = 1e-6` and stayed lost at 1e-5. At `cutoff = 0` the step keeps
+    rounding-level singular values, which let the hops in without the enlargement in these
+    runs (1.6e-8 and 2.6e-6; 1.8e-11 and 1.6e-7 with it), at bond dimension `maxdim`.
+  - Keywords: `expand_basis = false`, `expand_every = 4`, `expand_krylovdim = 2` (the
+    vectors per enlargement, truncated at the step's `maxdim` and `cutoff`) and
+    `expand_cutoff = 1e-10` (the added basis). `tdvp_evolve` takes `expand_basis`,
+    `expand_krylovdim` and `expand_cutoff` and enlarges before its one step. `H` must be
+    one `MPO` and `nsite = 2` (one-site TDVP does not truncate); otherwise an
+    `ArgumentError`. The defaults leave the results unchanged.
+  - Port of Tiago Antão's Krylov-enlarged TDVP (APSOS shared copy, Dec 2026); his first
+    enlargement used 8 vectors, which gave nothing over 2 here.
+  - Test `test/bugfix_tdvp_expand.jl`.
 - **`get_ldos_spatial_gpu` warns when a 32-bit `type` meets more than 2^12 states**: single
   precision does not resolve the boundary of such a system (in Float32 the zip-up lost the ends
   of a chain from 2^12 sites). The type is used as given.

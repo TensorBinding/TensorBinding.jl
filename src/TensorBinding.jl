@@ -204,7 +204,8 @@ export chern_marker_gpu, get_bands_gpu, get_dos_stochastic_gpu,
 # solvers/CorrectionVector.jl correction vectors (ω + iη − H)⁻¹|b⟩ of a probe: site and
 #                              exciton LDOS, refinement of an isolated level
 #                            → Krylov, AuxDOF, Utils, TBSystem
-# solvers/Timeev.jl          TDVP/RK4 step and trajectory kernels, propagator MPO,
+# solvers/Timeev.jl          TDVP/RK4 step and trajectory kernels, the Krylov
+#                            enlargement of the TDVP basis, propagator MPO,
 #                            density-matrix RK4 and observables
 #                            → Utils, Hamiltonian, TBSystem
 # physics/Purification.jl    McWeeny, SP2, get_density and its dispatcher _density_matrix

@@ -2,7 +2,8 @@
 #
 # Contents: the kernels every routine below is built on, shared with
 # gpu/timeev.jl (one TDVP step _tdvp_step, the trajectory loop _trajectory, one
-# RK4 step _rk4_step); the short-time propagator U(dt) = e^{-iH dt} as an MPO,
+# RK4 step _rk4_step) and the Krylov enlargement of a state's basis before a TDVP step
+# (_krylov_expand, `expand_basis`); the short-time propagator U(dt) = e^{-iH dt} as an MPO,
 # sampled column by column with TDVP and compressed by TCI
 # (build_tdvp_propagator_mpo); state evolution by TDVP or by repeated application
 # of U (tdvp_evolve, apply_mpo_to_mps, evolve_with_propagator, evolve_with_tdvp,
@@ -60,6 +61,48 @@ end
 _warn_no_reverse_step(fname, reverse_step; keyword = "reverse_step") =
     reverse_step || @warn "$fname: $keyword=false skips TDVP's backward bond evolution " *
                           "and counts terms of H twice; each step is wrong at O(dt)." maxlog=1 _id=Symbol(fname)
+
+# The Krylov enlargement of the basis of `psi` before a TDVP step (`expand_basis = true` of
+# tdvp_evolve and evolve_with_tdvp; Yang and White, PRB 102, 094315): the bond bases of
+# `psi` get the part of the bases of H|ψ⟩, …, H^krylovdim|ψ⟩ orthogonal to them, cut at
+# `expand_cutoff`. The vectors are truncated at the step's `maxdim` and `cutoff` and
+# normalised, so `H` may carry the −im of the generator. This is the loop of
+# `ITensorMPS.expand(…; alg = "global_krylov")` written out (the same state bit for bit), so
+# that the truncation of the vectors does not rest on its undocumented `apply_kwargs`, and so
+# that a zero vector (H^k|ψ⟩ = 0, a nilpotent H) ends the loop instead of being normalised.
+# The state is unchanged (to 2e-15 at the default expand_cutoff; a much smaller one keeps
+# eigenvalues at the rounding floor of the projected density matrix and can move it: 1.3e-6
+# once at 1e-14). After the evolution code of Tiago Antão (APSOS shared copy, Dec 2026).
+function _krylov_expand(H, psi; krylovdim, expand_cutoff, maxdim, cutoff)
+    refs = MPS[]
+    prev = psi
+    for _ in 1:krylovdim
+        r  = apply(H, prev; maxdim = maxdim, cutoff = cutoff)
+        nr = norm(r)
+        (isfinite(nr) && nr > 0) || break
+        prev = r / nr
+        push!(refs, prev)
+    end
+    isempty(refs) && return psi
+    return ITensorMPS.expand(psi, refs; alg = "orthogonalize", cutoff = expand_cutoff)
+end
+
+# The keywords of the enlargement, checked before the first step. One-site TDVP never
+# truncates (ITensorMPS's one-site update takes no maxdim or cutoff), so each enlargement
+# would grow the bonds for good: expand_basis needs nsite = 2.
+function _check_expand_basis(fname, H, expand_basis, nsite; kwargs...)
+    expand_basis || return nothing
+    H isa MPO || throw(ArgumentError("$fname: expand_basis = true needs the generator as one " *
+                                     "MPO, got $(typeof(H))"))
+    nsite == 2 || throw(ArgumentError("$fname: expand_basis = true needs nsite = 2 (one-site " *
+                                      "TDVP does not truncate, so the enlarged bonds would " *
+                                      "grow at every enlargement), got nsite = $nsite"))
+    for (name, v) in kwargs
+        (v isa Integer && v >= 1) ||
+            throw(ArgumentError("$fname: $name must be an integer >= 1, got $v"))
+    end
+    return nothing
+end
 
 # The trajectory loop of every evolve_* function: returns [x0, x1, …, x_nsteps]
 # as a Vector{T}, with x_step = advance(step, x_{step-1}). `snapshot` makes the
@@ -263,7 +306,8 @@ end
 
 """
     tdvp_evolve(H, psi, dt; maxdim=200, cutoff=1e-10, normalize=true,
-                reverse_step=true, outputlevel=0, nsite=2) -> MPS
+                reverse_step=true, outputlevel=0, nsite=2, expand_basis=false,
+                expand_krylovdim=2, expand_cutoff=1e-10) -> MPS
 
 Apply one TDVP step to `psi` under Hamiltonian `H` for time `dt`.
 
@@ -275,6 +319,11 @@ end of each half-sweep).
 projector splitting requires (the ITensorMPS default). `false` counts terms of `H`
 twice, so the step is wrong at O(dt); it warns. The default was `false` up to v0.2.0
 (see the CHANGELOG); pass `reverse_step=false` to reproduce those results.
+
+`expand_basis = true` (0.3, opt-in) enlarges the basis of `psi` with `expand_krylovdim`
+Krylov vectors before the step, as [`evolve_with_tdvp`](@ref) describes, with its limits
+at a finite `cutoff` (`H` must then be one `MPO`, and `nsite = 2`). A loop of single steps
+decides itself how often to enlarge: once is not enough at a finite `cutoff`.
 
 A `TBHamiltonian` overload applies `-im` internally:
 `tdvp_evolve(H::TBHamiltonian, psi, dt; ...)`.
@@ -289,8 +338,15 @@ function tdvp_evolve(
     reverse_step = true,
     outputlevel = 0,
     nsite = 2,
+    expand_basis = false,
+    expand_krylovdim = 2,
+    expand_cutoff = 1e-10,
 )
     _warn_no_reverse_step("tdvp_evolve", reverse_step)
+    _check_expand_basis("tdvp_evolve", H, expand_basis, nsite; expand_krylovdim)
+    if expand_basis
+        psi = _krylov_expand(H, psi; krylovdim = expand_krylovdim, expand_cutoff, maxdim, cutoff)
+    end
     return _tdvp_step(
         H,
         psi,
@@ -351,7 +407,9 @@ end
 
 """
     evolve_with_tdvp(H, psi0, nsteps, dt; normalize_each_step=true, maxdim=200,
-                     cutoff=1e-10, reverse_step=true, outputlevel=0, nsite=2)
+                     cutoff=1e-10, reverse_step=true, outputlevel=0, nsite=2,
+                     expand_basis=false, expand_every=4, expand_krylovdim=2,
+                     expand_cutoff=1e-10)
         -> Vector{MPS}
 
 Run a TDVP loop for `nsteps` steps of size `dt` under a fixed Hamiltonian `H`,
@@ -360,6 +418,53 @@ returning `[psi(0), psi(dt), ..., psi(nsteps*dt)]`.
 `H` must carry the `-im` prefactor for Schrödinger evolution. `reverse_step` is as in
 [`tdvp_evolve`](@ref): `true` by default (it was `false` up to v0.2.0, which is wrong at
 O(dt) per step and now warns).
+
+# Krylov-enlarged basis (`expand_basis`, 0.3)
+
+Two-site TDVP evolves the state in the tangent space of its MPS. From a state of low bond
+dimension (a basis state, a product or a Bell-pair state) that space misses the hops that
+flip three or more qubits at once (the carries 0111 → 1000 of the binary encoding, such as
+the middle bond of a chain), and at a finite `cutoff` the evolution never generates them;
+the same happens when the state reaches such a boundary later. Nothing signals it: the norm
+and the bond dimension look fine. `expand_basis = true` enlarges the bond bases of the state
+before every `expand_every`-th step, the first included, with the part of the bases of the
+Krylov vectors H|ψ⟩, …, H^k|ψ⟩ (`k = expand_krylovdim`) orthogonal to them: the loop of
+`ITensorMPS.expand(…; alg = "global_krylov")` (Yang and White, Phys. Rev. B 102, 094315
+(2020)). The vectors are truncated at `maxdim` and `cutoff`, the added basis at
+`expand_cutoff`. The state is unchanged (keep `expand_cutoff` well above the rounding
+floor: at 1e-14 it once moved a state by 1.3e-6). Between an enlargement and the step the
+bonds exceed `maxdim` (16 at `maxdim = 12` below); the step truncates them. In the runs
+below the enlarged evolution took up to 2.2 times as long as plain TDVP.
+
+At a finite `cutoff` the enlargement has to be repeated, and it helps only where a hop moves
+enough weight in one step: the added directions start empty, and the step keeps one only if
+its weight, about (dt·a)² for an amplitude a at the boundary, is above `cutoff` (relative
+to the squared norm). The error then scales as √cutoff/dt. A smaller `dt`, or a state spread
+over many sites, needs a smaller `cutoff` (at the defaults the bound is a = 2e-4, an even
+spread over about 2^25 sites), or `cutoff = 0`.
+
+AAH chain of 1024 sites (`V = 0.5`), `maxdim = 12`, `dt = 0.05`, T = 6, against the exact
+propagation:
+- from the middle site 100…0, at the default `cutoff`: plain TDVP is off by 1.04 (the hop
+  to 011…1 stays at zero), `expand_basis` by 2.3e-4 at bond dimension 6 (1.8e-5 at
+  `cutoff = 1e-12`, 2.9e-3 at 1e-8, 1.1e-3 at `dt = 0.0125`); at T = 15, 1.13 against
+  4.4e-4;
+- from six sites to the right, where the state reaches the middle at t ≈ 3: plain TDVP
+  0.66, enlarged at t = 0 only 0.66, `expand_basis` 2.6e-4;
+- from a block of 256 sites starting at the middle (a = 1/16, (dt·a)² = 1e-5, T = 2): the
+  weight that crosses is recovered at `cutoff = 1e-6` and stays lost at 1e-5, with or
+  without the enlargement.
+- At `cutoff = 0` the step does not remove singular values at the rounding level, and in
+  these runs they let the hops in (1.6e-8 and 2.6e-6 from the first two starts, at bond
+  dimension `maxdim`; nothing guarantees it). With the enlargement every four steps:
+  1.8e-11 and 1.6e-7; done once (`expand_every > nsteps`): 9e-14 and 3.9e-10.
+
+`H` must then be one `MPO`, and `nsite = 2` (one-site TDVP does not truncate, so the
+enlarged bonds would only grow); without `expand_basis` the other `expand_*` keywords are
+ignored. `build_tdvp_propagator_mpo` has an `expand_basis` of its own (on by default, with
+ITensorMPS's settings); `evolve_with_tdvp_timedep` and
+`get_state_amplitude_trajectory_gpu` have none. After the evolution code of Tiago Antão
+(APSOS shared copy, Dec 2026).
 
 A `TBHamiltonian` overload applies `-im` internally:
 `evolve_with_tdvp(H::TBHamiltonian, psi0, nsteps, dt; ...)`.
@@ -371,9 +476,19 @@ function evolve_with_tdvp(H, psi0, nsteps, dt;
     reverse_step = true,
     outputlevel = 0,
     nsite = 2,
+    expand_basis = false,
+    expand_every = 4,
+    expand_krylovdim = 2,
+    expand_cutoff = 1e-10,
 )
     _warn_no_reverse_step("evolve_with_tdvp", reverse_step)
-    return _trajectory(psi0, nsteps, MPS) do _, psi
+    _check_expand_basis("evolve_with_tdvp", H, expand_basis, nsite; expand_every,
+                        expand_krylovdim)
+    return _trajectory(psi0, nsteps, MPS) do step, psi
+        if expand_basis && (step - 1) % expand_every == 0
+            psi = _krylov_expand(H, psi; krylovdim = expand_krylovdim, expand_cutoff, maxdim,
+                                 cutoff)
+        end
         return _tdvp_step(
             H,
             psi,
