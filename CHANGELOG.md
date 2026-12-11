@@ -469,6 +469,25 @@ bonds small, and the auxiliary factors live in a register. This is a breaking re
   - Port of Tiago Antão's Krylov-enlarged TDVP (APSOS shared copy, Dec 2026); his first
     enlargement used 8 vectors, which gave nothing over 2 here.
   - Test `test/bugfix_tdvp_expand.jl`.
+- **Correction vectors on the GPU:** `get_correction_vector_gpu`, `get_ldos_cv_gpu`,
+  `get_exciton_ldos_cv_gpu` and `refine_bound_state_gpu` (exported; they need CUDA.jl).
+  - Same arguments, keywords and results as the CPU functions. The operator, the probes
+    and the start are uploaded, and the CPU solvers run on the device tensors: the linsolve
+    sweeps (GMRES or MINRES), the Krylov seed, and the residual check with its exact-sum
+    fallback. The returned `x` is on the CPU.
+  - ComplexF64 only: a `type` or `dtype` keyword is an `ArgumentError`. The rounding of
+    the solve grows as ‖H‖/η, and the residual check cannot certify a single-precision
+    solve. Inputs already on the device in another element type are cast to ComplexF64
+    there, keeping their values.
+  - `get_correction_vector` itself also runs on inputs already on the device and leaves
+    `x` there. Its docstring now says what happens to a 32-bit operator: it is solved in
+    ComplexF64, with a promoted copy at every contraction.
+  - The CPU scans run through the same kernels, with hooks that leave the operator and
+    probes where they are. Their results are unchanged.
+  - Test `test/correction_vector_gpu.jl` (skipped without CUDA). It checks each function
+    against the CPU to 1e-8, and also covers the spin sectors, a residual-expansion round,
+    `eta_path`, the skipped and exact residual branches on the device, and the cast of a
+    ComplexF32 input.
 - **`get_ldos_spatial_gpu` warns when a 32-bit `type` meets more than 2^12 states**: single
   precision does not resolve the boundary of such a system (in Float32 the zip-up lost the ends
   of a chain from 2^12 sites). The type is used as given.
@@ -1202,7 +1221,7 @@ Each old spelling warns once per name and session (a `@warn`; under
   to it. The state is now built in the operator's array and element type; on the CPU
   nothing changes. With this, a correction vector of a GPU operator agrees with the CPU one
   to 1e-13 (ComplexF64) and 2e-7 (ComplexF32) on the test chain, its vector staying on the
-  device. The scans and `refine_bound_state` have no GPU path yet. Test
+  device. (The scans and `refine_bound_state` have GPU twins since 0.3, see *Added*.) Test
   `test/bugfix_cv_gpu.jl` (skipped without CUDA).
 
 ## [0.2.2] — 2026-11-18

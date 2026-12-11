@@ -161,6 +161,7 @@ include("krylov_minres.jl")
 include("linsolve_residual.jl")
 include("correction_vector.jl")
 include("bugfix_cv_gpu.jl")
+include("correction_vector_gpu.jl")      # GPU twins of the correction vectors (0.3)
 include("rpa_column.jl")
 
 # Regression tests for the bugs found in the 2026-09 code audit

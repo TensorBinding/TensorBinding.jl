@@ -32,6 +32,8 @@ using TensorBinding, ITensors, ITensorMPS, LinearAlgebra, Test
             @test rg.converged
             @test rg.G ≈ rc.G rtol = rtol
             @test !(TB.NDTensors.unwrap_array_type(rg.x[1]) <: Array)   # x stays on the device
+            # a 32-bit operator is solved in ComplexF64 (documented in get_correction_vector)
+            @test all(j -> eltype(rg.x[j]) === ComplexF64, eachindex(rg.x))
         end
         # the norm estimate itself: the same on both devices (ComplexF64)
         est_c = TB._opnorm_estimate(H.mpo, H.sites)

@@ -77,11 +77,12 @@ export to_layout, site_layout, layout_state, layout_element, layout_diagonal,
 # (The deprecated antimirror_* converters of position_spaces/BitOrder.jl are not exported:
 # they were never in a release, and their one user calls them qualified.)
 # GPU entry points (need `using CUDA`)
-export chern_marker_gpu, get_bands_gpu, get_dos_stochastic_gpu,
-       get_exciton_ldos_spatial_gpu, get_ldos_spatial_gpu, get_ldos_spatial_mps_gpu,
-       get_nh_density_trajectory_gpu, get_nh_dos_grid_gpu, get_nh_dos_points_gpu,
-       get_scf_bands_gpu, get_scf_magnetization_gpu, get_state_amplitude_trajectory_gpu,
-       KPM_Tn_gpu, scf_magnetic_hubbard_gpu
+export chern_marker_gpu, get_bands_gpu, get_correction_vector_gpu, get_dos_stochastic_gpu,
+       get_exciton_ldos_cv_gpu, get_exciton_ldos_spatial_gpu, get_ldos_cv_gpu,
+       get_ldos_spatial_gpu, get_ldos_spatial_mps_gpu, get_nh_density_trajectory_gpu,
+       get_nh_dos_grid_gpu, get_nh_dos_points_gpu, get_scf_bands_gpu,
+       get_scf_magnetization_gpu, get_state_amplitude_trajectory_gpu, KPM_Tn_gpu,
+       refine_bound_state_gpu, scf_magnetic_hubbard_gpu
 
 # Source map, in include order: one entry per file, what it holds on the first line
 # and, after →, the files it calls into (the files that define a function, type or
@@ -274,6 +275,9 @@ export chern_marker_gpu, get_bands_gpu, get_dos_stochastic_gpu,
 # gpu/conductivity.jl        conductivity-only Tucker/QFT/Hadamard helpers
 #                            → Utils, TBSystem, rpa/bubble, qft/conjugation, gpu/device,
 #                              gpu/primitives
+# gpu/correction_vector.jl   correction vectors on the GPU (ComplexF64): one probe, the site
+#                              and exciton LDOS scans, refinement of an isolated level
+#                            → TBSystem, CorrectionVector, gpu/device
 
 include("core/Utils.jl")
 include("core/MPOTools.jl")
@@ -339,5 +343,6 @@ include("gpu/exciton.jl")
 include("gpu/nh.jl")
 include("gpu/timeev.jl")
 include("gpu/conductivity.jl")
+include("gpu/correction_vector.jl")
 
 end

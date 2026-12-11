@@ -6,13 +6,15 @@
 # with residual-expansion rounds; scans over ω with warm starts and the LDOS built on
 # them (get_ldos_cv for a site, get_exciton_ldos_cv for the exciton contact |X, X⟩); and
 # the refinement of an isolated peak into its energy and weight by Rayleigh-quotient
-# iteration on the correction vector (refine_bound_state).
+# iteration on the correction vector (refine_bound_state). The same code runs on GPU
+# tensors: the scans take a `to_device` hook (_ldos_cv, _exciton_ldos_cv), and the GPU
+# twins of gpu/correction_vector.jl pass _to_gpu.
 #
 # Entry points: get_correction_vector, get_ldos_cv, get_exciton_ldos_cv,
 #   refine_bound_state
 # Depends on: solvers/Krylov.jl (_minres_updater, _linsolve_residual,
 #   _hermiticity_defect), core/AuxDOF.jl (probe_state, _aux_projection,
-#   _probe_sectors), core/Utils.jl (mpsexciton), core/TBSystem.jl.
+#   _probe_sectors), core/Utils.jl (mpsexciton, _on_host), core/TBSystem.jl.
 
 
 # ============================================================
@@ -163,6 +165,14 @@ a path from a larger η converges, provided its first step converges.
 Returns `x` and `G`, the residual and its rounding floor, `converged`, the bond
 dimension of `x`, and the numbers of sweeps and expansion rounds.
 
+**On a GPU** (CUDA.jl loaded): `get_correction_vector_gpu` takes the same arguments,
+solves on the device in ComplexF64 and returns `x` on the CPU. An operator and a probe
+already on the device are solved there as well, and `x` then stays there. A 32-bit
+operator or probe passed here is solved in ComplexF64, for the rounded operator: the
+sweeps promote `x`, and every contraction with a 32-bit tensor makes a promoted copy of
+it, so the cost is that of double precision and more (`get_correction_vector_gpu` casts
+such inputs to ComplexF64 once instead).
+
 ```julia
 b = TensorBinding.probe_state(H, 17)                # site 17
 r = get_correction_vector(H, b, 0.3; eta=1e-3)
@@ -211,7 +221,9 @@ function _cv_scan(Hm::MPO, b::MPS, ω_vals, eta::Real, fname::String; kwargs...)
     # a splatted x0 would replace the warm start at every frequency
     haskey(kwargs, :x0) && throw(ArgumentError(
         "$fname: `x0` is not a keyword of the scan, which warm-starts each frequency " *
-        "from the one before; use get_correction_vector for a single start"))
+        "from the one before; use " *
+        (endswith(fname, "_gpu") ? "get_correction_vector_gpu" : "get_correction_vector") *
+        " for a single start"))
     n   = length(ω_vals)
     G   = zeros(ComplexF64, n)
     res = zeros(Float64, n)
@@ -265,34 +277,45 @@ On an exciton Hamiltonian (two-particle register) the probe is the contact state
 |X, X⟩, as in `get_exciton_ldos_cv`. Auxiliary degrees of freedom are summed or
 selected with the keywords of `get_ldos_online` (`spin_proj`, `proj_s`, `nambu_proj`,
 `proj_nambu`, `layer_proj`, `proj_layer`, `sublat_proj`, `proj_sl`), one scan per
-sector. Every other keyword goes to `get_correction_vector`.
+sector. Every other keyword goes to `get_correction_vector`. `get_ldos_cv_gpu` runs the
+same scans on a GPU.
 """
-function get_ldos_cv(H::TBHamiltonian, X::Int, ω_vals;
-                     eta::Real         = 1e-2,
-                     rtol::Real        = 0.02,
-                     nambu_proj::Bool  = false,
-                     proj_nambu        = nothing,
-                     spin_proj::Bool   = false,
-                     proj_s            = nothing,
-                     layer_proj::Bool  = false,
-                     proj_layer        = nothing,
-                     sublat_proj::Bool = false,
-                     proj_sl           = nothing,
-                     kwargs...)
-    1 <= X <= H.N || throw(BoundsError(1:H.N, X))
-    aux = _aux_projection(H; nambu_proj, proj_nambu, spin_proj, proj_s,
-                             layer_proj, proj_layer, sublat_proj, proj_sl)
-    Gs = Vector{ComplexF64}[]; ress = Vector{Float64}[]; χs = Vector{Int}[]
-    for σ in _probe_sectors(aux)
-        G, res, χ = _cv_scan(H.mpo, probe_state(H, X, σ), ω_vals, eta, "get_ldos_cv";
-                             rtol, kwargs...)
-        push!(Gs, G); push!(ress, res); push!(χs, χ)
-    end
-    return _cv_ldos_result(Gs, ress, χs, rtol, "get_ldos_cv")
-end
+get_ldos_cv(H::TBHamiltonian, X::Int, ω_vals; kwargs...) =
+    _ldos_cv(H, X, ω_vals, "get_ldos_cv", _on_host, () -> nothing; kwargs...)
 
 get_ldos_cv(H::TBHamiltonian, X::Int, ω::Real; kwargs...) =
     _cv_ldos_scalar(get_ldos_cv(H, X, [ω]; kwargs...))
+
+# The site LDOS of get_ldos_cv and get_ldos_cv_gpu (gpu/correction_vector.jl): one scan
+# per probe sector, with the operator and each probe moved by `to_device(·, ComplexF64)`
+# (_on_host on the CPU, which returns them as they are; _to_gpu for the twin) and
+# `after_scan()` called after each sector. The hooks are positional, out of reach of the
+# public keywords.
+function _ldos_cv(H::TBHamiltonian, X::Int, ω_vals, fname::String, to_device, after_scan;
+                  eta::Real         = 1e-2,
+                  rtol::Real        = 0.02,
+                  nambu_proj::Bool  = false,
+                  proj_nambu        = nothing,
+                  spin_proj::Bool   = false,
+                  proj_s            = nothing,
+                  layer_proj::Bool  = false,
+                  proj_layer        = nothing,
+                  sublat_proj::Bool = false,
+                  proj_sl           = nothing,
+                  kwargs...)
+    1 <= X <= H.N || throw(BoundsError(1:H.N, X))
+    aux = _aux_projection(H; nambu_proj, proj_nambu, spin_proj, proj_s,
+                             layer_proj, proj_layer, sublat_proj, proj_sl)
+    Hm  = to_device(H.mpo, ComplexF64)
+    Gs = Vector{ComplexF64}[]; ress = Vector{Float64}[]; χs = Vector{Int}[]
+    for σ in _probe_sectors(aux)
+        G, res, χ = _cv_scan(Hm, to_device(probe_state(H, X, σ), ComplexF64), ω_vals, eta,
+                             fname; rtol, kwargs...)
+        push!(Gs, G); push!(ress, res); push!(χs, χ)
+        after_scan()
+    end
+    return _cv_ldos_result(Gs, ress, χs, rtol, fname)
+end
 
 """
     get_exciton_ldos_cv(H::TBHamiltonian, X::Int, ω_vals; eta=1e-2,
@@ -310,23 +333,33 @@ same units. A single frequency `ω::Real` returns scalars.
 The bound-exciton peaks of a contact probe are where correction vectors pay most: `x`
 stays at a small bond dimension down to small η, where KPM-MPS needs moments beyond
 its truncation floor. In the two-particle continuum `x` spreads and its bond
-dimension grows; check `converged`.
+dimension grows; check `converged`. `get_exciton_ldos_cv_gpu` runs the same scan on a
+GPU.
 """
-function get_exciton_ldos_cv(H::TBHamiltonian, X::Int, ω_vals;
-                             eta::Real  = 1e-2,
-                             rtol::Real = 0.02,
-                             kwargs...)
-    1 <= X <= H.N || throw(BoundsError(1:H.N, X))
-    length(H.sites) == 2 * H.L ||
-        throw(ArgumentError("get_exciton_ldos_cv: H is not an exciton Hamiltonian " *
-                            "(2L interleaved electron-hole sites); use get_ldos_cv"))
-    G, res, χ = _cv_scan(H.mpo, mpsexciton(X, H.sites), ω_vals, eta, "get_exciton_ldos_cv";
-                         rtol, kwargs...)
-    return _cv_ldos_result([G], [res], [χ], rtol, "get_exciton_ldos_cv")
-end
+get_exciton_ldos_cv(H::TBHamiltonian, X::Int, ω_vals; kwargs...) =
+    _exciton_ldos_cv(H, X, ω_vals, "get_exciton_ldos_cv", _on_host, () -> nothing; kwargs...)
 
 get_exciton_ldos_cv(H::TBHamiltonian, X::Int, ω::Real; kwargs...) =
     _cv_ldos_scalar(get_exciton_ldos_cv(H, X, [ω]; kwargs...))
+
+# The contact LDOS of get_exciton_ldos_cv and get_exciton_ldos_cv_gpu, with the hooks of
+# _ldos_cv.
+function _exciton_ldos_cv(H::TBHamiltonian, X::Int, ω_vals, fname::String, to_device,
+                          after_scan;
+                          eta::Real  = 1e-2,
+                          rtol::Real = 0.02,
+                          kwargs...)
+    1 <= X <= H.N || throw(BoundsError(1:H.N, X))
+    length(H.sites) == 2 * H.L ||
+        throw(ArgumentError("$fname: H is not an exciton Hamiltonian " *
+                            "(2L interleaved electron-hole sites); use " *
+                            replace(fname, "get_exciton_" => "get_")))
+    G, res, χ = _cv_scan(to_device(H.mpo, ComplexF64),
+                         to_device(mpsexciton(X, H.sites), ComplexF64), ω_vals, eta, fname;
+                         rtol, kwargs...)
+    after_scan()
+    return _cv_ldos_result([G], [res], [χ], rtol, fname)
+end
 
 
 # ============================================================
@@ -370,7 +403,8 @@ mean and `weight` the sum of their weights. Lower the last η below the splittin
 need to resolve.
 
 The broadenings are those of `eta_steps` (`eta` is not a keyword here); every other
-keyword goes to `get_correction_vector`.
+keyword goes to `get_correction_vector`. `refine_bound_state_gpu` runs the iteration on
+a GPU, and an operator and probe already on the device are refined there.
 """
 function refine_bound_state(H::Union{TBHamiltonian,MPO}, b::MPS, ω0::Real;
                             eta_steps = (0.05, 0.01, 1e-3, 1e-4),
