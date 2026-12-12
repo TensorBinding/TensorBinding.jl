@@ -73,7 +73,8 @@ purification (grand-canonical at `fermi`); for particle-number-fixed SP2 use the
 CPU `scf_magnetic_hubbard`. `Nel_up`/`Nel_dn` only enter the `particle_error`
 recorded in `history`. A concrete purification `scale` is required so the GPU
 initial guess can be formed without estimating spectral bounds on CPU during
-the loop; it is multiplied by `purification_scale_padding`.
+the loop; it is multiplied by `purification_scale_padding`. A non-Hermitian `H0`
+(‖H0 − H0†‖/‖H0‖ above 1e-6) warns, once per session, as the CPU purifications do.
 
 `type` (alias `dtype`; default `ComplexF32`) is the element type the
 Hamiltonians, densities and background profile are uploaded with; `ComplexF64`
@@ -117,6 +118,7 @@ function scf_magnetic_hubbard_gpu(H0::TBHamiltonian, U::Union{Number, MPO};
     # site-local; the spin split and the staggered start are layout-aware (phase A3)
     _in_layout(H0) || _require_binary_site_order(H0, "scf_magnetic_hubbard_gpu")
     _check_gpu("scf_magnetic_hubbard_gpu")
+    _warn_nonhermitian(H0.mpo, "scf_magnetic_hubbard_gpu")
     gpu_type = _resolve_gpu_type("scf_magnetic_hubbard_gpu", type, dtype, cutoff; below = 1e-5)
 
     H0_up, H0_dn = _split_spin_channels(H0)

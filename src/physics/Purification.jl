@@ -144,6 +144,30 @@ function _warn_not_purified(name::AbstractString, tol, cutoff, maxdim, best::MPO
 end
 
 
+# The Hermiticity check of the purifications, the KPM density, `sign_mpo` and the GPU SCF
+# loop (0.3). They assume a Hermitian H; a non-Hermitian one otherwise shows up only as a
+# purification that stalls (`_warn_not_purified`), with nothing pointing at H. The defect
+# ‖H − H†‖_F/‖H‖_F is two exact inner products (`_hermiticity_defect`, solvers/Krylov.jl),
+# with a floor of about √eps: 2e-8 in double precision (every registry model, the BdG,
+# Rashba, valley and twisted operators measured 0 to 7e-8 at small sizes), 3e-4 in single
+# precision, so a 32-bit MPO is promoted first. Above `_HERMITICITY_WARN_TOL` it warns once
+# per session and `what`; the result is computed as before.
+const _HERMITICITY_WARN_TOL = 1e-6
+
+function _warn_nonhermitian(H::MPO, what::AbstractString)
+    Hd = real(eltype(H[1])) <: Union{Float16,Float32} ?
+         MPO([NDTensors.Adapt.adapt(ComplexF64, t) for t in H]) : H
+    defect = _hermiticity_defect(Hd)
+    defect > _HERMITICITY_WARN_TOL || return defect
+    @warn "$what: H is not Hermitian, ‖H − H†‖/‖H‖ = $(round(defect; sigdigits = 2)) " *
+          "(Frobenius norms; a Hermitian MPO gives below 1e-7). The purifications, the " *
+          "KPM density and the topological markers assume a Hermitian H, so the density " *
+          "matrix and every result built on it are not those of this H: check how H was " *
+          "built. The result is computed as before; shown once per session." maxlog=1 _id=Symbol(:nonhermitian_, what)
+    return defect
+end
+
+
 """
     _half_filling(H) -> Int
 
@@ -566,9 +590,16 @@ of the site space, `maxdim` as a cap; core/MPOTools.jl §7), so ρ₀ holds H as
 `cutoff` is accepted and not used (0.3). Up to 0.2 the guess was the density-matrix `+`
 truncated at the purification's cutoff, which dropped the bond across the middle of a
 chain from 2^24 sites at `1e-8` (review of 7 Dec 2026).
+
+The purifications assume a Hermitian `H`. The guess warns, once per session, when
+‖H − H†‖/‖H‖ (Frobenius norms) is above 1e-6, a level that Hermitian builds stay far
+below (≲ 1e-7). It is built as before. Every purification of a `TBHamiltonian` starts
+here (`mcweeny_purify(H)`, `sp2_purify(H)`, `get_density`, the drho functions, the SCF
+loops, the RPA bubbles, the markers and their GPU twins), and so does the warning.
 """
 function purification_initial_guess(H_mpo::MPO, scale::Real, sites; maxdim::Int= 40,
                                     cutoff = nothing)
+    _warn_nonhermitian(H_mpo, "purification")
     return _linear_density_guess(H_mpo, MPO(sites, "Id"); ϵF=0.0, center=0.0,
                                  scale=scale, maxdim=maxdim)
 end
@@ -576,6 +607,7 @@ end
 function purification_initial_guess(H::TBHamiltonian; ϵF::Real=0.0,
                                     maxdim::Int=40, cutoff = nothing)
     _require_all_cells(H, "purification_initial_guess")
+    _warn_nonhermitian(H.mpo, "purification")
     _ensure_scale!(H)
     return _linear_density_guess(H.mpo, MPO(H.sites, "Id"); ϵF=ϵF, center=H.center,
                                  scale=H.scale, maxdim=maxdim)
@@ -701,6 +733,10 @@ method, Fermi level, `Nel` and order).
   `:lean`, `:densitymatrix`, `:exact` or `:wide`; see `mcweeny_purify`). The `:kpm` density
   takes `:zipup` only: it expands the cached Chebyshev list, which `KPM_Tn(H, N;
   product)` builds with the product of your choice.
+
+Every method assumes a Hermitian `H` and warns, once per session, when ‖H − H†‖/‖H‖
+(Frobenius norms) is above 1e-6 (see `purification_initial_guess`). The density matrix is
+computed as before.
 """
 function get_density(H::TBHamiltonian;
                      method::Symbol   = :mcweeny,
@@ -785,6 +821,7 @@ function _density_matrix(H::TBHamiltonian, method::Symbol;
         return sp2_purify(H; Nel=Nel, maxiters=maxiters, maxdim=maxdim, cutoff=cutoff,
                              tol=tol, verbose=verbose, product=product)
     elseif method == :kpm
+        _warn_nonhermitian(H.mpo, "KPM density")
         cutoff = something(cutoff, 1e-8)
         if Tn === nothing
             if H._tn_cache === nothing || _tn_order(H._tn_cache) < Ncheb
@@ -833,7 +870,8 @@ The returned MPO has eigenvalues in {−1, +1}.
 
 The initial guesses are exact sums (as in `purification_initial_guess`, 0.3). `cutoff`
 and `product` are those of `mcweeny_purify`; with a true-metric `product` the difference
-θ(A) − θ(−A) is also summed exactly and truncated once.
+θ(A) − θ(−A) is also summed exactly and truncated once. A non-Hermitian `A`
+(‖A − A†‖/‖A‖ above 1e-6) warns, once per session.
 """
 function sign_mpo(A::MPO, sites;
                   scale::Real     = 1.0,
@@ -844,6 +882,7 @@ function sign_mpo(A::MPO, sites;
                   verbose::Bool   = false,
                   product::Symbol = :zipup)
     _check_purification_product(product, "sign_mpo")
+    _warn_nonhermitian(A, "sign_mpo")
     cut = _purification_cutoff(cutoff, product, A, "sign_mpo")
     Id  = MPO(sites, "Id")
     D   = _site_space_dim(_mpo_ket_sites(A))

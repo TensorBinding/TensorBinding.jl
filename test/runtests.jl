@@ -217,6 +217,7 @@ include("bugfix_purification_product.jl")   # the opt-in product of the purifica
 include("bugfix_lean_product.jl")           # the lean zip-up of the purifications (0.3)
 include("bugfix_marker_product.jl")         # the markers' projector takes `product` (0.3)
 include("bugfix_marker_operator_warning.jl")  # the marker operator path warns (0.3)
+include("bugfix_hermiticity_warning.jl")    # a non-Hermitian H warns at the purifications (0.3)
 include("bugfix_marker_columns.jl")          # Chern marker, evaluation = :columns (0.3)
 include("bugfix_tdvp_expand.jl")             # Krylov-enlarged TDVP, expand_basis (0.3)
 

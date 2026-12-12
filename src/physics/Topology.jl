@@ -935,6 +935,8 @@ Reuses `H._tn_cache` or `H._density_cache` when available.  `maxdim` and
 `cutoff` (`nothing`: 1e-8) are forwarded to the projector computation and to all
 MPO multiplications in the Chern marker assembly; the columns of
 `evaluation = :columns` are truncated at `column_cutoff` (`nothing`: 1e-13) instead.
+The projector assumes a Hermitian `H`: a purification or KPM density of an `H` with
+‖H − H†‖/‖H‖ above 1e-6 warns, once per session (see `get_density`).
 
 $(_MARKER_PRODUCT_DOC) The column evaluations (`evaluation = :columns`, `sequential = true`)
 read the boundary of whatever `P` they are given: for edges and domain walls combine them

@@ -206,6 +206,16 @@ the true metric at a cutoff that scales with the system. This is a breaking rele
   dense `f` more than `tol` does. A value you set warns above `0.3/N`.
 - **`get_ldos_spatial_gpu` warns when a 32-bit `type` meets more than 2^12 states**, where
   single precision does not resolve the boundary. The type is used as given.
+- **A Hermiticity warning for the purifications, the KPM density and the markers.** They
+  assume a Hermitian H, and a non-Hermitian one showed up only as a purification that
+  stalls, with nothing pointing at H. They now warn, once per session and entry, when
+  ‖H − H†‖/‖H‖ (Frobenius norms, from two exact inner products, in double precision) is
+  above 1e-6; Hermitian builds stay below 1e-7 (every registry model measured 0 to 7e-8).
+  The check sits in `purification_initial_guess`, where every purification of a
+  `TBHamiltonian` starts (`mcweeny_purify(H)`, `sp2_purify(H)`, `get_density`, the drho
+  functions, the SCF loops, the RPA bubbles, the markers and their GPU twins), and in the
+  `:kpm` density, `sign_mpo` and `scf_magnetic_hubbard_gpu`. The results are unchanged. Test
+  `test/bugfix_hermiticity_warning.jl`.
 
 ### Changed
 
