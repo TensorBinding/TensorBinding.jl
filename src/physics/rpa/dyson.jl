@@ -178,13 +178,14 @@ function get_rpa_susceptibility(H::TBHamiltonian, MPOV::MPO, ω::Real;
                                  krylov_cutoff::Union{Real,Nothing} = 1e-8,
                                  krylov_start::Symbol  = :random,
                                  krylov_residual_warn::Real = 0.1,
+                                 krylov_solver::Symbol = :gmres,
                                  verbose::Bool         = false)
     _in_layout(H) || _require_binary_site_order(H, "get_rpa_susceptibility")
 
     bubble_kw = (; ϵF, P_method, GF_method, Ncheb, maxdim, cutoff,
                    purify_method, purify_maxdim, purify_maxiters, purify_tol,
                    η, krylov_nsweeps, krylov_maxdim, krylov_cutoff, krylov_start,
-                   krylov_residual_warn, verbose)
+                   krylov_residual_warn, krylov_solver, verbose)
 
     if mode == :charge
         Π         = get_bubble_mpo(H, H, ω; bubble_kw...)
@@ -214,7 +215,8 @@ const _RPA_BUBBLE_DEFAULTS = (; ϵF = 0.0, P_method = :purification, GF_method =
     Ncheb = 150, maxdim = 200, cutoff = 1e-8, purify_method = :mcweeny, purify_maxdim = 40,
     purify_maxiters = 30, purify_tol = 1e-5, η = 1e-3, krylov_nsweeps = 12,
     krylov_maxdim = 100, krylov_cutoff = 1e-8, krylov_start = :random,
-    krylov_residual_warn = 0.1, verbose = false)
+    krylov_residual_warn = 0.1, krylov_solver = :gmres,
+    verbose = false)
 
 # One column of the Dyson solution: (I − Π₀V)x = Π₀|b⟩ on the L sites of Π₀, from x = Π₀|b⟩.
 # The operator and the right-hand side are built at min(cutoff, 1e-14), and I − Π₀V as a
@@ -555,6 +557,7 @@ function get_rpa_susceptibility_wynn(H::TBHamiltonian, MPOV::MPO,
                                       krylov_cutoff::Union{Real,Nothing} = 1e-8,
                                       krylov_start::Symbol  = :random,
                                       krylov_residual_warn::Real = 0.1,
+                                      krylov_solver::Symbol = :gmres,
                                       verbose::Bool         = false)
     _in_layout(H) || _require_binary_site_order(H, "get_rpa_susceptibility_wynn")
 
@@ -566,7 +569,7 @@ function get_rpa_susceptibility_wynn(H::TBHamiltonian, MPOV::MPO,
     bubble_kw = (; ϵF, P_method, GF_method, Ncheb, maxdim, cutoff,
                    purify_method, purify_maxdim, purify_maxiters, purify_tol,
                    η, krylov_nsweeps, krylov_maxdim, krylov_cutoff, krylov_start,
-                   krylov_residual_warn, verbose)
+                   krylov_residual_warn, krylov_solver, verbose)
 
     # For :magnetic, project spin sectors once before the ω loop
     H_up, H_dn = mode == :magnetic ? _split_spin_channels(H) : (nothing, nothing)

@@ -216,6 +216,15 @@ the true metric at a cutoff that scales with the system. This is a breaking rele
   functions, the SCF loops, the RPA bubbles, the markers and their GPU twins), and in the
   `:kpm` density, `sign_mpo` and `scf_magnetic_hubbard_gpu`. The results are unchanged. Test
   `test/bugfix_hermiticity_warning.jl`.
+- **MINRES for the Krylov bubble:** keyword `krylov_solver` of `get_bubble_mpo`, the
+  `solver` of `get_green_krylov` for G_eff with `GF_method = :krylov`: `:gmres` (the
+  default, as before) or `:minres`. MINRES needs Hermitian `H1` and `H2` (H_eff = I⊗H₂ −
+  H₁⊗I is then Hermitian), and refuses others with an `ArgumentError` before the density
+  matrices are computed. `get_rpa_susceptibility`, `get_rpa_susceptibility_column`,
+  `get_rpa_susceptibility_wynn` and the magnon drivers pass it on. On an 8-site chain,
+  against the dense Lindhard bubble, MINRES gave the same bubble 4 times faster at η = 0.1
+  and 70 times faster at η = 1e-3 (1.3 s against 93 s, where the local GMRES solves hit
+  their iteration limit). Test `test/krylov_minres.jl`.
 
 ### Changed
 
