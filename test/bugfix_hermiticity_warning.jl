@@ -54,7 +54,8 @@ using TensorBinding, ITensors, ITensorMPS, LinearAlgebra, Test
 
         # the warning changes nothing: the same McWeeny run from the same guess
         Hc = nonhermitian(chain())
-        P  = TB.get_density(Hc)
+        logs, P = Test.collect_test_logs(() -> TB.get_density(Hc))   # (kept out of the log)
+        @test any(l -> occursin("is not Hermitian", string(l.message)), logs)
         ρ0 = TB._linear_density_guess(Hc.mpo, MPO(Hc.sites, "Id"); ϵF = 0.0,
                                       center = Hc.center, scale = Hc.scale, maxdim = 40)
         @test TB._mpo_distance(P, TB.mcweeny_purify(ρ0)) < 1e-14
