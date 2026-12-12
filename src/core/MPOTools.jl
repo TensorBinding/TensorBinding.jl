@@ -347,7 +347,7 @@ function _term_cutoff(value, D::Real, fname::AbstractString; keyword::AbstractSt
 end
 
 # W with a dimension-1 link on every bond that has none (the direct sum needs them).
-function _with_links(W::MPO)
+function _with_links(W::Union{MPO,MPS})
     n = length(W)
     all(i -> linkind(W, i) !== nothing, 1:(n - 1)) && return W
     V = copy(W)
@@ -371,6 +371,22 @@ end
 # A sum of Hamiltonian terms: the exact direct sum, then one truncate! at `cutoff` (and
 # `maxdim` when given). Use _term_cutoff for the cutoff.
 function _sum_terms(terms::MPO...; cutoff::Real, maxdim = nothing)
+    W = _dsum(terms...)
+    ITensorMPS.truncate!(W; cutoff, (maxdim === nothing ? (;) : (; maxdim))...)
+    return W
+end
+
+# The same for profiles (MPS on the same sites), e.g. the SCF loops' Hartree coefficients and
+# mixing (0.3). ITensorMPS's default MPS `+` (alg = "densitymatrix") weighs its cutoff against
+# the inputs, not their sum: ρ − 0.5 with ρ = 0.5 + 0.1 at one site lost the 0.1 from
+# 2^20 sites at 1e-8, while the direct sum then truncate! keeps it at any cutoff.
+function _dsum(terms::MPS...)
+    length(terms) == 1 && return copy(terms[1])
+    length(first(terms)) == 1 && return MPS([sum(t[1] for t in terms)])
+    return +(map(_with_links, terms)...; alg = "directsum")
+end
+
+function _sum_terms(terms::MPS...; cutoff::Real, maxdim = nothing)
     W = _dsum(terms...)
     ITensorMPS.truncate!(W; cutoff, (maxdim === nothing ? (;) : (; maxdim))...)
     return W

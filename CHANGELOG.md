@@ -491,6 +491,27 @@ bonds small, and the auxiliary factors live in a register. This is a breaking re
 - **`get_ldos_spatial_gpu` warns when a 32-bit `type` meets more than 2^12 states**: single
   precision does not resolve the boundary of such a system (in Float32 the zip-up lost the ends
   of a chain from 2^12 sites). The type is used as given.
+- **The SCF loops take the purification's `product`** (`scf_meanfield`, `scf_magnetic_hubbard`,
+  `scf_swave_superconducting`, `scf_swave_hubbard`, `scf_pwave_equalspin`, `get_scf`; default
+  `:zipup`, the 0.2 loop).
+  - **Why:** the zip-up purification at the loops' cutoff `1e-8` loses a feature carried by one
+    site of the density matrix as the system grows. On a gapped chain (staggered ±1, a +1
+    impurity) one sp2 purification with the loops' settings read the density at the impurity
+    3e-3 off its 0.065 contrast at 2^8 sites, 0.019 off at 2^12, and as the bulk value from
+    2^14 to 2^28 sites. Zip-up at `1e-12` was still 0.04 off at 2^20.
+  - `product = :densitymatrix` with `cutoff = nothing` (the size-aware purification cutoff
+    `min(1e-8, 1e-4/D)`) kept it to 4e-5 up to 2^12 sites and to 2e-3 from 2^14 to 2^28.
+  - Fed back over eight iterations at 2^12 sites (a non-zero Hartree term), it stayed within
+    3e-3 of the dense loop at the impurity with bonds of 11 at most; the zip-up stayed 3e-2
+    off with bonds near 22. Several iterations at larger sizes (the bonds and memory of the
+    density-matrix product as the loop goes on) were not measured.
+  - The loops warn on the zip-up and lean paths from D = 2^12 (D the site space of the spin
+    block, sublattice and layer included), once per session and loop function; the warning
+    names the cutoff in use. The `:kpm` density (a zip-up recursion, no `product`) does not
+    warn. The numbers are for sp2 on that normal chain; the BdG loops (McWeeny on a 4D
+    matrix) were not measured.
+  - Test `test/bugfix_scf_loop_sums.jl` (one magnetic iteration at 2^20 sites against the
+    dense density; the warning).
 
 ### Changed
 
@@ -519,6 +540,13 @@ bonds small, and the auxiliary factors live in a register. This is a breaking re
     readouts tightened it to the rule without saying so.
   - The loops' `cutoff` no longer reaches the readouts; `readout_cutoff` (default `nothing`)
     does. No result changes at the defaults.
+- **The SCF loops' `cutoff` defaults to `nothing`** (was `1e-8`; the loops and `get_scf`).
+  `nothing` is `get_density`'s own default for the purification: `1e-8` with the zip-up or
+  lean product (unchanged), the size-aware `min(1e-8, 1e-4/D)` with a true-metric `product`
+  (**Added**); and `1e-8`, as before, for the gap seeds' QTCI tolerance and `get_scf`'s
+  Hartree builders. A value you set is used for all of them, as before. The sums of a loop
+  (the mean-field and BdG Hamiltonians since 0.3, the profile sums below) take the tighter
+  of it and `max(1e-12/D, 1e-26)`, so the loop's cutoff no longer limits them.
 - **The builders' default site layout is `:auto`** (`TensorBinding._DEFAULT_LAYOUT[]`, was
   the binary order): what changes for a script is under **Upgrading from 0.2**, the numbers
   that move under **Changed results**. Test `test/layout_default.jl`; `runtests.jl` checks
@@ -1033,6 +1061,33 @@ Each old spelling warns once per name and session (a `@warn`; under
     - regenerated with `--only`.
   - Test `test/bugfix_scf_readouts.jl` (L = 28, both orders). Measurement scripts in the
     untracked `examples/nontracked/layout_api/release_030/step2/`.
+- **The SCF loops' profile sums are exact** (the Hartree coefficients `n − background` of
+  `scf_magnetic_hubbard`, `scf_swave_superconducting`/`scf_swave_hubbard`,
+  `hartree_mpo_from_density` and `cdw_hartree_builder`; the mixing of the densities and gaps in
+  every CPU loop). `scf_magnetic_hubbard_gpu` keeps its sums at the solver's cutoff (single
+  precision; unchanged) and does not warn.
+  - **Up to 0.2** they took ITensorMPS's default MPS `+` at the solver's cutoff. A 0.1 bump on
+    one site of a 0.5 profile, right to 4e-10 at 2^18 sites, was lost whole from 2^20 at
+    `1e-8`, in both layouts:
+    - in `n − 0.5`, because that `+` weighs its cutoff against the inputs rather than the
+      result (the bump is the whole result there);
+    - in the mixing, because the bump carries ~1/N of the profile's norm²;
+    - in `hartree_mpo_from_density`, where the kernel's product truncated at the same cutoff.
+  - **The fix:** exact sums (`_sum_terms` on MPS) and one truncation at the tighter of the
+    cutoff and the term-sum rule `max(1e-12/D, 1e-26)`; the kernel's density-matrix product
+    at that cutoff too. The bump is kept to 1e-14 in `n − 0.5` and the mixing and to 1.4e-10
+    in the kernel product, up to 2^30 sites on the chain and at 2^20 and 2^28 sites on the
+    anti-mirror square lattice, on flat and staggered profiles (bonds of 6 at most).
+  - **Golden data** (both layouts): `scf/get_scf/cdw_local_mcweeny_complement` (its Hartree
+    term at most 0.1000000005 → 0.1000082: the old sum flattened the purification's 1e-5
+    error of the density, the exact sum keeps it), `scf/get_scf/magnetic_stored_mpo_interaction`
+    (the densities by 8.7e-7) and `scf/scf_swave_hubbard/direct` (3.4e-7). In all three the new
+    values are exact arithmetic of the loop's sums on the same inputs to 1e-15, and the old
+    `+` on those inputs gives the stored values to 1e-12. Five more move by rounding
+    (1e-10 at most): `scf/get_scf/cdw_local_kpm_chebyshev`, `scf/get_scf/magnetic_kpm_fermi`,
+    `scf/get_scf/swave_hole_complement_mu_seed`,
+    `scf/scf_swave_superconducting/pairing_only_sp2`, `scf/get_scf/pwave_eta_initial_dn`.
+  - Test `test/bugfix_scf_loop_sums.jl`.
 - **The Chebyshev argument H̃ = (H − center)/scale keeps H and the centre exactly**
   (`_scaled_hamiltonian`: every KPM solver, CPU and GPU, the exciton KPM and the QFT exciton
   spectra included).

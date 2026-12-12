@@ -54,7 +54,55 @@ function _subtract_background(density_mps::MPS, sites, background;
     bg = background isa MPS ? background :
          background isa Number ? constant_mps(collect(sites), background) :
          error("Unsupported SCF background type $(typeof(background)); use nothing, Number, or MPS.")
-    return +(density_mps, -bg; maxdim=maxdim, cutoff=cutoff)
+    return _sum_profiles(density_mps, -bg; maxdim, cutoff)
+end
+
+# The profile sums of the SCF loops and builders (0.3): the Hartree coefficients ρ − background
+# and the mixing of densities and gaps. An exact sum, truncated once at the tighter of the
+# given cutoff and the rule of the term sums on the profile's sites (core/MPOTools.jl §7). Up to
+# 0.2 they took ITensorMPS's default MPS `+` at the solver's cutoff (1e-8): a 0.1 bump on one
+# site of a 0.5 profile was lost from 2^20 sites, in ρ − 0.5 because that `+` weighs its
+# cutoff against the inputs rather than the result, and in the mixing because the bump's
+# weight ~1/N of the profile fell below the relative cutoff.
+_profile_cutoff(cutoff::Real, ψ::MPS) = min(Float64(cutoff), _sum_cutoff(_site_space_dim(siteinds(ψ))))
+_sum_profiles(ψs::MPS...; cutoff::Real, maxdim) =
+    _sum_terms(ψs...; cutoff = _profile_cutoff(cutoff, first(ψs)), maxdim)
+
+# The cutoffs of an SCF loop (0.3). `cutoff = nothing` (the default) is get_density's own default
+# for the purification: 1e-8 with the zip-up or lean product, the size-aware min(1e-8, 1e-4/D)
+# with a true-metric one (`_purification_cutoff`); and 1e-8, the 0.2 value, for the pairing
+# seeds' QTCI tolerance and get_scf's Hartree builders. A value you set is used for all of them.
+# The sums (the mean-field and BdG Hamiltonians, the Hartree coefficients, the kernel product,
+# the mixing) take the tighter of it and the rule, at most 1e-12, so the loop's cutoff does not
+# limit them.
+_scf_cutoff(cutoff) = cutoff === nothing ? 1e-8 : Float64(cutoff)
+_scf_density_cutoff(cutoff) = cutoff === nothing ? nothing : Float64(cutoff)
+
+# The zip-up (and lean) purification at the loops' 1e-8 loses a feature carried by one site of
+# the density matrix as the system grows. On a gapped chain (staggered ±1, one +1 impurity, one
+# sp2 purification with the loops' settings) the density at the impurity was off by 3e-3 of its
+# 0.065 contrast at 2^8 sites, by 0.019 at 2^12, and lost from 2^14 to 2^28 (it reads the bulk
+# value); the density-matrix product at `cutoff = nothing` kept it to 4e-5 up to 2^12 and to
+# 2e-3 from 2^14 to 2^28. A tighter cutoff only delays the loss: at 1e-12 the zip-up was off by
+# 1.5e-2 at 2^18 and 4.3e-2 at 2^20. Measured with sp2 on that normal chain only (binary order);
+# the BdG loops purify a 4D matrix with McWeeny by default, not measured. Warns once per session
+# and loop function, from D = 2^12 (D the site space of the spin block, sublattice and layer
+# included).
+const _SCF_ZIPUP_WARN_D = 2.0^12
+
+function _warn_scf_zipup(product::Symbol, cutoff, sites, fname::AbstractString)
+    _zipup_loop(product) || return nothing
+    D = _site_space_dim(collect(sites))
+    D >= _SCF_ZIPUP_WARN_D || return nothing
+    c = cutoff === nothing ? "nothing, i.e. 1e-8" : string(cutoff)
+    @warn "$fname: the density matrix is purified with the zip-up product (product = :$product, " *
+          "cutoff = $c), which loses a feature carried by one site (an impurity, a vortex core) " *
+          "on large systems. On a gapped chain at 1e-8 the density at an impurity was off by a " *
+          "third of its contrast at 2^12 sites and lost from 2^14; a tighter cutoff only delays " *
+          "it (at 1e-12: off by a fifth at 2^18, by two thirds at 2^20). D = $D here. " *
+          "product = :densitymatrix with cutoff = nothing (the size-aware purification cutoff) " *
+          "keeps it." maxlog = 1 _id = Symbol(fname, :_zipup_size)
+    return nothing
 end
 
 
@@ -68,6 +116,11 @@ end
 
 Apply an interaction kernel MPO to a density profile and convert the resulting
 coefficient MPS into a diagonal Hartree MPO.
+
+The background is subtracted by an exact sum, and the sum and the product truncate at the
+tighter of `cutoff` and `max(1e-12/D, 1e-26)`, D the dimension of the profile's site space
+(0.3; up to 0.2 they truncated at `cutoff`, which lost a one-site feature of the density from
+2^20 sites at 1e-8).
 """
 function hartree_mpo_from_density(density_mps::MPS, interaction_op::MPO, sites;
                                       background = nothing,
@@ -75,14 +128,16 @@ function hartree_mpo_from_density(density_mps::MPS, interaction_op::MPO, sites;
                                       cutoff::Real = 1e-8)
     rho = _subtract_background(density_mps, sites, background;
                                    maxdim=maxdim, cutoff=cutoff)
-    coeff_mps = apply(interaction_op, rho; maxdim=maxdim, cutoff=cutoff)
+    # the density-matrix MPO × MPS product, which truncates in the result's own metric, at the
+    # profile cutoff (0.3; at the solver's 1e-8 a one-site feature was lost from 2^20 sites)
+    coeff_mps = apply(interaction_op, rho; maxdim=maxdim, cutoff=_profile_cutoff(cutoff, rho))
     return mps_to_diagonal_mpo(coeff_mps, sites)
 end
 
 function _local_hartree_from_density(rho::MPS, sites, U::Number, background::Real;
                                          maxdim::Int, cutoff::Real)
     bg = constant_mps(collect(sites), background)
-    coeff = +(rho, -bg; maxdim=maxdim, cutoff=cutoff)
+    coeff = _sum_profiles(rho, -bg; maxdim, cutoff)
     return mps_to_diagonal_mpo(U * coeff, sites)
 end
 
@@ -136,6 +191,9 @@ V_H[n] = U * (rho[n] - background)
 
 This is intentionally local and minimal; pass a custom `hartree_builder` to
 `scf_meanfield` for long-range interactions or other channels.
+
+`rho − background` is an exact sum truncated at the tighter of `cutoff` and
+`max(1e-12/D, 1e-26)` (0.3; see [`hartree_mpo_from_density`](@ref)).
 """
 function cdw_hartree_builder(U::Number;
                                  background::Real = 0.5,
@@ -143,7 +201,7 @@ function cdw_hartree_builder(U::Number;
                                  cutoff::Real = 1e-8)
     return function (density_mps::MPS, sites)
         bg = constant_mps(collect(sites), background)
-        coeff = +(density_mps, -bg; maxdim=maxdim, cutoff=cutoff)
+        coeff = _sum_profiles(density_mps, -bg; maxdim, cutoff)
         return mps_to_diagonal_mpo(U * coeff, sites)
     end
 end
@@ -592,6 +650,18 @@ stops it) they belong to the iteration with the lowest residual, with its unmixe
 profile, and `rms_error` is that residual. `history` holds one
 `(; iter, rms_error, particle_error, maxlinkdim_H, maxlinkdim_density)` per iteration.
 `max_scf_iter` must be at least 1.
+
+**`cutoff` and `product` (0.3).** `product` is the MPO × MPO product of the purification
+(`:zipup`, the default, `:lean`, `:densitymatrix`, `:exact` or `:wide`; see
+[`mcweeny_purify`](@ref); the `:kpm` density takes `:zipup` only). `cutoff = nothing` (the
+default) is `get_density`'s default for the purification: `1e-8` with `:zipup` or `:lean`,
+`min(1e-8, 1e-4/D)` with a true-metric product; a value you set is passed on. The mean-field
+Hamiltonian and the density mixing are exact sums truncated at the tighter of the cutoff and
+`max(1e-12/D, 1e-26)`, so the cutoff does not limit them (up to 0.2 the mixing ran at the
+cutoff, which lost a one-site feature of the profile from 2^20 sites at `1e-8`);
+`hartree_builder` and `fock_builder` keep their own cutoffs. The zip-up purification at
+`1e-8` loses a feature carried by one site (an impurity) from about 2^14 sites, and the loop
+warns from 2^12; `product = :densitymatrix` keeps it.
 """
 function scf_meanfield(H0::TBHamiltonian, hartree_builder;
                        initial_density::Union{Nothing,MPS}=nothing,
@@ -610,7 +680,8 @@ function scf_meanfield(H0::TBHamiltonian, hartree_builder;
                        scf_tol::Real = 1e-6,
                        mix::Real = 0.4,
                        maxdim::Int = 100,
-                       cutoff::Real = 1e-8,
+                       cutoff::Union{Nothing,Real} = nothing,
+                       product::Symbol = :zipup,
                        purif_maxiter::Int = 40,
                        purif_tol::Real = 1e-6,
                        stop_on_increase::Bool = false,
@@ -619,7 +690,10 @@ function scf_meanfield(H0::TBHamiltonian, hartree_builder;
     # max_scf_iter = 0 ended in a MethodError (no best state to return) up to v0.1.1
     max_scf_iter >= 1 ||
         throw(ArgumentError("scf_meanfield: max_scf_iter must be at least 1, got $max_scf_iter"))
+    _check_purification_product(product, "scf_meanfield")
+    cut = _scf_cutoff(cutoff)
     sites = H0.sites
+    density_method === :kpm || _warn_scf_zipup(product, cutoff, sites, "scf_meanfield")
     density_mps = initial_density === nothing ?
         constant_mps(collect(sites), float(Nel) / float(H0.N)) :
         initial_density
@@ -636,7 +710,7 @@ function scf_meanfield(H0::TBHamiltonian, hartree_builder;
         # the exact sum, truncated once at the rule of the term sums or the solver's cutoff,
         # whichever is tighter (core/MPOTools.jl §7)
         Hmf_mpo = _sum_terms(H0.mpo, hartree_mpo, (fock_mpo === nothing ? () : (fock_mpo,))...;
-                             cutoff = min(cutoff, _sum_cutoff(_site_space_dim(H0.sites))), maxdim)
+                             cutoff = min(cut, _sum_cutoff(_site_space_dim(H0.sites))), maxdim)
         Hmf = _copy_with_mpo(H0, Hmf_mpo;
                                  scale=something(scale, 0.0), center=0.0)
         _set_purification_scale!(Hmf, density_method;
@@ -649,11 +723,12 @@ function scf_meanfield(H0::TBHamiltonian, hartree_builder;
                                   ϵF=fermi,
                                   Ncheb=Ncheb,
                                   maxdim=maxdim,
-                                  cutoff=Float64(cutoff),
+                                  cutoff=_scf_density_cutoff(cutoff),
                                   Nel=Nel,
                                   maxiters=purif_maxiter,
                                   tol=Float64(purif_tol),
-                                  verbose=false)
+                                  verbose=false,
+                                  product=product)
         density_new = density_profile_from_dm(density_mpo, sites; mode=density_mode)
         err = rms_error(density_new, density_mps)
         particle_err = abs(real(tr(density_mpo)) - float(Nel))
@@ -676,8 +751,8 @@ function scf_meanfield(H0::TBHamiltonian, hartree_builder;
                     best_state...)
         end
 
-        mixed_density = +(mix * density_new, (1.0 - mix) * density_mps;
-                          maxdim=maxdim, cutoff=cutoff)
+        mixed_density = _sum_profiles(mix * density_new, (1.0 - mix) * density_mps;
+                                      maxdim, cutoff = cut)
 
         if err < scf_tol
             return (converged=true, stopped_by_residual_increase=false,
@@ -716,6 +791,17 @@ the last density matrices of each spin (`nothing` when no iteration ran), the la
 mean-field `TBHamiltonian` of each spin (the bare spin blocks when no iteration ran),
 and one
 `(; iter, rms_error, rms_up, rms_dn, particle_error)` per iteration in `history`.
+
+**`cutoff` and `product` (0.3).** `product` is the MPO × MPO product of the purification
+(`:zipup`, the default, `:lean`, `:densitymatrix`, `:exact` or `:wide`; see
+[`mcweeny_purify`](@ref)). `cutoff = nothing` (the default) is `get_density`'s default for
+the purification: `1e-8` with `:zipup` or `:lean`, `min(1e-8, 1e-4/D)` with a true-metric
+product; a value you set is passed on. The mean-field Hamiltonians, the Hartree coefficients
+`n − background`, the interaction kernel's product and the mixing are exact sums truncated at
+the tighter of the cutoff and `max(1e-12/D, 1e-26)`, so the cutoff does not limit them (up
+to 0.2 the profile sums ran at the cutoff, which lost a one-site feature from 2^20 sites at
+`1e-8`). The zip-up purification at `1e-8` loses a feature carried by one site (an impurity)
+from about 2^14 sites, and the loop warns from 2^12; `product = :densitymatrix` keeps it.
 """
 function scf_magnetic_hubbard(H0::TBHamiltonian, U::Union{Number, MPO};
                               initial_up::Union{Nothing,MPS}=nothing,
@@ -732,13 +818,17 @@ function scf_magnetic_hubbard(H0::TBHamiltonian, U::Union{Number, MPO};
                               scf_tol::Real = 1e-6,
                               mix::Real = 0.4,
                               maxdim::Int = 100,
-                              cutoff::Real = 1e-8,
+                              cutoff::Union{Nothing,Real} = nothing,
+                              product::Symbol = :zipup,
                               purif_maxiter::Int = 40,
                               purif_tol::Real = 1e-6,
                               verbose::Bool = true)
     _in_layout(H0) || _require_binary_site_order(H0, "scf_magnetic_hubbard")
+    _check_purification_product(product, "scf_magnetic_hubbard")
+    cut = _scf_cutoff(cutoff)
     H0_up, H0_dn = _split_spin_channels(H0)
     sites = H0_up.sites
+    density_method === :kpm || _warn_scf_zipup(product, cutoff, sites, "scf_magnetic_hubbard")
     if initial_up === nothing || initial_dn === nothing
         rho_up, rho_dn = staggered_magnetic_initial(H0; background=background)
         initial_up === nothing || (rho_up = initial_up)
@@ -757,16 +847,16 @@ function scf_magnetic_hubbard(H0::TBHamiltonian, U::Union{Number, MPO};
     for iter in 1:max_scf_iter
         V_up = U isa MPO ?
             hartree_mpo_from_density(rho_dn, U, sites;
-                                     background=background, maxdim=maxdim, cutoff=cutoff) :
+                                     background=background, maxdim=maxdim, cutoff=cut) :
             _local_hartree_from_density(rho_dn, sites, U, background;
-                                        maxdim=maxdim, cutoff=cutoff)
+                                        maxdim=maxdim, cutoff=cut)
         V_dn = U isa MPO ?
             hartree_mpo_from_density(rho_up, U, sites;
-                                     background=background, maxdim=maxdim, cutoff=cutoff) :
+                                     background=background, maxdim=maxdim, cutoff=cut) :
             _local_hartree_from_density(rho_up, sites, U, background;
-                                        maxdim=maxdim, cutoff=cutoff)
+                                        maxdim=maxdim, cutoff=cut)
 
-        hcut = min(cutoff, _sum_cutoff(_site_space_dim(H0_up.sites)))   # MPOTools §7
+        hcut = min(cut, _sum_cutoff(_site_space_dim(H0_up.sites)))   # MPOTools §7
         Hup = _copy_with_mpo(H0_up, _sum_terms(H0_up.mpo, V_up; cutoff = hcut, maxdim);
                                  scale=something(scale, 0.0), center=0.0)
         Hdn = _copy_with_mpo(H0_dn, _sum_terms(H0_dn.mpo, V_dn; cutoff = hcut, maxdim);
@@ -783,21 +873,23 @@ function scf_magnetic_hubbard(H0::TBHamiltonian, U::Union{Number, MPO};
                                     ϵF=fermi,
                                      Ncheb=Ncheb,
                                      maxdim=maxdim,
-                                     cutoff=Float64(cutoff),
+                                     cutoff=_scf_density_cutoff(cutoff),
                                      Nel=Nel_up,
                                      maxiters=purif_maxiter,
                                      tol=Float64(purif_tol),
-                                     verbose=false)
+                                     verbose=false,
+                                     product=product)
         density_dn_mpo = get_density(Hdn;
                                      method=density_method,
                                      ϵF=fermi,
                                      Ncheb=Ncheb,
                                      maxdim=maxdim,
-                                     cutoff=Float64(cutoff),
+                                     cutoff=_scf_density_cutoff(cutoff),
                                      Nel=Nel_dn,
                                      maxiters=purif_maxiter,
                                      tol=Float64(purif_tol),
-                                     verbose=false)
+                                     verbose=false,
+                                     product=product)
 
         rho_up_new = density_profile_from_dm(density_up_mpo, sites)
         rho_dn_new = density_profile_from_dm(density_dn_mpo, sites)
@@ -812,10 +904,8 @@ function scf_magnetic_hubbard(H0::TBHamiltonian, U::Union{Number, MPO};
                         particle_error=particle_err))
         verbose && println("magnetic SCF iter=$iter rms=$err particle_err=$particle_err")
 
-        rho_up_mixed = +(mix * rho_up_new, (1.0 - mix) * rho_up;
-                         maxdim=maxdim, cutoff=cutoff)
-        rho_dn_mixed = +(mix * rho_dn_new, (1.0 - mix) * rho_dn;
-                         maxdim=maxdim, cutoff=cutoff)
+        rho_up_mixed = _sum_profiles(mix * rho_up_new, (1.0 - mix) * rho_up; maxdim, cutoff = cut)
+        rho_dn_mixed = _sum_profiles(mix * rho_dn_new, (1.0 - mix) * rho_dn; maxdim, cutoff = cut)
 
         rho_up, rho_dn = rho_up_mixed, rho_dn_mixed
         err < scf_tol && return (
@@ -874,6 +964,18 @@ rms_dn, maxlinkdim_H, maxlinkdim_density, maxlinkdim_delta)` per iteration.
 `readout_cutoff` (0.3) is the `cutoff` of the profile readouts: `nothing` (default) is the
 term-sum rule of the position register, a value you set is used as given (with a warning
 above `0.3/D`). The solver's `cutoff` does not reach the readouts.
+
+**`cutoff` and `product` (0.3).** `product` is the MPO × MPO product of the purification
+(`:zipup`, the default, `:lean`, `:densitymatrix`, `:exact` or `:wide`; see
+[`mcweeny_purify`](@ref)). `cutoff = nothing` (the default) is `get_density`'s default for
+the purification: `1e-8` with `:zipup` or `:lean`, `min(1e-8, 1e-4/D)` with a true-metric
+product; and `1e-8` for the gap seed's QTCI tolerance. A value you set is used for both. The
+BdG Hamiltonian, the Hartree coefficients and the mixing of the gap and the densities are
+exact sums truncated at the tighter of the cutoff and `max(1e-12/D, 1e-26)`, so the cutoff
+does not limit them (up to 0.2 the profile sums ran at the cutoff, which lost a one-site
+feature from 2^20 sites at `1e-8`). The zip-up purification at `1e-8` loses a feature
+carried by one site (an impurity) from about 2^14 sites on a normal chain, and the loop warns
+from 2^12; `product = :densitymatrix` keeps it there (the BdG purification was not measured).
 """
 function scf_swave_superconducting(H0::TBHamiltonian, g::Number;
                                    initial_delta = 0.1,
@@ -894,18 +996,22 @@ function scf_swave_superconducting(H0::TBHamiltonian, g::Number;
                                    scf_tol::Real = 1e-6,
                                    mix::Real = 0.4,
                                    maxdim::Int = 100,
-                                   cutoff::Real = 1e-8,
+                                   cutoff::Union{Nothing,Real} = nothing,
                                    readout_cutoff = nothing,
+                                   product::Symbol = :zipup,
                                    purif_maxiter::Int = 40,
                                    purif_tol::Real = 1e-6,
                                    verbose::Bool = true)
     _in_layout(H0) || _require_binary_site_order(H0, "scf_swave_superconducting")
+    _check_purification_product(product, "scf_swave_superconducting")
+    cut = _scf_cutoff(cutoff)
     H_base_up, _ = _split_spin_channels(!has_aux(H0, :spin) ? (Htmp = deepcopy(H0); add_spin!(Htmp; maxdim=maxdim); Htmp) : H0)
     sites = H_base_up.sites
+    density_method === :kpm || _warn_scf_zipup(product, cutoff, sites, "scf_swave_superconducting")
     delta = _in_layout(H0) ?
-        _layout_pairing_profile_mps(initial_delta, H_base_up; type=ComplexF64, tol=cutoff) :
+        _layout_pairing_profile_mps(initial_delta, H_base_up; type=ComplexF64, tol=cut) :
         _pairing_profile_mps(initial_delta, H_base_up.L, sites;
-                                     type=ComplexF64, tol=cutoff)
+                                     type=ComplexF64, tol=cut)
     rho_up = initial_up === nothing ? constant_mps(collect(sites), background) : initial_up
     rho_dn = initial_dn === nothing ? constant_mps(collect(sites), background) : initial_dn
 
@@ -923,10 +1029,10 @@ function scf_swave_superconducting(H0::TBHamiltonian, g::Number;
         if include_hartree
             hartree_up_mpo = _local_hartree_from_density(
                 rho_dn, sites, hartree_sign * hartree_coupling, background;
-                maxdim=maxdim, cutoff=cutoff)
+                maxdim=maxdim, cutoff=cut)
             hartree_dn_mpo = _local_hartree_from_density(
                 rho_up, sites, hartree_sign * hartree_coupling, background;
-                maxdim=maxdim, cutoff=cutoff)
+                maxdim=maxdim, cutoff=cut)
         end
 
         Hbdg = _bdg_from_pairing(H0, delta;
@@ -935,7 +1041,7 @@ function scf_swave_superconducting(H0::TBHamiltonian, g::Number;
                                      hartree_dn=hartree_dn_mpo,
                                      scale=scale,
                                      maxdim=maxdim,
-                                     cutoff=cutoff)
+                                     cutoff=cut)
         _set_purification_scale!(Hbdg, density_method;
                                     scale=scale,
                                     padding=purification_scale_padding)
@@ -947,11 +1053,12 @@ function scf_swave_superconducting(H0::TBHamiltonian, g::Number;
                                   ϵF=0.0,
                                   Ncheb=Ncheb,
                                   maxdim=maxdim,
-                                  cutoff=Float64(cutoff),
+                                  cutoff=_scf_density_cutoff(cutoff),
                                   Nel=Nel_bdg,
                                   maxiters=purif_maxiter,
                                   tol=Float64(purif_tol),
-                                  verbose=false)
+                                  verbose=false,
+                                  product=product)
         anomalous_mps = swave_anomalous_profile(density_mpo, Hbdg;
                                                     maxdim=maxdim,
                                                     cutoff=readout_cutoff)
@@ -977,14 +1084,11 @@ function scf_swave_superconducting(H0::TBHamiltonian, g::Number;
                         maxlinkdim_delta=ITensorMPS.maxlinkdim(delta_new)))
         verbose && println("s-wave SCF iter=$iter rms=$err")
 
-        delta_mixed = +(mix * delta_new, (1.0 - mix) * delta;
-                        maxdim=maxdim, cutoff=cutoff)
+        delta_mixed = _sum_profiles(mix * delta_new, (1.0 - mix) * delta; maxdim, cutoff = cut)
         delta = delta_mixed
         if include_hartree
-            rho_up = +(mix * rho_up_new, (1.0 - mix) * rho_up;
-                       maxdim=maxdim, cutoff=cutoff)
-            rho_dn = +(mix * rho_dn_new, (1.0 - mix) * rho_dn;
-                       maxdim=maxdim, cutoff=cutoff)
+            rho_up = _sum_profiles(mix * rho_up_new, (1.0 - mix) * rho_up; maxdim, cutoff = cut)
+            rho_dn = _sum_profiles(mix * rho_dn_new, (1.0 - mix) * rho_dn; maxdim, cutoff = cut)
         end
 
         err < scf_tol && return (
@@ -1074,6 +1178,18 @@ maxlinkdim_density, maxlinkdim_delta_up, maxlinkdim_delta_dn)` per iteration.
 `readout_cutoff` (0.3) is the `cutoff` of the profile readouts: `nothing` (default) is the
 term-sum rule of the position register, a value you set is used as given (with a warning
 above `0.3/D`). The solver's `cutoff` does not reach the readouts.
+
+**`cutoff` and `product` (0.3).** `product` is the MPO × MPO product of the purification
+(`:zipup`, the default, `:lean`, `:densitymatrix`, `:exact` or `:wide`; see
+[`mcweeny_purify`](@ref)). `cutoff = nothing` (the default) is `get_density`'s default for
+the purification: `1e-8` with `:zipup` or `:lean`, `min(1e-8, 1e-4/D)` with a true-metric
+product; and `1e-8` for the gap seeds' QTCI tolerance. A value you set is used for both. The
+BdG Hamiltonian and the mixing of the gaps are exact sums truncated at the tighter of the
+cutoff and `max(1e-12/D, 1e-26)`, so the cutoff does not limit them (up to 0.2 the mixing ran
+at the cutoff, which lost a one-site feature from 2^20 sites at `1e-8`). The zip-up
+purification at `1e-8` loses a feature carried by one site from about 2^14 sites on a normal
+chain, and the loop warns from 2^12; `product = :densitymatrix` keeps it there (the BdG
+purification was not measured).
 """
 function scf_pwave_equalspin(H0::TBHamiltonian, V::Number;
                              initial_up = 0.1,
@@ -1090,11 +1206,14 @@ function scf_pwave_equalspin(H0::TBHamiltonian, V::Number;
                              scf_tol::Real = 1e-6,
                              mix::Real = 0.4,
                              maxdim::Int = 100,
-                             cutoff::Real = 1e-8,
+                             cutoff::Union{Nothing,Real} = nothing,
                              readout_cutoff = nothing,
+                             product::Symbol = :zipup,
                              purif_maxiter::Int = 40,
                              purif_tol::Real = 1e-6,
                              verbose::Bool = true)
+    _check_purification_product(product, "scf_pwave_equalspin")
+    cut = _scf_cutoff(cutoff)
     if _in_layout(H0)
         _layout_bond_displacement(distance)          # a displacement (dx, dy), checked early
     else
@@ -1107,19 +1226,20 @@ function scf_pwave_equalspin(H0::TBHamiltonian, V::Number;
     end
     H_base_up, _ = _split_spin_channels(!has_aux(H0, :spin) ? (Htmp = deepcopy(H0); add_spin!(Htmp; maxdim=maxdim); Htmp) : H0)
     sites = H_base_up.sites
+    density_method === :kpm || _warn_scf_zipup(product, cutoff, sites, "scf_pwave_equalspin")
     if _in_layout(H0)
         # the bonds act on the position sites: a position-only spin block
         _layout_position_only(H_base_up, "scf_pwave_equalspin")
-        delta_up = _layout_pairing_profile_mps(initial_up, H_base_up; type=ComplexF64, tol=cutoff)
+        delta_up = _layout_pairing_profile_mps(initial_up, H_base_up; type=ComplexF64, tol=cut)
         # the binary seed n -> eta_down * delta_up(n), exactly (eval_mps reads labels)
         delta_dn = initial_dn === nothing ? eta_down * delta_up :
-                   _layout_pairing_profile_mps(initial_dn, H_base_up; type=ComplexF64, tol=cutoff)
+                   _layout_pairing_profile_mps(initial_dn, H_base_up; type=ComplexF64, tol=cut)
     else
         delta_up = _pairing_profile_mps(initial_up, H_base_up.L, sites;
-                                        type=ComplexF64, tol=cutoff)
+                                        type=ComplexF64, tol=cut)
         delta_dn_seed = initial_dn === nothing ? (n -> eta_down * eval_mps(delta_up, n)) : initial_dn
         delta_dn = _pairing_profile_mps(delta_dn_seed, H_base_up.L, sites;
-                                        type=ComplexF64, tol=cutoff)
+                                        type=ComplexF64, tol=cut)
     end
 
     history = NamedTuple[]
@@ -1135,7 +1255,7 @@ function scf_pwave_equalspin(H0::TBHamiltonian, V::Number;
                                           mu=mu,
                                           scale=scale,
                                           maxdim=maxdim,
-                                          cutoff=cutoff)
+                                          cutoff=cut)
         _set_purification_scale!(Hbdg, density_method;
                                     scale=scale,
                                     padding=purification_scale_padding)
@@ -1146,11 +1266,12 @@ function scf_pwave_equalspin(H0::TBHamiltonian, V::Number;
                                   ϵF=0.0,
                                   Ncheb=Ncheb,
                                   maxdim=maxdim,
-                                  cutoff=Float64(cutoff),
+                                  cutoff=_scf_density_cutoff(cutoff),
                                   Nel=Nel_bdg,
                                   maxiters=purif_maxiter,
                                   tol=Float64(purif_tol),
-                                  verbose=false)
+                                  verbose=false,
+                                  product=product)
         F_up, F_dn = pwave_equalspin_anomalous_profiles(density_mpo, Hbdg;
                                                             distance=distance,
                                                             maxdim=maxdim,
@@ -1168,10 +1289,8 @@ function scf_pwave_equalspin(H0::TBHamiltonian, V::Number;
                         maxlinkdim_delta_dn=ITensorMPS.maxlinkdim(delta_dn_new)))
         verbose && println("p-wave equal-spin SCF iter=$iter rms=$err")
 
-        delta_up = +(mix * delta_up_new, (1.0 - mix) * delta_up;
-                     maxdim=maxdim, cutoff=cutoff)
-        delta_dn = +(mix * delta_dn_new, (1.0 - mix) * delta_dn;
-                     maxdim=maxdim, cutoff=cutoff)
+        delta_up = _sum_profiles(mix * delta_up_new, (1.0 - mix) * delta_up; maxdim, cutoff = cut)
+        delta_dn = _sum_profiles(mix * delta_dn_new, (1.0 - mix) * delta_dn; maxdim, cutoff = cut)
 
         err < scf_tol && return (
             converged=true,
@@ -1555,15 +1674,20 @@ list the fields, which differ by channel.
 - `initial_density=nothing`, `initial_hartree=nothing`, `density_mode=:direct`,
   `Nel=H0.N ÷ 2`, `spectral_bounds=nothing`, `stop_on_increase=false` (`:cdw`).
 - `density_method=:sp2`, or `method` (default `nothing`), which takes precedence.
+- `product=:zipup`, `cutoff=nothing` (0.3): the purification's MPO × MPO product and the
+  solver's cutoff (`nothing`: `1e-8`, and the size-aware purification cutoff with a
+  true-metric product); see the drivers' docstrings.
 - `Ncheb=100`, `scale=nothing`, `purification_scale_padding=1.05`, `maxdim=100`,
-  `cutoff=1e-8`, `purif_maxiter=40`, `purif_tol=1e-6`, `verbose=true`. A `scale`
+  `purif_maxiter=40`, `purif_tol=1e-6`, `verbose=true`. A `scale`
   that is not given is left to the driver's default: `H0.scale` when it is set
   (`:magnetic`, and through the BdG builders `:swave`/`:pwave`), a DMRG estimate
   of every mean-field Hamiltonian otherwise and always for `:cdw`. (Up to v0.1.1
   `:magnetic` received `scale=nothing` and estimated every iteration by DMRG.)
 - `tol=1e-6`, `maxiters=30`, `mixing=0.4`: passed to the drivers as `scf_tol`,
   `max_scf_iter` and `mix`. For `:cdw` with `interaction=:dense` or `:distance`, `tol` is
-  also the QTCI tolerance of the Hartree builder (`:local` does not use it).
+  also the QTCI tolerance of the Hartree builder (`:local` does not use it). The test is on
+  the rms change over the N sites, so a change δ at one site (an impurity) moves it by
+  δ/√N only: at 2^20 sites, `tol = 1e-6` lets that site move by up to 1e-3.
 - `builder_kwargs...`: for `:cdw`, forwarded only to `dense_hartree_builder`
   (`interaction=:dense`) and ignored by the `:local` and `:distance` builders; for the
   other channels, forwarded to the driver (`scf_magnetic_hubbard`, `scf_swave_hubbard`,
@@ -1588,7 +1712,8 @@ function get_scf(H0::TBHamiltonian, U, channel::Symbol;
                  maxiters::Int = 30,
                  mixing::Real = 0.4,
                  maxdim::Int = 100,
-                 cutoff::Real = 1e-8,
+                 cutoff::Union{Nothing,Real} = nothing,
+                 product::Symbol = :zipup,
                  purif_maxiter::Int = 40,
                  purif_tol::Real = 1e-6,
                  stop_on_increase::Bool = false,
@@ -1607,7 +1732,7 @@ function get_scf(H0::TBHamiltonian, U, channel::Symbol;
                                    background=background,
                                    distance=distance,
                                    maxdim=maxdim,
-                                   cutoff=cutoff,
+                                   cutoff=_scf_cutoff(cutoff),
                                    tol=tol,
                                    builder_kwargs...)
         return scf_meanfield(H0, builder;
@@ -1626,6 +1751,7 @@ function get_scf(H0::TBHamiltonian, U, channel::Symbol;
                              mix=mixing,
                              maxdim=maxdim,
                              cutoff=cutoff,
+                             product=product,
                              purif_maxiter=purif_maxiter,
                              purif_tol=purif_tol,
                              stop_on_increase=stop_on_increase,
@@ -1643,6 +1769,7 @@ function get_scf(H0::TBHamiltonian, U, channel::Symbol;
                                     mix=mixing,
                                     maxdim=maxdim,
                                     cutoff=cutoff,
+                                    product=product,
                                     purif_maxiter=purif_maxiter,
                                     purif_tol=purif_tol,
                                     verbose=verbose,
@@ -1659,6 +1786,7 @@ function get_scf(H0::TBHamiltonian, U, channel::Symbol;
                                  mix=mixing,
                                  maxdim=maxdim,
                                  cutoff=cutoff,
+                                 product=product,
                                  purif_maxiter=purif_maxiter,
                                  purif_tol=purif_tol,
                                  verbose=verbose,
@@ -1678,6 +1806,7 @@ function get_scf(H0::TBHamiltonian, U, channel::Symbol;
                                    mix=mixing,
                                    maxdim=maxdim,
                                    cutoff=cutoff,
+                                   product=product,
                                    purif_maxiter=purif_maxiter,
                                    purif_tol=purif_tol,
                                    verbose=verbose,
