@@ -221,9 +221,10 @@ the true metric at a cutoff that scales with the system. This is a breaking rele
   default, as before) or `:minres`. MINRES needs Hermitian `H1` and `H2` (H_eff = I⊗H₂ −
   H₁⊗I is then Hermitian), and refuses others with an `ArgumentError` before the density
   matrices are computed. `get_rpa_susceptibility`, `get_rpa_susceptibility_column`,
-  `get_rpa_susceptibility_wynn` and the magnon drivers pass it on. On an 8-site chain,
-  against the dense Lindhard bubble, MINRES gave the same bubble 4 times faster at η = 0.1
-  and 70 times faster at η = 1e-3 (1.3 s against 93 s, where the local GMRES solves hit
+  `get_rpa_susceptibility_wynn` and the magnon drivers pass it on. On an 8-site chain with
+  an on-site term, at the bubble's default Krylov settings, MINRES gave the same bubble as
+  GMRES (to 4e-5 of the dense Lindhard bubble, both) 4 times faster at η = 0.1, 17 times at
+  η = 1e-2 and 20 times at η = 1e-3 (3 s against 61 s, where the local GMRES solves hit
   their iteration limit). Test `test/krylov_minres.jl`.
 
 ### Changed
