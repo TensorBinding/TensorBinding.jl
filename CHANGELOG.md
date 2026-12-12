@@ -214,8 +214,12 @@ the true metric at a cutoff that scales with the system. This is a breaking rele
   The check sits in `purification_initial_guess`, where every purification of a
   `TBHamiltonian` starts (`mcweeny_purify(H)`, `sp2_purify(H)`, `get_density`, the drho
   functions, the SCF loops, the RPA bubbles, the markers and their GPU twins), and in the
-  `:kpm` density, `sign_mpo` and `scf_magnetic_hubbard_gpu`. The results are unchanged. Test
-  `test/bugfix_hermiticity_warning.jl`.
+  `:kpm` density, `sign_mpo` and `scf_magnetic_hubbard_gpu`. The results are unchanged. It
+  fires inside `scf_meanfield` with a `fock_builder` at the default zip-up product: the zip-up
+  density matrix is not Hermitian at its cutoff (1.6e-4 on an 8-site chain), the Fock term
+  −V ∘ ρ copies it, and the mean-field H is non-Hermitian at 2e-5 to 1e-4 there. The warning
+  then says to pass `product = :densitymatrix`, which keeps them Hermitian (the Hartree-Fock
+  example notebook now does). Test `test/bugfix_hermiticity_warning.jl`.
 - **MINRES for the Krylov bubble:** keyword `krylov_solver` of `get_bubble_mpo`, the
   `solver` of `get_green_krylov` for G_eff with `GF_method = :krylov`: `:gmres` (the
   default, as before) or `:minres`. MINRES needs Hermitian `H1` and `H2` (H_eff = I⊗H₂ −

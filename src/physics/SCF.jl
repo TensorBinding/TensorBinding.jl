@@ -662,6 +662,12 @@ cutoff, which lost a one-site feature of the profile from 2^20 sites at `1e-8`);
 `hartree_builder` and `fock_builder` keep their own cutoffs. The zip-up purification at
 `1e-8` loses a feature carried by one site (an impurity) from about 2^14 sites, and the loop
 warns from 2^12; `product = :densitymatrix` keeps it.
+
+**With a `fock_builder`, pass `product = :densitymatrix`.** The zip-up density matrix is not
+Hermitian at its cutoff (‖ρ − ρ†‖/‖ρ‖ = 1.6e-4 on an 8-site chain at `1e-8`), the Fock term
+−V ∘ ρ built from it is not either, and the mean-field H of the next iteration is
+non-Hermitian at 2e-5 to 1e-4 there: the purification then warns. With
+`product = :densitymatrix` they stay Hermitian to 4e-8.
 """
 function scf_meanfield(H0::TBHamiltonian, hartree_builder;
                        initial_density::Union{Nothing,MPS}=nothing,

@@ -163,7 +163,10 @@ function _warn_nonhermitian(H::MPO, what::AbstractString)
           "(Frobenius norms; a Hermitian MPO gives below 1e-7). The purifications, the " *
           "KPM density and the topological markers assume a Hermitian H, so the density " *
           "matrix and every result built on it are not those of this H: check how H was " *
-          "built. The result is computed as before; shown once per session." maxlog=1 _id=Symbol(:nonhermitian_, what)
+          "built. In an SCF loop with a Fock term (scf_meanfield with a fock_builder), the " *
+          "mean-field H inherits the density matrix of the zip-up product, which is not " *
+          "Hermitian at its cutoff: pass product = :densitymatrix. The result is computed " *
+          "as before; shown once per session." maxlog=1 _id=Symbol(:nonhermitian_, what)
     return defect
 end
 

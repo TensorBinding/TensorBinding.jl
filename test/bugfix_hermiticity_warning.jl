@@ -68,6 +68,29 @@ using TensorBinding, ITensors, ITensorMPS, LinearAlgebra, Test
         @test herm_warnings(() -> TB._warn_nonhermitian(to32(Hb.mpo), "test32")) == ["test32"]
     end
 
+    # The Hartree-Fock loop of examples/manybody/scf_examples.ipynb: the zip-up density
+    # matrix is not Hermitian (1.6e-4 here), the Fock term −V∘ρ copies it, and the next
+    # purification warns, with the way out; the true-metric product stays Hermitian.
+    @testset "SCF loop with a Fock term" begin
+        Vf(i, j) = i == j ? 0.0 : 0.8 * exp(-abs(i - j) / 4.0) / sqrt((i - j)^2 + 0.7^2)
+        Hf = TB.get_Hamiltonian("chain_1d", 1.0; L = 3, scale = 4.0, layout = :binary)
+        TB.add_interaction!(Hf, Vf; channel = :hartree, maxbonddim = 80)
+        TB.add_interaction!(Hf, Vf; channel = :fock, maxbonddim = 80)
+        hb = TB.dense_hartree_builder(Hf.interaction_mpo, 3, Hf.sites; background = 0.5,
+                                      maxdim = 100, cutoff = 1e-8)
+        fb = TB.fock_exchange_builder(Hf.fock_mpo; sign = -1, maxdim = 120, cutoff = 1e-8)
+        ρ0 = TB.get_mps(3, Hf.sites, n -> 0.5 + 0.04 * (-1)^n; type = Float64, tol = 1e-10)
+        hf(product) = TB.scf_meanfield(Hf, hb; fock_builder = fb, initial_density = ρ0,
+                                       density_method = :mcweeny, Nel = 4, scale = 4.5,
+                                       max_scf_iter = 2, mix = 0.65, maxdim = 120,
+                                       cutoff = 1e-8, purif_maxiter = 35, purif_tol = 1e-6,
+                                       product, verbose = false)
+        logs, _ = Test.collect_test_logs(() -> hf(:zipup); min_level = Base.CoreLogging.Warn)
+        msgs = [string(l.message) for l in logs if occursin("is not Hermitian", string(l.message))]
+        @test length(msgs) == 1 && occursin("pass product = :densitymatrix", only(msgs))
+        @test isempty(herm_warnings(() -> hf(:densitymatrix)))
+    end
+
     @testset "GPU SCF loop" begin
         cuda_functional = false
         if Base.find_package("CUDA") !== nothing
