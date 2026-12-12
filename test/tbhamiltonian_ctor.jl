@@ -43,8 +43,14 @@ using TensorBinding: TBHamiltonian, BinaryPositionSpace, FibonacciPositionSpace,
     kw = (:L, :N, :sites, :mpo, :geometry, :geometry_uc, :scale, :center, :spin_s,
           :nambu_s, :layer_s, :sublattice_s, :aux_side, :Lx, :position_space,
           :interaction_mpo, :fock_mpo, :layout)
-    Hk = TBHamiltonian(; (f => getproperty(Hc, f) for f in kw)...)
-    @test all(getfield(Hk, f) === getfield(Hc, f) for f in fieldnames(TBHamiltonian))
+    # Reading the v0.2 names is deprecated: under --depwarn=error it throws, unless
+    # TB_AUX_READS=throw limits the check to the package's own reads (test/runtests.jl).
+    if Base.JLOptions().depwarn == 2 && TensorBinding._AUX_FIELD_READS[] === :warn
+        @test_throws ErrorException getproperty(Hc, :spin_s)
+    else
+        Hk = TBHamiltonian(; (f => getproperty(Hc, f) for f in kw)...)
+        @test all(getfield(Hk, f) === getfield(Hc, f) for f in fieldnames(TBHamiltonian))
+    end
     kw2 = (:L, :N, :sites, :mpo, :geometry, :geometry_uc, :scale, :center, :aux,
            :aux_side, :Lx, :position_space, :interaction_mpo, :fock_mpo, :layout)
     Hk2 = TBHamiltonian(; (f => getfield(Hc, f) for f in kw2)...)
