@@ -3,7 +3,8 @@
 # two for an MPO. From 14 indices (7 MPO sites, 14 MPS sites) ITensors prints a warning and
 # a stack trace to stdout, so layout_matrix printed one for any H of 7 sites or more (2^6
 # cells with a sublattice; the topology notebook, 13 Dec 2026). The readers contract with the
-# warning off and leave the threshold as it was; the values are those of the same contraction.
+# warning off and leave the threshold as it was, also when the contraction throws; the values
+# are those of the same contraction.
 module LayoutDenseWarnOrderTests
 
 using Test, LinearAlgebra, TensorBinding, ITensors, ITensorMPS
@@ -56,6 +57,14 @@ end
     @test isempty(out)
     @test v == [n == 1234 ? 1.0 : 0.0 for n in 0:2^14-1]
     @test ITensors.get_warn_order() == threshold
+
+    # a contraction that throws (an interrupted or failed dense read) restores the threshold too
+    @test_throws MethodError TB._contract_all(Any[ITensor(1.0), "not a tensor"])
+    @test ITensors.get_warn_order() == threshold
+    old = ITensors.set_warn_order(20)                   # a threshold the user set is kept
+    TB._contract_all(H.mpo)
+    @test ITensors.get_warn_order() == 20
+    ITensors.set_warn_order(old)
 end
 
 end # module

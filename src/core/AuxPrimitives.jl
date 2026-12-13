@@ -302,13 +302,20 @@ end
 
 # The product of `tensors` (the tensors of an MPS or MPO) as one ITensor, for the dense
 # readers below: it has one index per site, two for an MPO, past the order from which
-# ITensors warns with a stack trace (14, so from 7 MPO sites on). The warning is off here.
+# ITensors warns with a stack trace (14, so from 7 MPO sites on). The warning is off here, and
+# the threshold comes back even when the contraction throws (ITensors' @disable_warn_order
+# restores it only on a normal return).
 function _contract_all(tensors)
-    T = ITensor(1.0)
-    ITensors.@disable_warn_order for t in tensors
-        T *= t
+    old = ITensors.disable_warn_order()
+    try
+        T = ITensor(1.0)
+        for t in tensors
+            T *= t
+        end
+        return T
+    finally
+        ITensors.set_warn_order(old)
     end
-    return T
 end
 
 # The diagonal of W (sites in the chain order of `roles`) as an array (N, q_f1, …, q_fm),
