@@ -151,22 +151,38 @@ end
 # with a floor of about √eps: 2e-8 in double precision (every registry model, the BdG,
 # Rashba, valley and twisted operators measured 0 to 7e-8 at small sizes), 3e-4 in single
 # precision, so a 32-bit MPO is promoted first. Above `_HERMITICITY_WARN_TOL` it warns once
-# per session and `what`; the result is computed as before.
+# per session and `what`; the result is computed as before. The measure is relative to the
+# whole of H: a defect δ on one bond of a D-state H gives about δ/√D, below the threshold on
+# large systems, so no warning is not a proof that H is Hermitian.
+#
+# The SCF loops purify a mean-field H they build themselves. Inside `_scf_hermiticity(f, loop)`
+# (task-local) the check warns under the loop's name, once per session and loop, with the way
+# out of the Fock case: an SCF loop does not use up the warning of the user's own
+# purifications.
 const _HERMITICITY_WARN_TOL = 1e-6
+
+_scf_hermiticity(f, loop::AbstractString) = task_local_storage(f, :tb_scf_hermiticity, loop)
 
 function _warn_nonhermitian(H::MPO, what::AbstractString)
     Hd = real(eltype(H[1])) <: Union{Float16,Float32} ?
          MPO([NDTensors.Adapt.adapt(ComplexF64, t) for t in H]) : H
     defect = _hermiticity_defect(Hd)
     defect > _HERMITICITY_WARN_TOL || return defect
+    loop = get(task_local_storage(), :tb_scf_hermiticity, nothing)
+    if loop !== nothing
+        @warn "$loop: the mean-field H is not Hermitian, ‖H − H†‖/‖H‖ = " *
+              "$(round(defect; sigdigits = 2)) (Frobenius norms; a Hermitian MPO gives below " *
+              "1e-7). Check how H0 was built. A Fock term (scf_meanfield with a fock_builder) " *
+              "makes it so at the default zip-up product, whose density matrix is not " *
+              "Hermitian at its cutoff: pass product = :densitymatrix. The result is computed " *
+              "as before; shown once per session and loop." maxlog=1 _id=Symbol(:nonhermitian_scf_, loop)
+        return defect
+    end
     @warn "$what: H is not Hermitian, ‖H − H†‖/‖H‖ = $(round(defect; sigdigits = 2)) " *
           "(Frobenius norms; a Hermitian MPO gives below 1e-7). The purifications, the " *
           "KPM density and the topological markers assume a Hermitian H, so the density " *
           "matrix and every result built on it are not those of this H: check how H was " *
-          "built. In an SCF loop with a Fock term (scf_meanfield with a fock_builder), the " *
-          "mean-field H inherits the density matrix of the zip-up product, which is not " *
-          "Hermitian at its cutoff: pass product = :densitymatrix. The result is computed " *
-          "as before; shown once per session." maxlog=1 _id=Symbol(:nonhermitian_, what)
+          "built. The result is computed as before; shown once per session." maxlog=1 _id=Symbol(:nonhermitian_, what)
     return defect
 end
 
@@ -598,7 +614,12 @@ The purifications assume a Hermitian `H`. The guess warns, once per session, whe
 ‖H − H†‖/‖H‖ (Frobenius norms) is above 1e-6, a level that Hermitian builds stay far
 below (≲ 1e-7). It is built as before. Every purification of a `TBHamiltonian` starts
 here (`mcweeny_purify(H)`, `sp2_purify(H)`, `get_density`, the drho functions, the SCF
-loops, the RPA bubbles, the markers and their GPU twins), and so does the warning.
+loops, the RPA bubbles, the markers and their GPU twins), and so does the warning. The SCF
+loops warn under their own name, once per session and loop, about the mean-field H they
+build, so a loop does not use up the warning of your own purifications. The measure is
+relative to the whole of H: a defect δ on one bond of a D-state H gives about δ/√D, below
+the threshold on large systems (one bond off by 2 % is silent from about 2^30 states), so
+no warning does not prove that H is Hermitian.
 """
 function purification_initial_guess(H_mpo::MPO, scale::Real, sites; maxdim::Int= 40,
                                     cutoff = nothing)
@@ -738,8 +759,8 @@ method, Fermi level, `Nel` and order).
   product)` builds with the product of your choice.
 
 Every method assumes a Hermitian `H` and warns, once per session, when ‖H − H†‖/‖H‖
-(Frobenius norms) is above 1e-6 (see `purification_initial_guess`). The density matrix is
-computed as before.
+(Frobenius norms) is above 1e-6 (see `purification_initial_guess`, also for what the check
+misses on large systems). The density matrix is computed as before.
 """
 function get_density(H::TBHamiltonian;
                      method::Symbol   = :mcweeny,

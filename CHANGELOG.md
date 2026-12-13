@@ -218,9 +218,13 @@ the true metric at a cutoff that scales with the system. This is a breaking rele
   `:kpm` density, `sign_mpo` and `scf_magnetic_hubbard_gpu`. The results are unchanged. It
   fires inside `scf_meanfield` with a `fock_builder` at the default zip-up product: the zip-up
   density matrix is not Hermitian at its cutoff (1.6e-4 on an 8-site chain), the Fock term
-  −V ∘ ρ copies it, and the mean-field H is non-Hermitian at 2e-5 to 1e-4 there. The warning
-  then says to pass `product = :densitymatrix`, which keeps them Hermitian (the Hartree-Fock
-  example notebook now does). Test `test/bugfix_hermiticity_warning.jl`.
+  −V ∘ ρ copies it, and the mean-field H is non-Hermitian at 2e-5 to 1e-4 there. The SCF
+  loops warn under their own name, once per session and loop, and say to pass
+  `product = :densitymatrix`, which keeps them Hermitian (the Hartree-Fock example notebook
+  now does); a loop does not use up the warning of your own purifications. The check is
+  relative to the whole of H: one bond off by δ gives about δ/√D on D states, so one bond
+  off by 2 % is silent from about 2^30 states, and no warning does not prove that H is
+  Hermitian. Test `test/bugfix_hermiticity_warning.jl`.
 - **MINRES for the Krylov bubble:** keyword `krylov_solver` of `get_bubble_mpo`, the
   `solver` of `get_green_krylov` for G_eff with `GF_method = :krylov`: `:gmres` (the
   default, as before) or `:minres`. MINRES needs Hermitian `H1` and `H2` (H_eff = I⊗H₂ −

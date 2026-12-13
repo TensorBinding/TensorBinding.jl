@@ -4,7 +4,7 @@ using TensorBinding, ITensors, ITensorMPS, LinearAlgebra, Test
 # Hermitian H. A non-Hermitian one showed up only as a purification that stalls, with
 # nothing pointing at H (a Haldane H of 0.2's `add_hopping_2D!`, ‖H − H†‖/‖H‖ = 5e-3). They
 # now warn above ‖H − H†‖/‖H‖ = 1e-6, once per session and entry (`_warn_nonhermitian`,
-# physics/Purification.jl), and compute as before. Hermitian builds stay at the √eps floor
+# physics/Purification.jl; the SCF loops under their own name), and compute as before. Hermitian builds stay at the √eps floor
 # of the defect, below 1e-7.
 @testset "Hermiticity warning of the purifications and markers" begin
     TB = TensorBinding
@@ -89,6 +89,20 @@ using TensorBinding, ITensors, ITensorMPS, LinearAlgebra, Test
         msgs = [string(l.message) for l in logs if occursin("is not Hermitian", string(l.message))]
         @test length(msgs) == 1 && occursin("pass product = :densitymatrix", only(msgs))
         @test isempty(herm_warnings(() -> hf(:densitymatrix)))
+        # the loop warns under its own name, so in one session (one logger) a non-Hermitian H
+        # purified after it still gets its warning; before, both shared "purification"
+        @test herm_warnings(() -> (hf(:zipup); TB.get_density(nonhermitian(chain())))) ==
+              ["scf_meanfield", "purification"]
+        # a loop without a Fock term: the warning points at H0
+        Hs = TB.get_Hamiltonian("chain_1d", 1.0; L = 3, layout = :binary)
+        TB.add_spin!(Hs)
+        logs, _ = Test.collect_test_logs(min_level = Base.CoreLogging.Warn) do
+            TB.scf_magnetic_hubbard(nonhermitian(Hs), 1.0; scale = 3.0, max_scf_iter = 1,
+                                    verbose = false)
+        end
+        msgs = [string(l.message) for l in logs if occursin("is not Hermitian", string(l.message))]
+        @test length(msgs) == 1 && startswith(only(msgs), "scf_magnetic_hubbard: the mean-field H") &&
+              occursin("Check how H0 was built", only(msgs))
     end
 
     @testset "GPU SCF loop" begin

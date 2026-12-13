@@ -666,7 +666,7 @@ warns from 2^12; `product = :densitymatrix` keeps it.
 **With a `fock_builder`, pass `product = :densitymatrix`.** The zip-up density matrix is not
 Hermitian at its cutoff (‖ρ − ρ†‖/‖ρ‖ = 1.6e-4 on an 8-site chain at `1e-8`), the Fock term
 −V ∘ ρ built from it is not either, and the mean-field H of the next iteration is
-non-Hermitian at 2e-5 to 1e-4 there: the purification then warns. With
+non-Hermitian at 2e-5 to 1e-4 there: the loop then warns, once per session. With
 `product = :densitymatrix` they stay Hermitian to 4e-8.
 """
 function scf_meanfield(H0::TBHamiltonian, hartree_builder;
@@ -724,17 +724,19 @@ function scf_meanfield(H0::TBHamiltonian, hartree_builder;
                                     spectral_bounds=spectral_bounds,
                                     padding=purification_scale_padding)
 
-        density_mpo = get_density(Hmf;
-                                  method=density_method,
-                                  ϵF=fermi,
-                                  Ncheb=Ncheb,
-                                  maxdim=maxdim,
-                                  cutoff=_scf_density_cutoff(cutoff),
-                                  Nel=Nel,
-                                  maxiters=purif_maxiter,
-                                  tol=Float64(purif_tol),
-                                  verbose=false,
-                                  product=product)
+        density_mpo = _scf_hermiticity("scf_meanfield") do
+            get_density(Hmf;
+                        method=density_method,
+                        ϵF=fermi,
+                        Ncheb=Ncheb,
+                        maxdim=maxdim,
+                        cutoff=_scf_density_cutoff(cutoff),
+                        Nel=Nel,
+                        maxiters=purif_maxiter,
+                        tol=Float64(purif_tol),
+                        verbose=false,
+                        product=product)
+        end
         density_new = density_profile_from_dm(density_mpo, sites; mode=density_mode)
         err = rms_error(density_new, density_mps)
         particle_err = abs(real(tr(density_mpo)) - float(Nel))
@@ -874,28 +876,32 @@ function scf_magnetic_hubbard(H0::TBHamiltonian, U::Union{Number, MPO};
                                     scale=scale,
                                     padding=purification_scale_padding)
 
-        density_up_mpo = get_density(Hup;
-                                     method=density_method,
-                                    ϵF=fermi,
-                                     Ncheb=Ncheb,
-                                     maxdim=maxdim,
-                                     cutoff=_scf_density_cutoff(cutoff),
-                                     Nel=Nel_up,
-                                     maxiters=purif_maxiter,
-                                     tol=Float64(purif_tol),
-                                     verbose=false,
-                                     product=product)
-        density_dn_mpo = get_density(Hdn;
-                                     method=density_method,
-                                     ϵF=fermi,
-                                     Ncheb=Ncheb,
-                                     maxdim=maxdim,
-                                     cutoff=_scf_density_cutoff(cutoff),
-                                     Nel=Nel_dn,
-                                     maxiters=purif_maxiter,
-                                     tol=Float64(purif_tol),
-                                     verbose=false,
-                                     product=product)
+        density_up_mpo = _scf_hermiticity("scf_magnetic_hubbard") do
+            get_density(Hup;
+                        method=density_method,
+                        ϵF=fermi,
+                        Ncheb=Ncheb,
+                        maxdim=maxdim,
+                        cutoff=_scf_density_cutoff(cutoff),
+                        Nel=Nel_up,
+                        maxiters=purif_maxiter,
+                        tol=Float64(purif_tol),
+                        verbose=false,
+                        product=product)
+        end
+        density_dn_mpo = _scf_hermiticity("scf_magnetic_hubbard") do
+            get_density(Hdn;
+                        method=density_method,
+                        ϵF=fermi,
+                        Ncheb=Ncheb,
+                        maxdim=maxdim,
+                        cutoff=_scf_density_cutoff(cutoff),
+                        Nel=Nel_dn,
+                        maxiters=purif_maxiter,
+                        tol=Float64(purif_tol),
+                        verbose=false,
+                        product=product)
+        end
 
         rho_up_new = density_profile_from_dm(density_up_mpo, sites)
         rho_dn_new = density_profile_from_dm(density_dn_mpo, sites)
@@ -1054,17 +1060,19 @@ function scf_swave_superconducting(H0::TBHamiltonian, g::Number;
         full_dim = prod(dim(s) for s in Hbdg.sites)
         Nel_bdg = div(full_dim, 2)
 
-        density_mpo = get_density(Hbdg;
-                                  method=density_method,
-                                  ϵF=0.0,
-                                  Ncheb=Ncheb,
-                                  maxdim=maxdim,
-                                  cutoff=_scf_density_cutoff(cutoff),
-                                  Nel=Nel_bdg,
-                                  maxiters=purif_maxiter,
-                                  tol=Float64(purif_tol),
-                                  verbose=false,
-                                  product=product)
+        density_mpo = _scf_hermiticity("scf_swave_superconducting") do
+            get_density(Hbdg;
+                        method=density_method,
+                        ϵF=0.0,
+                        Ncheb=Ncheb,
+                        maxdim=maxdim,
+                        cutoff=_scf_density_cutoff(cutoff),
+                        Nel=Nel_bdg,
+                        maxiters=purif_maxiter,
+                        tol=Float64(purif_tol),
+                        verbose=false,
+                        product=product)
+        end
         anomalous_mps = swave_anomalous_profile(density_mpo, Hbdg;
                                                     maxdim=maxdim,
                                                     cutoff=readout_cutoff)
@@ -1267,17 +1275,19 @@ function scf_pwave_equalspin(H0::TBHamiltonian, V::Number;
                                     padding=purification_scale_padding)
         full_dim = prod(dim(s) for s in Hbdg.sites)
         Nel_bdg = div(full_dim, 2)
-        density_mpo = get_density(Hbdg;
-                                  method=density_method,
-                                  ϵF=0.0,
-                                  Ncheb=Ncheb,
-                                  maxdim=maxdim,
-                                  cutoff=_scf_density_cutoff(cutoff),
-                                  Nel=Nel_bdg,
-                                  maxiters=purif_maxiter,
-                                  tol=Float64(purif_tol),
-                                  verbose=false,
-                                  product=product)
+        density_mpo = _scf_hermiticity("scf_pwave_equalspin") do
+            get_density(Hbdg;
+                        method=density_method,
+                        ϵF=0.0,
+                        Ncheb=Ncheb,
+                        maxdim=maxdim,
+                        cutoff=_scf_density_cutoff(cutoff),
+                        Nel=Nel_bdg,
+                        maxiters=purif_maxiter,
+                        tol=Float64(purif_tol),
+                        verbose=false,
+                        product=product)
+        end
         F_up, F_dn = pwave_equalspin_anomalous_profiles(density_mpo, Hbdg;
                                                             distance=distance,
                                                             maxdim=maxdim,
