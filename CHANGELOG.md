@@ -270,6 +270,15 @@ the true metric at a cutoff that scales with the system. This is a breaking rele
   (before, the readouts tightened it without saying so) and warns above `0.3/D`. No result
   changes at the defaults.
 
+- **The example notebooks are rerun under 0.3.0** (default layout `:auto`), outputs included.
+  In `real_space_topology` the markers leave the operator path: the Haldane map takes
+  `evaluation = :columns` and the valley markers `sequential = true`. The buckled-graphene
+  section runs on 8 × 8 cells, since 16 × 16 took 3.5 h; the whole notebook now runs in
+  13 min. The SSH plot shows W, which is 1 in the topological phase. It showed −W, because
+  the stored outputs, from before v0.1.0, had the opposite sign. The bulk masks scale with
+  the lattice: the Semenoff means printed `NaN`. In `scf_examples` the Hartree-Fock cell
+  passes `product = :densitymatrix` (see the Hermiticity warning).
+
 ### Deprecated
 
 Each old spelling warns once per name and session (under `julia --depwarn=error` it
