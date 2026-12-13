@@ -295,16 +295,6 @@ throws), returns what it returned before, and stays through 0.3.x.
   (`H.spin_s = s`) becomes `TBHamiltonian(H; spin_s = s)` or the factor's `add_*!`. A fused
   factor has no `Index` of its own: reading its field is an error that names the
   replacements. The four names stay in `propertynames(H)`.
-- **The `antimirror_*` converters** written for the DFT codes (not exported, never in a
-  release): `to_antimirror(H)` → `to_layout(H, :antimirror)` (or
-  `to_layout(H, AntiMirrorLayout(H; fuse = true))` for the fused order);
-  `to_antimirror(W, lay)` → `to_layout(W, BinaryLayout(), lay)` and
-  `from_antimirror(W, lay)` → `to_layout(W, lay, BinaryLayout())`; `antimirror_state`,
-  `antimirror_element`, `antimirror_diagonal` and `antimirror_diagonal_mpo` →
-  `layout_state`, `layout_element`, `layout_diagonal` and `layout_diagonal_mpo` (auxiliary
-  values by factor name, `aux = (spin = 2,)`); `antimirror_identity(lay)` →
-  `MPO(lay.sites, "Id")`. `from_antimirror(H)` has no replacement: convert back with
-  `to_layout(H, :binary)`.
 
 ### Removed
 

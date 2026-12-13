@@ -101,8 +101,8 @@ end
     @test_throws ArgumentError aux_index(Hf, :spin)                     # fused: no own Index
 end
 
-@testset "the antimirror_* names: deprecated wrappers with the results of private/dft" begin
-    # never released, so never exported: the DFT code calls them qualified
+@testset "the antimirror_* names: deprecated wrappers with the results of their implementations" begin
+    # never released, so never exported
     @test !any(n -> Base.isexported(TensorBinding, n),
                (:to_antimirror, :from_antimirror, :antimirror_state, :antimirror_element,
                 :antimirror_diagonal, :antimirror_diagonal_mpo, :antimirror_identity))
@@ -227,7 +227,7 @@ end
     Hu = TB.aux_unfuse(Hf)
     @test Hu.aux.fused === nothing && length(Hu.sites) == length(H.sites)
     @test isclose(labmat(Hu), labmat(H))
-    # the sites-order fusing of private/dft gives the same matrix
+    # the fusing in the order of the sites (to_antimirror's) gives the same matrix
     lay = TB.AntiMirrorLayout(H; fuse = true, order = :sites)
     @test isclose(labmat(TB.to_layout(H, lay)), labmat(H))
 end

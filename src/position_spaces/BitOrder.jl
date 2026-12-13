@@ -43,7 +43,7 @@ and purification, 64² to 256² cells, 4 and 8 auxiliary states) found separate 
 faster and lighter than one fused site in every case: the fused bonds are smaller, but a
 fused site of `q` states enters every MPO product as `q²`. With `fuse = true` and two or more
 factors they are fused into one site of dimension `∏ q_a` (a new `Index` tagged
-`"Qudit,Site,AuxFused"`), the layout of `to_antimirror` (the DFT converter).
+`"Qudit,Site,AuxFused"`), the layout of the deprecated `to_antimirror`.
 
 `binary_sites` is the site order of the package (auxiliary sites at the start or at the
 end, then the y bits and the x bits, both most significant first), as in `H.sites`; in the
@@ -861,12 +861,12 @@ to_layout(W::Union{MPO, MPS}, from::AbstractSiteLayout, to::AbstractSiteLayout; 
                         "Hamiltonians before and after, to_layout(W, H, to_layout(H, …))"))
 
 # ============================================================
-# 7. Deprecated: the converter names of private/dft (layout plan §3.1, A4)
+# 7. Deprecated: the first names of the anti-mirror converters
 # ============================================================
 #
 # Wrappers (not aliases) over the implementations above, renamed with a leading underscore,
-# with their arguments and results (the fused order of private/dft, `antimirror_diagonal`
-# N × Q), through 0.3. Each warns once and names its replacement.
+# with their arguments and results (the fused order, `antimirror_diagonal` N × Q), through
+# 0.3. Not exported. Each warns once and names its replacement.
 
 """
     to_antimirror(W::MPO, lay; cutoff=min(1e-16, max(1e-12/D, 1e-26)), maxdim=nothing) -> MPO

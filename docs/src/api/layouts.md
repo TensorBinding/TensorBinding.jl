@@ -23,8 +23,7 @@ binary order itself. In the
 anti-mirror layout each auxiliary factor has its own site at the centre, in the order Nambu,
 spin, layer, sublattice. A benchmark of KPM moments and purification found this faster and
 lighter than one fused site of all the factors. Fusing remains available
-(`AntiMirrorLayout(H; fuse = true)`), the order of the deprecated converter
-[`to_antimirror`](@ref).
+(`AntiMirrorLayout(H; fuse = true)`).
 
 ## Building and converting
 
@@ -124,16 +123,6 @@ splits a fused site back into one site per factor.
   label fastest, then the factors in canonical order) does not depend on the layout. With
   `order = :geometry` its rows follow `H.geometry(i)` (the sublattice fastest within a cell), the
   order of a bond plot.
-- The converters `to_antimirror`, `from_antimirror` and `antimirror_*` are deprecated
-  wrappers that keep their results: use [`to_layout`](@ref) and the `layout_*` readouts.
-  `to_antimirror(H)` fuses the factors and returns a Hamiltonian that only the MPO algebra
-  accepts; `to_layout(H, AntiMirrorLayout(H; fuse = true))` gives the same site order with
-  the layout API. For an operator or a state, `to_antimirror(W, lay)` becomes
-  `to_layout(W, BinaryLayout(), lay)` and `from_antimirror(W, lay)` becomes
-  `to_layout(W, lay, BinaryLayout())`. The readouts take their auxiliary values by factor
-  name (`aux = (spin = 2,)`) and return arrays with one dimension per factor, in canonical
-  order, where the old ones took tuples and returned `N × Q` matrices in the order of
-  `lay.aux`.
 
 ## API
 

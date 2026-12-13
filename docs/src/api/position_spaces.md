@@ -194,18 +194,10 @@ States, matrix elements and the diagonal are read in cell labels (`n = ix + iy·
 ```julia
 H = get_Hamiltonian("honeycomb", 1.0; L=12, Lx=6, Ly=6, layout=:antimirror)
 add_onsite!(H, 1.0; sublat=1); add_onsite!(H, -1.0; sublat=2)      # h-BN-like mass
-ρ0  = TensorBinding.purification_initial_guess(H.mpo, 4.0, H.sites; cutoff=1e-10)
+ρ0  = TensorBinding.purification_initial_guess(H.mpo, 4.0, H.sites)
 ρ   = mcweeny_purify(ρ0; cutoff=1e-10, maxdim=400)
 occ = layout_diagonal(H, ρ)       # 2^12 × 2: occupation of each cell and sublattice
 ```
-
-The converters written for the DFT codes, `to_antimirror`, `from_antimirror` and the
-`antimirror_*` readouts, are deprecated and keep their results. `to_antimirror(H)` fuses the
-auxiliary factors into one site and returns a Hamiltonian in an `AntiMirrorSpace`, which
-only the layout-agnostic MPO algebra accepts (KPM moments, `mcweeny_purify`, `sp2_purify`,
-`get_density`, DMRG bounds, Krylov solves); `from_antimirror` converts it back.
-`to_layout(H, AntiMirrorLayout(H; fuse = true))` gives the same site order with the layout
-API.
 
 ```@autodocs
 Modules = [TensorBinding]
