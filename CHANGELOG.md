@@ -31,8 +31,10 @@ the true metric at a cutoff that scales with the system. This is a breaking rele
   layout, and `exciton_hamiltonian(geometry, …)`, `tjunction_hamiltonian` and the
   explicit-sublattice monolayer of the stacked builders build in the binary order whatever
   the default.
-- **What stays:** a 1D chain without auxiliary factors is the 0.2 build bit for bit (the
-  chain layout is then the binary order). Results read by cell label (spectra, LDOS maps,
+- **What stays:** the layout leaves a 1D chain without auxiliary factors untouched (the
+  chain layout is then the binary order); its build agrees with 0.2 to rounding (about
+  1e-14), and the results that truncation decides move as listed under **Changed
+  results**. Results read by cell label (spectra, LDOS maps,
   densities, markers, SCF profiles, the `layout_*` readouts) agree with those of the binary
   order up to truncation, except the paths under **Changed results**.
 - **The site order changes, with no error:**
@@ -110,9 +112,10 @@ the true metric at a cutoff that scales with the system. This is a breaking rele
     between layouts, exact up to its cutoff; `to_layout(W, H)` brings a term built in label
     order on `position_sites(H)` into the layout of `H`. `layout_state`, `layout_element`,
     `layout_diagonal`, `layout_diagonal_mpo`, `layout_matrix` (the dense matrix in label
-    order, the same in every layout), `layout_kspace_diagonal` and `layout_kspace_vector`
+    order, the same in every layout; `order = :geometry` puts the rows in the order of
+    `H.geometry(i)`, for bond plots), `layout_kspace_diagonal` and `layout_kspace_vector`
     work in cell labels and factor values; the dense ones print no ITensors order warning on
-    a large read.
+    a large read (test `test/bugfix_layout_dense_warn_order.jl`).
   - **The register:** `has_aux`, `aux_dim` and `aux_index`, and the primitives
     `aux_operator`, `aux_embed`, `aux_block`, `aux_blocks`, `aux_trace`, `aux_state`,
     `aux_expectation` and `aux_unfuse`, work in every layout, fused or not;
@@ -245,6 +248,8 @@ the true metric at a cutoff that scales with the system. This is a breaking rele
   replaced by `aux`, and `layout` is a new last field. The properties `H.spin_s` etc. remain
   (deprecated), but `getfield(H, :spin_s)` and `fieldnames(TBHamiltonian)` no longer have
   them, and the all-fields positional constructor takes `aux` and `layout` in their place.
+  A `TBHamiltonian` saved with `Serialization` or JLD2 under 0.2 does not load as a 0.3 one
+  (the fields differ): rebuild it from its model and parameters.
 - **The site-order guards also test the layout:** the label-reading functions refuse a
   Hamiltonian in a layout other than the binary and chain ones; the purifications accept
   every layout. `add_spin!`'s `position` defaults to `nothing` (`:pre` in the binary layout,
@@ -350,7 +355,7 @@ there are many; in the binary data, the new `:auto` data, or both).
     six `intrachain_hopping_Lx2_Ly1_*`/`kineticintra2DNN*_Lx2_Ly1_*` cases (bonds only);
     dynamics `utils_shift_hopping_mpo` (its `maxdim` cap cuts a degenerate pair of singular
     values); kpm `get_ldos_spectrum/spin3`; nh the twelve `*_truncated` cases; rpa
-    `bubble_spin2_ydir_kpm`, `magnon_{bubble,chi,wynn}_spin2_z_defaults`,
+    `magnon_{bubble,chi,wynn}_spin2_z_defaults`,
     `magnon_*_spin3_z_fwd_kpm_ef03_cutoff_verbose`,
     `magnon_{chi,wynn}_spin3_z_fwd_krylov_mcweeny_tol`; scftopo
     `tbsystem/add_onsite!/f1d_maxdim1`, `purification/mcweeny_tb`,
@@ -398,12 +403,13 @@ there are many; in the binary data, the new `:auto` data, or both).
   - Tests `test/automata.jl`, `test/bugfix_add_hopping_exact.jl`.
   - **Golden:** lattice 14 cases (bond dimensions, the registry entries, the lossy
     truncation `get_Hamiltonian_chain_1d_L3_scale_maxdim2`); truncation-dominated (a bond
-    cap or a loose cutoff on H in its new gauge): kpm `KPM_Tn/mpo/chain4/maxdim4_cutoff1e-6`,
+    cap or a loose cutoff on H in its new gauge): kpm
     `get_ldos_w_from_Tn/chain3/lorentz_maxdim3`, `green/chain3/lorentz/w0.7_maxdim3`, rpa
     `bubble_kagome_kpm`, `rpa_charge_kagome` (at `maxdim = 20`; the old and new builders
     agree at 400) and the `magnon_*_fwd_kpm_ef03_cutoff_verbose` cases, dynamics
-    `dmrg_build_K` and `evolve_with_propagator`; at rounding (1e-10 to 6e-7): 32 scftopo
-    paths, most rpa cases, nh `aah_lossy_spectral_function`, kpm `get_ldos_spectrum/spin3`;
+    `dmrg_build_K` and `evolve_with_propagator`; at rounding (up to 6e-7): 32 scftopo
+    paths, most rpa cases, nh `aah_lossy_spectral_function`, kpm `get_ldos_spectrum/spin3`
+    and `KPM_Tn/mpo/chain4/maxdim4_cutoff1e-6`;
     scftopo `topology/valley/C_K` by 1.2e-6 (exact hops in its valley operator).
 - **The default layout** (`:auto`). Its operators are those of the binary order in another
   site order (native builds equal to 1e-14, conversions exact up to the swap cutoff), and
