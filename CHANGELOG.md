@@ -111,7 +111,8 @@ the true metric at a cutoff that scales with the system. This is a breaking rele
     order on `position_sites(H)` into the layout of `H`. `layout_state`, `layout_element`,
     `layout_diagonal`, `layout_diagonal_mpo`, `layout_matrix` (the dense matrix in label
     order, the same in every layout), `layout_kspace_diagonal` and `layout_kspace_vector`
-    work in cell labels and factor values.
+    work in cell labels and factor values; the dense ones print no ITensors order warning on
+    a large read.
   - **The register:** `has_aux`, `aux_dim` and `aux_index`, and the primitives
     `aux_operator`, `aux_embed`, `aux_block`, `aux_blocks`, `aux_trace`, `aux_state`,
     `aux_expectation` and `aux_unfuse`, work in every layout, fused or not;

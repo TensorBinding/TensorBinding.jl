@@ -300,20 +300,31 @@ function _label_permutation(meaning, nbits::Integer, factors::AbstractVector{Sym
     return perm
 end
 
+# The product of `tensors` (the tensors of an MPS or MPO) as one ITensor, for the dense
+# readers below: it has one index per site, two for an MPO, past the order from which
+# ITensors warns with a stack trace (14, so from 7 MPO sites on). The warning is off here.
+function _contract_all(tensors)
+    T = ITensor(1.0)
+    ITensors.@disable_warn_order for t in tensors
+        T *= t
+    end
+    return T
+end
+
 # The diagonal of W (sites in the chain order of `roles`) as an array (N, q_f1, …, q_fm),
 # the factors in canonical order. Dense.
 function _label_diagonal(W::MPO, reg::AuxRegister, bits::AbstractDict)
     sites = _chain_sites(W)
     roles = _site_roles(sites, reg, bits)
-    T = ITensor(1.0)
     fresh = Index[]
+    parts = ITensor[]
     for i in eachindex(W)
         s, sp = _mpo_site_pair(W, i)
         t = sim(s)
-        T *= W[i] * delta(s, sp, t)
+        push!(parts, W[i] * delta(s, sp, t))
         push!(fresh, t)
     end
-    A = Array(T, fresh...)
+    A = Array(_contract_all(parts), fresh...)
     dims, meaning = _atomic_axes(roles, reg, dim.(sites))
     nbits = count(r -> r.kind === :pos, roles)
     factors = _reg_factors(reg)
@@ -326,11 +337,7 @@ end
 function _label_matrix(W::MPO, reg::AuxRegister, bits::AbstractDict)
     sites = _chain_sites(W)
     roles = _site_roles(sites, reg, bits)
-    T = ITensor(1.0)
-    for i in eachindex(W)
-        T *= W[i]
-    end
-    A = Array(T, prime.(sites)..., sites...)          # rows (bra), then columns (ket)
+    A = Array(_contract_all(W), prime.(sites)..., sites...)          # rows (bra), then columns (ket)
     dims, meaning = _atomic_axes(roles, reg, dim.(sites))
     nbits = count(r -> r.kind === :pos, roles)
     factors = _reg_factors(reg)
@@ -345,11 +352,7 @@ end
 function _label_vector(ψ::MPS, reg::AuxRegister, bits::AbstractDict)
     sites = _chain_sites(ψ)
     roles = _site_roles(sites, reg, bits)
-    T = ITensor(1.0)
-    for i in eachindex(ψ)
-        T *= ψ[i]
-    end
-    A = Array(T, sites...)
+    A = Array(_contract_all(ψ), sites...)
     dims, meaning = _atomic_axes(roles, reg, dim.(sites))
     nbits = count(r -> r.kind === :pos, roles)
     p = _label_permutation(meaning, nbits, _reg_factors(reg))
