@@ -1,11 +1,11 @@
 # The column evaluation of the Chern marker (0.3, `evaluation = :columns`; port of Tiago Antão's
-# local marker, APSOS shared copy): the marker of an orbital α from the column and the row of P at
+# local marker): the marker of an orbital α from the column and the row of P at
 # α (P|α⟩, P†|α⟩) and one exact bracket ⟨u|P|v⟩, instead of operator products. It must equal the
 # marker's definition, Re 2πiΛ²⟨α|Q A P B Q − P A Q B P|α⟩/A_cell with A = sin((x̂ − x_α)/Λ),
 # B = sin((ŷ − y_α)/Λ), for the same P, Hermitian or not, in the binary and the anti-mirror
 # layouts, with a sublattice factor and with orbital coordinates off the cell's position. The
 # reference reads P in label order (layout_matrix), not through the probes of the code. The
-# columns are truncated at `column_cutoff` only (not `cutoff` or `maxdim`; Fable review,
+# columns are truncated at `column_cutoff` only (not `cutoff` or `maxdim`, since
 # 10 Dec 2026), and the `evaluation` keyword leaves the 0.2 paths bit for bit.
 module MarkerColumnsTests
 

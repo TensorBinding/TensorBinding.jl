@@ -1,5 +1,5 @@
-# The KPM spectral methods in the anti-mirror layout (layout plan, phase A3;
-# solvers/kpm/layout_kpm.jl): the spatial LDOS (MPS and MPO modes, sublattice resolved and
+# The KPM spectral methods in the anti-mirror layout
+# (solvers/kpm/layout_kpm.jl): the spatial LDOS (MPS and MPO modes, sublattice resolved and
 # averaged, single sectors), the online LDOS and the stochastic and trace DOS of
 # Hamiltonians with their auxiliary factors at the centre (on separate sites, the default,
 # and fused), against the same calls on the binary Hamiltonian. Exact recursions (small registers, a tight cutoff and a high bond cap), so

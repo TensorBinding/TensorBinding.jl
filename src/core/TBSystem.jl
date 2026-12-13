@@ -224,8 +224,8 @@ end
 
 # The sites of a Hamiltonian in the anti-mirror layout carry the layout tag (core/Utils.jl):
 # under the binary or chain layout they would be read as label bits, so a Hamiltonian is
-# not built on them there (a position space that reorders its sites, private/dft's
-# AntiMirrorSpace, keeps its own sites).
+# not built on them there (a position space that reorders its sites keeps its own
+# sites).
 function _check_site_tags(sites, layout, position_space)
     (_binary_order_layout(layout) && !_reorders_sites(position_space)) || return nothing
     any(s -> s isa Index && _is_layout_site(s), sites) &&

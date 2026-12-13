@@ -1,4 +1,4 @@
-# Topological markers in the anti-mirror layout (layout plan, phase A3): the local Chern
+# Topological markers in the anti-mirror layout: the local Chern
 # marker of Haldane-type Chern insulators, in the binary order and in the anti-mirror layout
 # (the position operators and probes of the layout), the same values; a sublattice factor
 # (native honeycomb with a Haldane NNN term) and none (the chernhex preset, converted).
@@ -32,7 +32,6 @@ end
     Cb = chern_marker(Hs[:binary]; KW...)
     Cl = chern_marker(Hs[:auto]; KW...)
     # the purification stops at its tolerance in each layout: agreement at that level
-    # (tolerance policy, LAYOUT_PLAN §9.5)
     for uc in (1, 6, 11, 16)
         @test Cl(uc) ≈ Cb(uc) atol = 1e-5
     end

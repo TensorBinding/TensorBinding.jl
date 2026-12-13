@@ -144,7 +144,7 @@ function get_bubble_mpo(H1::TBHamiltonian, H2::TBHamiltonian, ω::Real;
                         krylov_residual_warn::Real = 0.1,
                         krylov_solver::Symbol = :gmres,
                         verbose::Bool         = false)
-    # generic MPO algebra on the interleaved register: any site layout (phase A3)
+    # generic MPO algebra on the interleaved register: any site layout
     _in_layout(H1) || _require_binary_site_order(H1, "get_bubble_mpo")
     _in_layout(H2) || _require_binary_site_order(H2, "get_bubble_mpo")
     # The solver is checked here, not by get_green_krylov after the density matrices:

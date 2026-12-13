@@ -337,8 +337,8 @@ and sums the update 3ρ − 2ρ² with the density-matrix `+` at the cutoff. At 
 cutoff the 0.2 loop lost the ends of a gapped 2^12-site chain (the zip-up: 6e-2 at the end
 site, which a run at the residual floor still returns, quietly) and the bonds across its
 middle from 2^16 sites (the `+`); on a 32 × 32 Chern insulator at a saturated `maxdim` its
-distance to the exact projector grew with the iterations, to 0.66 after 30 (review of 7 Dec
-2026; the stop rule now returns the iterate at the residual minimum, whose distance there
+distance to the exact projector grew with the iterations, to 0.66 after 30 (the
+stop rule now returns the iterate at the residual minimum, whose distance there
 was not measured). Purification does not repair such errors: it removes the diagonal blocks
 of an error and carries a rotation of the occupied subspace unchanged.
 `product = :densitymatrix`, with exact sums and its size-aware cutoff, kept the chain up to
@@ -398,7 +398,7 @@ unless the spectrum lies in {0, 1/2, 1}); the ratio ‖ρ² − ρ‖/‖ρ‖ c
 while weight sits below 1/2 (few or no occupied states). With truncation ‖ρ² − ρ‖ reaches a
 floor, and from there each iteration rotates the occupied subspace a little further while it
 stays flat (the distance to the exact P went from 5.5e-3 at iteration 12 to 2.2e-2 at 40 on
-a 16 × 16 Chern insulator, review of 7 Dec 2026). The loop therefore keeps the iterate with
+a 16 × 16 Chern insulator). The loop therefore keeps the iterate with
 the smallest ‖ρ² − ρ‖ and stops once that has not gone down for `_MCWEENY_PATIENCE` (3)
 iterations in a row; after `maxiters` updates it evaluates the last iterate as well. `tol`
 is still tested on the ratio, and a ratio that is not finite stops the loop too (a
@@ -608,7 +608,7 @@ The sum is exact, as a term sum (a direct sum, then one `truncate!` at the term-
 of the site space, `maxdim` as a cap; core/MPOTools.jl §7), so ρ₀ holds H as built.
 `cutoff` is accepted and not used (0.3). Up to 0.2 the guess was the density-matrix `+`
 truncated at the purification's cutoff, which dropped the bond across the middle of a
-chain from 2^24 sites at `1e-8` (review of 7 Dec 2026).
+chain from 2^24 sites at `1e-8`.
 
 The purifications assume a Hermitian `H`. The guess warns, once per session, when
 ‖H − H†‖/‖H‖ (Frobenius norms) is above 1e-6, a level that Hermitian builds stay far

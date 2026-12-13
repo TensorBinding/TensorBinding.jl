@@ -1,5 +1,5 @@
 # solvers/kpm/layout_kpm.jl — the spectral methods' auxiliary projection in a non-binary
-# layout (layout plan, phase A3)
+# layout
 #
 # The KPM spectral methods (get_ldos_spatial, get_ldos_online, the stochastic DOS) resolve
 # the auxiliary factors through one AuxProjection (core/AuxDOF.jl): the sectors of the probe

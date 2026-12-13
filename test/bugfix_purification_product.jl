@@ -2,7 +2,7 @@
 # `product = :densitymatrix`, `:exact` or `:wide`). ITensorMPS's zip-up `apply(ρ, ρ)` truncates
 # in a non-orthonormal basis; at the default cutoff the 0.2 McWeeny loop lost the ends of a
 # gapped 2^12-site chain (6e-2 off at the end site) and the bonds across its middle from 2^16
-# sites (9e-2), and purification does not repair it (review of the P·P products, 7 Dec 2026).
+# sites (9e-2), and purification does not repair it (7 Dec 2026).
 # With a true-metric product, exact sums and the size-aware cutoff min(1e-8, 1e-4/D) the chain
 # is kept; the default (`:zipup`) is the 0.2 loop.
 module PurificationProductTests

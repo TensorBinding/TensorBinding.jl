@@ -1,5 +1,5 @@
-# get_Hamiltonian(…; layout) and the public mutators in the anti-mirror layout (layout plan
-# phase A2): every geometry built in each layout against its binary build, dense in label
+# get_Hamiltonian(…; layout) and the public mutators in the anti-mirror layout:
+# every geometry built in each layout against its binary build, dense in label
 # order (Lx ≠ Ly); the multi-atom lattices built natively keep their row breaks at large L;
 # the public mutators dispatch to the layout versions; the direct sublattice builders set Lx.
 module LayoutBuildersTests
@@ -93,7 +93,7 @@ end
     @test_throws ArgumentError add_hopping_2D!(Hb2, 0.1; Lx = 2, Ly = 2, boundary = :torus)
 end
 
-@testset "get_Hamiltonian edge cases (review of A2)" begin
+@testset "get_Hamiltonian edge cases" begin
     # a 2D builder without Lx ("haldane") has no anti-mirror layout: `:auto` gives the chain
     # layout (as to_layout without Lx), an explicit :antimirror errors
     rs = TB.honeycomb_positions(4)
@@ -138,7 +138,7 @@ end
                                             sublat_from = 1, sublat_to = 2)
 end
 
-@testset "mask_hamiltonian (A3): $name" for (name, build) in (
+@testset "mask_hamiltonian: $name" for (name, build) in (
         ("square", () -> get_Hamiltonian("square_2d", 1.0; L = 6, Lx = 3)),
         ("honeycomb, one mask per sublattice", () -> get_Hamiltonian("honeycomb", 1.0; L = 4, Lx = 2)),
     )
@@ -186,7 +186,7 @@ end
     # this QTCI term, inside the build's own truncation
     @test isclose(labmat(Tl), labmat(Tb); tol = 1e-5)
     # ... and at its maxdim: the bond cap holds after the conversion (48 at the default swap
-    # cutoff, before A4's review)
+    # cutoff before 0.3)
     Random.seed!(11); Tm = TB.twisted_bilayer_hamiltonian(:square, 4, 4, 5.0; maxdim = 12,
                                                           layout = :antimirror)
     @test maximum(linkdims(Tm.mpo)) <= 12

@@ -1,7 +1,7 @@
 # The auxiliary register, the site layouts and the register primitives (core/Register.jl,
 # core/AuxPrimitives.jl, the to_layout section of position_spaces/BitOrder.jl).
 #
-# The gate of the layout plan's phase A1: every primitive against the v0.2 function it
+# Every primitive against the v0.2 function it
 # replaces, dense, on every model with two or more auxiliary factors (BdG × spin, sublattice
 # × spin both ways round, layer × sublattice, kagome × spin with q = 6, BdG × spin ×
 # sublattice with q = 8, factors added :pre and :post), in the binary layout (factors on
@@ -192,7 +192,7 @@ end # allowing_field_reads
     @test_throws ArgumentError TB._require_binary_position_space(Hl, "x")
     @test TB._require_all_cells(Hl, "x") === nothing
     @test_throws ArgumentError TB._pos_sites(Hl)
-    @test TB.add_interaction!(deepcopy(Hl), 0.1) isa TB.TBHamiltonian  # ported in A3
+    @test TB.add_interaction!(deepcopy(Hl), 0.1) isa TB.TBHamiltonian  # ported to the layout
     @test_throws ArgumentError TB.probe_state(Hl, 1)
     # the chain layout reads labels like the binary one
     Hc = get_Hamiltonian("chain_1d", 1.0; L = 4)
@@ -442,7 +442,7 @@ end
 end
 
 # ------------------------------------------------------------------------------------
-# The checks added after the review of A1: models with none or one factor, the unfused
+# Further checks: models with none or one factor, the unfused
 # anti-mirror layout, the v0.2 kernels on the chain layout, reductions as MPOs on common
 # sites, references independent of _label_matrix, the state form of to_layout, the
 # interaction kernels, element types, aux_embed edge cases, argument checks.
@@ -466,7 +466,7 @@ function dense_ptrace(A, N, qs, k)
 end
 
 @testset "position-only and one-factor Hamiltonians in the anti-mirror layout" begin
-    # no factor: the probes of the LDOS go through physical_site_state (review finding 1)
+    # no factor: the probes of the LDOS go through physical_site_state
     H = get_Hamiltonian("square_2d", 1.0; L = 5, Lx = 3)
     add_onsite!(H, collect(range(-0.6, 0.4; length = 32)))
     H.scale = 5.0
@@ -516,7 +516,7 @@ end
     @test Hb.sites == H.sites && isclose(labmat(Hb), labmat(H))
 end
 
-@testset "the v0.2 kernels on the chain layout (review finding 2)" begin
+@testset "the v0.2 kernels on the chain layout" begin
     for position in (:pre, :post)
         Hc = get_Hamiltonian("chain_1d", 1.0; L = 4)
         add_zeeman!(Hc, 0.3; direction = :x, position)

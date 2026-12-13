@@ -1,4 +1,4 @@
-# The GPU twins in the anti-mirror layout (layout plan, phase A3): get_ldos_spatial_gpu,
+# The GPU twins in the anti-mirror layout: get_ldos_spatial_gpu,
 # get_dos_stochastic_gpu, get_bands_gpu, chern_marker_gpu, scf_magnetic_hubbard_gpu with
 # get_scf_magnetization_gpu, and the stochastic NH DOS, each against a reference already
 # checked against the binary order (the CPU layout path, or the GPU binary path where the

@@ -3,7 +3,7 @@
 # QFT_y ⊗ QFT_x), and get_bands transforms each axis separately in the binary order too.
 # Up to 0.2 a label read the momentum −k, and the 2D bands of the binary order came from one
 # QFT over the linear index n = ix + iy·2^Lx (kx and ky exchanged, plus a shear). The
-# separable binary path is Tiago Antão's fix (APSOS shared copy, 5 Dec 2026).
+# separable binary path is Tiago Antão's fix (5 Dec 2026).
 #
 # The references are dense: ⟨k|W|k⟩ with explicit Bloch waves, and A(k, ω) from the dense
 # Chebyshev moments μ_n(k) = ⟨k|T_n(H̃)|k⟩ with the package's kernel weights. The models

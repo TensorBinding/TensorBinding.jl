@@ -247,8 +247,8 @@ end
 # Up to 0.2 one QFT ran over all position bits with the opposite signs: in 2D the label
 # (kx, ky) was then the wave e^{−2πi[(ky + kx/2^Lx) ix/2^Lx + kx iy/2^Ly]} (Lx = Ly;
 # components exchanged, a shear of less than one grid step and the opposite crystal
-# momentum), in 1D the wave e^{−2πi k x/2^L}. (Tiago Antão's fix in the APSOS shared
-# copy, 5 Dec 2026; the anti-mirror layout's transform, layout_qft.jl, follows the same
+# momentum), in 1D the wave e^{−2πi k x/2^L}. (Tiago Antão's fix,
+# 5 Dec 2026; the anti-mirror layout's transform, layout_qft.jl, follows the same
 # convention.)
 
 """

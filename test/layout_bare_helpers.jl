@@ -1,4 +1,4 @@
-# The layout tag and the bare-site helpers (layout plan §9.2, phase A3): the position sites
+# The layout tag and the bare-site helpers: the position sites
 # of a Hamiltonian in the anti-mirror layout are its binary sites with the tag
 # "antimirror" (same ids), `position_sites(H)` gives the binary frame in label order, and
 # every helper that reads a bare site list as label bits refuses the layout's sites instead
@@ -63,7 +63,7 @@ end
     @test TB.get_mps(L, TB.position_sites(Hl), n -> 1.0) isa MPS
 end
 
-@testset "tagged sites are never read as binary sites (A3 review)" begin
+@testset "tagged sites are never read as binary sites" begin
     # a binary build on the layout's sites (ref_sites, or the keyword constructor)
     @test_throws ArgumentError get_Hamiltonian("square_2d", 1.0; L = 4, Lx = 2,
                                                ref_sites = [s for s in Hl.sites if TB._is_layout_site(s)])

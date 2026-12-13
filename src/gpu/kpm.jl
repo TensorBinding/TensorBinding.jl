@@ -198,7 +198,7 @@ function get_ldos_spatial_gpu(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
                                type::Type{<:Number} = ComplexF32,
                                dtype::Union{Nothing,Type{<:Number}} = nothing)
 
-    # the anti-mirror layout (phase A3): register blocks and layout probes, as on the CPU;
+    # the anti-mirror layout: register blocks and layout probes, as on the CPU;
     # block sampling reads the label bits of the layout's sites, as on the CPU
     _in_layout(H) || _require_binary_position_space(H, "get_ldos_spatial_gpu")
 

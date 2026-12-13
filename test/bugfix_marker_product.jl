@@ -1,7 +1,7 @@
 # The markers' projector takes `product` (0.3): chern_marker, valley_chern_marker, winding_marker
 # and get_thouless_pump purify P with it (`method = :mcweeny` or `:sp2`). A marker at an edge or a
-# domain wall reads the boundary of P, which the zip-up loop loses at the default cutoff (review
-# of the P·P products, 7 Dec 2026). The density cache records the product: a true-metric request
+# domain wall reads the boundary of P, which the zip-up loop loses at the default cutoff (7 Dec
+# 2026). The density cache records the product: a true-metric request
 # reuses only a projector purified with it (get_density included; before, any cached projector at
 # the method and level answered); a :zipup or :lean request reuses any, as up to 0.2. The default
 # `cutoff = nothing` is 1e-8 for the zip-up, as before.

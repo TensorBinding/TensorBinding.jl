@@ -115,7 +115,7 @@ function scf_magnetic_hubbard_gpu(H0::TBHamiltonian, U::Union{Number, MPO};
                                   type::Type{<:Number} = ComplexF32,
                                   dtype::Union{Nothing,Type{<:Number}} = nothing,
                                   verbose::Bool = true)
-    # site-local; the spin split and the staggered start are layout-aware (phase A3)
+    # site-local; the spin split and the staggered start are layout-aware
     _in_layout(H0) || _require_binary_site_order(H0, "scf_magnetic_hubbard_gpu")
     _check_gpu("scf_magnetic_hubbard_gpu")
     _warn_nonhermitian(H0.mpo, "scf_magnetic_hubbard_gpu")

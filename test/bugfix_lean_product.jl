@@ -2,7 +2,7 @@
 # forms a d²χ³ intermediate at each site (8.6 GB at χ = 512 in ComplexF64); `_lean_product`
 # accumulates the reduced density matrix of that intermediate over slices of A's right link and
 # truncates it as `factorize` does, so it returns `apply`'s product to rounding without the
-# intermediate (port of Tiago Antão's lean zip-up, APSOS shared copy, Dec 2026).
+# intermediate (port of Tiago Antão's lean zip-up, Dec 2026).
 module LeanProductTests
 
 using Test, TensorBinding, ITensors, ITensorMPS, LinearAlgebra, Logging

@@ -1,4 +1,4 @@
-# The non-Hermitian model terms and KPM in the anti-mirror layout (layout plan, phase A3):
+# The non-Hermitian model terms and KPM in the anti-mirror layout:
 # the complex on-site term, the loss profiles and add_loss! against the binary builds in
 # label order (exact), and nh_spectrum_grid in its four modes (trace, basis probe, diagonal,
 # stochastic with the same seed) against the binary run, at the tolerance policy's cutoff.

@@ -47,7 +47,7 @@ using TensorBinding, ITensors, ITensorMPS
 const NH_GOLDEN_GENERATOR = true
 include(joinpath(@__DIR__, "..", "golden_nh.jl"))   # loads module NHGolden only
 
-# TB_GOLDEN_LAYOUT=auto writes the data of the :auto site layout instead (B0 step 6),
+# TB_GOLDEN_LAYOUT=auto writes the data of the :auto site layout instead,
 # nh_auto_golden.jl, every case run with the builders' default at :auto. A case that throws
 # there is pinned as throwing whatever its exception type: its fixture may read the binary
 # order. The :binary data (the default) is generated as before.

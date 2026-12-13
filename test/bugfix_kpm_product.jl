@@ -3,7 +3,7 @@
 # non-orthonormal basis: its cutoff acts relative to ~N·‖H̃T_n‖², so the boundary of a large
 # system is lost at any practical cutoff. With the 0.2 step `KPM_Tn(H, 6; cutoff = 1e-8)` on an
 # open 2^20 chain was off by 0.41 at the end sites (the chain looked periodic), and on a
-# 2^12 × 2^12 square lattice by 0.1–0.2 at the edges and corners (review of 6 Dec 2026). The
+# 2^12 × 2^12 square lattice by 0.1–0.2 at the edges and corners (6 Dec 2026). The
 # references are exact: T_n(j, j) only sees the sites within n hops of j.
 module KPMProductTests
 

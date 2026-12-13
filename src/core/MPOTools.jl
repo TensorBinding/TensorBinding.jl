@@ -312,7 +312,7 @@ end
 # ------------------------------------------------------------
 #
 # Two faults of the rule above were found at large L (a derivation checked by run,
-# 2026-12-05; examples/nontracked/layout_api/cutoff_rule/findings.md, git-ignored):
+# 2026-12-05):
 # - ITensorMPS's default `+`, the density-matrix algorithm, diagonalises the sum of the
 #   addends' reduced density matrices without their cross terms. A term's carry channel is
 #   then weighed by the term's own norm and truncated as if the term stood alone: a weak
@@ -405,7 +405,7 @@ end
 # lattice, a single bond) is deflated by D_R and lost below a cutoff ~0.2/N², against ~0.2/N
 # for a truncation in the true metric. Its closing `truncate!` only regauges (the cutoff is a
 # named keyword and not forwarded), and `maxdim` inside it makes a saturated product 10–100×
-# worse than an optimal truncation (review of the KPM product, 6 Dec 2026).
+# worse than an optimal truncation (measured 6 Dec 2026).
 #
 # `_mpo_product(A, B; alg, cutoff, maxdim)` is A·B (A acting after B) by one of:
 #   :zipup          the stock `apply(A, B; cutoff, maxdim)` (0.2 behaviour);
@@ -452,7 +452,7 @@ end
 # dimensions. The eigen step is floored at a relative weight of 1e-15, the resolution of an
 # eigendecomposition of ρ in Float64 (below it it keeps rounding noise up to the bond cap); the
 # caller's cutoff still applies in full in the truncate! that _mpo_product runs afterwards (the
-# recipe validated on Triton, 6 Dec 2026). The N − 1 environments hold Σ_j (χ_A,j χ_B,j)²
+# recipe validated at large sizes, 6 Dec 2026). The N − 1 environments hold Σ_j (χ_A,j χ_B,j)²
 # numbers: a warning (once) when that exceeds half of the free memory; nothing is clamped.
 function _densitymatrix_product(A::MPO, B::MPO; cutoff::Real, maxdim = nothing, mindim::Int = 1)
     N = length(A)

@@ -1393,7 +1393,7 @@ function _split_spin_channels(H0::TBHamiltonian)
     return _project_spin_sector(H0, 1), _project_spin_sector(H0, 2)
 end
 
-# The SCF paths of a Hamiltonian in the anti-mirror layout (phase A3 of the layout plan).
+# The SCF paths of a Hamiltonian in the anti-mirror layout.
 # Everything in the loops is site-local (diagonals, constants, sums, purification) except
 # what is built from cell labels: those objects are made with the binary builders on the
 # binary frame of H and converted (`_from_binary_frame`, `to_layout`), so they are the

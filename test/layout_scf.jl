@@ -1,9 +1,9 @@
-# The self-consistent mean-field loops in the anti-mirror layout (layout plan, phase A3):
+# The self-consistent mean-field loops in the anti-mirror layout:
 # the CDW loop with its local, dense and pair kernels, a stored kernel (add_interaction!),
 # and the magnetic Hubbard loop on a spinful honeycomb (fused spin × sublattice), against
 # the same calls on the binary Hamiltonian. Tight cutoffs, a fixed scale and a few
 # iterations; the two layouts truncate differently, so results agree at the 1e-5 of the
-# tolerance policy (LAYOUT_PLAN §9.5), the inputs built from labels exactly.
+# tolerance policy below, the inputs built from labels exactly.
 module LayoutSCFTests
 
 using TensorBinding, ITensors, ITensorMPS, Test, LinearAlgebra
@@ -11,7 +11,7 @@ const TB = TensorBinding
 using TensorBinding: get_Hamiltonian, add_onsite!, add_spin!, add_zeeman!, get_scf,
                      scf_magnetic_hubbard, add_interaction!
 
-# the tolerance policy (LAYOUT_PLAN §9.5): cutoff c = 1e-14, results at 100·√c = 1e-5
+# the tolerance policy: cutoff c = 1e-14, results at 100·√c = 1e-5
 const KW = (; maxdim = 400, cutoff = 1e-14, purif_tol = 1e-10, purif_maxiter = 80,
             verbose = false)
 

@@ -149,7 +149,7 @@ function get_qpi(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
                  verbose::Bool       = false)
 
     # the anti-mirror layout: labels through the binary frame, the per-axis QFT (true 2D
-    # momenta) and its momentum states (phase A3 of the layout plan)
+    # momenta) and its momentum states
     lay_mode = _in_layout(H)
     lay_mode || _require_binary_position_space(H, "get_qpi")
 

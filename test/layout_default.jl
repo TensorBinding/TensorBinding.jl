@@ -1,4 +1,4 @@
-# The default layout of the builders (layout plan, phase B0): the switch
+# The default layout of the builders: the switch
 # TensorBinding._DEFAULT_LAYOUT read by get_Hamiltonian, the lattice builders, the stacked and
 # the twisted builders when no `layout` keyword is given; what `:auto` gives every registry
 # model and builder (with the fallbacks where a model has no other layout); the internal
@@ -108,7 +108,7 @@ end
     # The presets whose builders compress the exact automaton (plane-wave fields): in another
     # layout they are built exact, converted exactly and compressed there once, at the
     # cutoff the binary build ends at. Converting the compressed binary build instead kept
-    # its truncation noise (about twice the bonds at 2^10 × 2^10, Fable review of B, F4).
+    # its truncation noise (about twice the bonds at 2^10 × 2^10).
     @testset "compressed presets: $g in the layout" for (g, p) in (("chern8", (V = 1.0, t = 1.0)),
                                                                    ("qc2dsquare", 1.0))
         L, Lx = 10, 5
@@ -209,7 +209,7 @@ end
         @test site_layout(r.ham) isa BinaryLayout && r.ham.aux_side === :pre
     end
 
-    # 0.3.0 (the user's decision of 4 Dec): a factor added in another layout sits elsewhere
+    # 0.3.0: a factor added in another layout sits elsewhere
     # than in v0.2, and code reading H.sites by position would not notice; one warning per
     # session says so (each @test_logs has its own logger, so it shows here every time)
     @testset "a spin or Nambu factor added in another layout warns where it sits" begin

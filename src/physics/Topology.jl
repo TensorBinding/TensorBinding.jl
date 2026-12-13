@@ -431,7 +431,7 @@ The quenched marker of an orbital α is evaluated in one of three ways:
   column truncation, whose bound grows with the number of bonds. From the exact `P` of a
   Chern insulator at the default: 2e-10 over the 256 cells of a 16 × 16 lattice, 6e-11 at
   six cells of a 32 × 32 one, where the columns had bonds of 23–27 and `P` 428. Quenched
-  mode only, without `pk_mpo`. Port of Tiago Antão's local marker (APSOS shared copy).
+  mode only, without `pk_mpo`. Port of Tiago Antão's local marker.
 
 The cost of `:sequential` and `:columns` grows with the number of evaluated cells; the
 operator path pays its products once.
@@ -444,7 +444,7 @@ truncates in a non-orthonormal basis (core/MPOTools.jl §8): neither a smaller `
 larger `maxdim` brings it under control. On a 16 × 16 Chern insulator, from the exact P at
 `maxdim = 300`, the local marker was off by 3e-2 (quenched) and 0.2–0.3 (flat) at any cutoff; on
 a 32 × 32 lattice with a domain wall at `maxdim = 48` the bulk marker came out 0.26 (binary
-order) and 0.47 (anti-mirror) instead of 0.99 (review of 7 Dec 2026). `sequential = true`
+order) and 0.47 (anti-mirror) instead of 0.99. `sequential = true`
 evaluates the columns of P on each basis state instead (MPO × MPS products) and gave 1e-4 and
 0.991 on the same systems; `evaluation = :columns` reads the marker of the given P to the
 truncation of its columns. Use one of the two for local markers. The operator path warns
@@ -746,7 +746,7 @@ function _chern_marker(P, L, sites, xfunc, yfunc;
 
         elseif mode === :columns
             # The column and the row of P at each orbital (0.3; port of Tiago Antão's
-            # local marker, APSOS shared copy). With A = sin((x̂ − x_α)/Λ) and
+            # local marker). With A = sin((x̂ − x_α)/Λ) and
             # B = sin((ŷ − y_α)/Λ) (diagonal: A|α⟩ = a|α⟩, B|α⟩ = b|α⟩),
             # |p_R⟩ = P|α⟩, |p_L⟩ = P†|α⟩, |u⟩ = A|p_L⟩, |v⟩ = B|p_R⟩, Q = 1 − P:
             #   ⟨α|Q A P B Q − P A Q B P|α⟩
@@ -1031,7 +1031,7 @@ index.  The returned MPO shares the same site indices as `H.mpo`.
 function get_valley_operator(H::TBHamiltonian;
                              maxdim::Int     = 500,
                              cutoff::Float64 = 1e-8)
-    # in the anti-mirror layout add_hopping_2D! builds on the layout (phase A3)
+    # in the anti-mirror layout add_hopping_2D! builds on the layout
     _in_layout(H) || _require_binary_position_space(H, "get_valley_operator")
     H.Lx !== nothing ||
         error("get_valley_operator requires a 2D Hamiltonian (H.Lx must be set).")

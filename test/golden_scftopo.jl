@@ -186,7 +186,7 @@ the exception."
 # a generator of the data of another layout sets it.
 const LAYOUT = Ref(:binary)
 
-# The data of the other layout (B0 step 6): `scftopo_golden.jl` holds the :binary outputs,
+# The data of the other layout: `scftopo_golden.jl` holds the :binary outputs,
 # `scftopo_auto_golden.jl` the :auto ones. set_layout! switches LAYOUT
 # (no fixture is cached across cases here); with_layout(f, v) runs f at v and returns to :binary.
 function set_layout!(v::Symbol)
@@ -1272,7 +1272,7 @@ end # module ScftopoGolden
 
 if !isdefined(@__MODULE__, :SCFTOPO_GOLDEN_GENERATOR)
     ScftopoGolden.run_tests(include(joinpath(@__DIR__, "data", "scftopo_golden.jl")))
-    # the data of the :auto layout (B0 step 6), checked at that layout
+    # the data of the :auto layout, checked at that layout
     let f = joinpath(@__DIR__, "data", "scftopo_auto_golden.jl")
         isfile(f) && ScftopoGolden.with_layout(:auto) do
             @testset ":auto layout" begin

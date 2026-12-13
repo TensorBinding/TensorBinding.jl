@@ -76,7 +76,7 @@ end
     TB._layout_add_hopping_2D!(Hl, f; Lx = 3, Ly = 2, nn)
     @test isclose(labmat(Hl), labmat(Hb))
     # a weak modulation on the bonds of the uniform hopping: the default relative cutoff
-    # clips it (2–3e-5 of H in either layout, examples/nontracked/layout_api/a2/), so tight
+    # clips it (2–3e-5 of H in either layout), so tight
     g = n -> 0.05 + 0.01 * (n % 7)
     add_hopping_2D!(Hb, g; Lx = 3, Ly = 2, nn, tol = 1e-14)
     TB._layout_add_hopping_2D!(Hl, g; Lx = 3, Ly = 2, nn, tol = 1e-14)
@@ -147,7 +147,7 @@ end
     @test_throws ArgumentError TB.nh_nonreciprocal_hopping_mpo(Hy, 1.0, 0.5; nn = 8, axis = :x)
 end
 
-# ---- after the review of A2 ----
+# ---- shifts, boundaries and edge cases ----
 
 @testset "out-of-range shifts, boundaries" begin
     _, Hl = pair(:square)                                 # 8 × 4

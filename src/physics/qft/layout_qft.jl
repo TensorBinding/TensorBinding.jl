@@ -1,5 +1,4 @@
-# physics/qft/layout_qft.jl — the 2D Fourier transform of an anti-mirror register (layout
-# plan, phase A3)
+# physics/qft/layout_qft.jl — the 2D Fourier transform of an anti-mirror register
 #
 # conjugate_by_qft (conjugation.jl) applies one QFT over all position qubits of the binary
 # order, i.e. over the linear index n = ix + iy·2^Lx: on a 2D lattice that is not a 2D

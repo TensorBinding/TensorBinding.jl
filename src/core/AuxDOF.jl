@@ -337,7 +337,7 @@ function _aux_position(H::TBHamiltonian, position::Union{Nothing,Symbol}, defaul
 end
 
 # One warning per session when a spin or Nambu factor is added to a Hamiltonian in another
-# layout than the binary one (0.3.0, the user's decision of 4 Dec; to go in 0.4): its site
+# layout than the binary one (0.3.0; to go in 0.4): its site
 # is not where the binary order of v0.2 put it, and code that reads `H.sites` by position
 # reads another site there, without an error.
 function _note_factor_site(H::TBHamiltonian, f::Symbol)

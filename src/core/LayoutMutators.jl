@@ -163,7 +163,7 @@ end
 # The number of chain sites before the centre of the anti-mirror layout.
 _centre_offset(H::TBHamiltonian) = (site_layout(H)::AntiMirrorLayout).Ly
 
-# Whether a factor added to H is fused with the others (the layout's choice, §9.1).
+# Whether a factor added to H is fused with the others (the layout's choice).
 _layout_fuses(H::TBHamiltonian) = (site_layout(H)::AntiMirrorLayout).fuse
 
 # H.mpo times M on the new factor f, on the extended register (sites, register and mpo of H

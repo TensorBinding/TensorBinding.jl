@@ -1,8 +1,8 @@
 # The initial guess of the purifications (0.3): ρ₀ = (I − (H − (center + ϵF)·I)/scale)/2 is an
 # exact term sum (a direct sum truncated once at the term-sum rule of the site space). Up to 0.2
 # it was the density-matrix `+` at the purification's cutoff, truncated again at it: on a 2^28
-# chain the bond across the middle came out 0.000 instead of −0.2 at cutoff 1e-8 (review of the
-# P·P products, 7 Dec 2026), and the purification started from a chain cut in two.
+# chain the bond across the middle came out 0.000 instead of −0.2 at cutoff 1e-8 (7 Dec
+# 2026), and the purification started from a chain cut in two.
 module PurificationGuessTests
 
 using Test, TensorBinding, ITensors, ITensorMPS, LinearAlgebra

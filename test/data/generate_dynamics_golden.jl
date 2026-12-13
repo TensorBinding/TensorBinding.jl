@@ -46,7 +46,7 @@ include(joinpath(@__DIR__, "..", "golden_dynamics.jl"))   # loads DynamicsGolden
 
 const R = DynamicsGoldenRunner
 
-# TB_GOLDEN_LAYOUT=auto writes the data of the :auto site layout instead (B0 step 6),
+# TB_GOLDEN_LAYOUT=auto writes the data of the :auto site layout instead,
 # dynamics_auto_golden.jl, every case run with the builders' default at :auto. A case that throws
 # there is pinned as throwing whatever its exception type: its fixture may read the binary
 # order. The :binary data (the default) is generated as before.

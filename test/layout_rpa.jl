@@ -1,8 +1,8 @@
-# The RPA in the anti-mirror layout (layout plan, phase A3): the bubble Π₀ and the magnon
+# The RPA in the anti-mirror layout: the bubble Π₀ and the magnon
 # bubble against the binary ones in label order, the Dyson χ and one column of it, and the
 # q-readout of the Wynn series against the dense 2D Fourier transform of the binary bubble
 # (true (k_x, k_y), where the binary order's readout runs one QFT over the linear index).
-# Tight cutoffs; whole outputs compared in relative Frobenius norm (LAYOUT_PLAN §9.5).
+# Tight cutoffs; whole outputs compared in relative Frobenius norm.
 module LayoutRPATests
 
 using TensorBinding, ITensors, ITensorMPS, Test, LinearAlgebra

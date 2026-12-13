@@ -20,7 +20,7 @@
 # all r_m × r_n pairs. Returned as (sign −1, sign +1), the order of the 0.2
 # conjugation (apply the first, the second transposed from the left: a label then
 # reads −k); conjugate_by_qft uses the opposite order since 0.3 (label = +k). Kept as
-# it was for the untracked conductivity script.
+# it was for the scripts built on it.
 function _build_qft_ops_gpu(H::TBHamiltonian)
     pos_s = _pos_sites(H)
     R     = length(pos_s)

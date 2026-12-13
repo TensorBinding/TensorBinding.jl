@@ -6,7 +6,7 @@
 #   - hsk_triangular put K at (Nx/3, Ny/3), the phases (2π/3, 2π/3), where the band
 #     ε = 2t[cos θ1 + cos θ2 + cos(θ1 − θ2)] vanishes (not a corner), and M at (π, 0), an M
 #     point of another edge than the one ending at that K.
-# The fix is Tiago Antão's (APSOS shared copy, 5 Dec 2026).
+# The fix is Tiago Antão's (5 Dec 2026).
 using Test
 using LinearAlgebra
 using TensorBinding

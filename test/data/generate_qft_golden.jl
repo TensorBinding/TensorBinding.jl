@@ -41,7 +41,7 @@ const QFT_GOLDEN_GENERATOR = true
 include(joinpath(@__DIR__, "..", "golden_qft.jl"))   # loads QFTGoldenRunner only
 const RUNNER = QFTGoldenRunner
 
-# TB_GOLDEN_LAYOUT=auto writes the data of the :auto site layout instead (B0 step 6),
+# TB_GOLDEN_LAYOUT=auto writes the data of the :auto site layout instead,
 # qft_auto_golden.jl, every case run with the builders' default at :auto. A case that throws
 # there is pinned as throwing whatever its exception type: its fixture may read the binary
 # order. The :binary data (the default) is generated as before.

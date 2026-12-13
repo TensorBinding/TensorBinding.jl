@@ -69,7 +69,7 @@ end
     @test maximum(ITensorMPS.linkdims(H.mpo)) <= 8
 end
 
-# The Haldane model as the APSOS manuscript builds it (honeycomb + add_hopping_2D!(nn = 2)
+# The Haldane model as the manuscript scripts build it (honeycomb + add_hopping_2D!(nn = 2)
 # with the chirality phases, uniform or modulated t2·cos(4πx/Nx)). Up to 0.2 the QTCI
 # validity mask of each shifted hop kept, at random from build to build, a one-directional
 # wrap-around second-neighbour bond: on 2^6 to 2^10 cells per side 15 of 18 builds were off

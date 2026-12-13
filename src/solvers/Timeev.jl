@@ -72,7 +72,7 @@ _warn_no_reverse_step(fname, reverse_step; keyword = "reverse_step") =
 # that a zero vector (H^k|ψ⟩ = 0, a nilpotent H) ends the loop instead of being normalised.
 # The state is unchanged (to 2e-15 at the default expand_cutoff; a much smaller one keeps
 # eigenvalues at the rounding floor of the projected density matrix and can move it: 1.3e-6
-# once at 1e-14). After the evolution code of Tiago Antão (APSOS shared copy, Dec 2026).
+# once at 1e-14). After the evolution code of Tiago Antão (Dec 2026).
 function _krylov_expand(H, psi; krylovdim, expand_cutoff, maxdim, cutoff)
     refs = MPS[]
     prev = psi
@@ -464,7 +464,7 @@ enlarged bonds would only grow); without `expand_basis` the other `expand_*` key
 ignored. `build_tdvp_propagator_mpo` has an `expand_basis` of its own (on by default, with
 ITensorMPS's settings); `evolve_with_tdvp_timedep` and
 `get_state_amplitude_trajectory_gpu` have none. After the evolution code of Tiago Antão
-(APSOS shared copy, Dec 2026).
+(Dec 2026).
 
 A `TBHamiltonian` overload applies `-im` internally:
 `evolve_with_tdvp(H::TBHamiltonian, psi0, nsteps, dt; ...)`.

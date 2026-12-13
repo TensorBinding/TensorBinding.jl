@@ -1,6 +1,6 @@
 # The stop rule of the McWeeny loop (0.3). With truncation the residual ‖ρ²−ρ‖/‖ρ‖ reaches a
 # floor, and from there each iteration rotates the occupied subspace a little further: the
-# projector drifts away while the residual stays flat (review of the P·P products, 7 Dec 2026:
+# projector drifts away while the residual stays flat (7 Dec 2026:
 # a correct projector of a 2^16 chain fed back through six 0.2 iterations lost its ends from
 # 2e-4 to 2e-3). Up to 0.2 the loop ran all `maxiters` iterations and returned the last update.
 # It now keeps the iterate with the smallest absolute residual ‖ρ²−ρ‖ (which never rises in
@@ -69,7 +69,7 @@ quiet(f) = with_logger(f, NullLogger())
     end
     @testset "few or no occupied states (the ratio ‖ρ²−ρ‖/‖ρ‖ rises there)" begin
         # In exact arithmetic ‖ρ²−ρ‖ never rises but ‖ρ‖ shrinks while weight sits below 1/2,
-        # so a rule on the ratio stopped at the linear guess (review of 10 Dec 2026: an empty
+        # so a rule on the ratio stopped at the linear guess (10 Dec 2026: an empty
         # channel came back with trace 15, a single bound state with trace 22).
         L = 6; N = 2^L; kw = (; maxdim = 64)
         chain(s) = (H = get_Hamiltonian("chain_1d", 1.0; L, layout = :binary);

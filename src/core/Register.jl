@@ -291,7 +291,7 @@ end
 # How `H.spin_s`, `H.nambu_s`, `H.layer_s` and `H.sublattice_s` are treated by getproperty
 # (core/TBSystem.jl):
 #   :allow          read as in v0.2, silently;
-#   :warn           a one-time deprecation warning per field (the default since A4, once the
+#   :warn           a one-time deprecation warning per field (the default, once the
 #                   tests no longer read the fields);
 #   :throw_internal a read made by the package's own source throws, a read from anywhere
 #                   else is allowed: the test of the migration (every internal read goes

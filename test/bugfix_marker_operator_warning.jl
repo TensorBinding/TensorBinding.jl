@@ -1,6 +1,6 @@
 # The Chern-marker operator path (0.3): the marker operator is assembled from up to 24 MPO × MPO
 # zip-up products, which neither `cutoff` nor `maxdim` controls (local errors of 3e-2 to 0.3 on a
-# 16 × 16 Chern insulator from the exact P; review of the P·P products, 7 Dec 2026). It warns
+# 16 × 16 Chern insulator from the exact P, 7 Dec 2026). It warns
 # once per session, and the docstrings name `sequential = true`, the column evaluation, as the
 # route for local markers. The warning changes no value.
 module MarkerOperatorWarningTests

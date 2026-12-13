@@ -215,7 +215,7 @@ function _warn_gpu_cutoff(caller::String, gpu_type, cutoff; below::Real = 1e-6)
 end
 
 # A 32-bit type cannot hold the boundary of a large system in an operator Chebyshev
-# recursion (0.3; review of the KPM product, 6 Dec 2026, run on the CPU in Float32): the
+# recursion (0.3; measured 6 Dec 2026 on the CPU in Float32): the
 # zip-up lost the ends of an open chain from 2^12 sites at cutoffs ≥ 1e-10 and returned
 # garbage at 2^24; an exact product with one truncation still held them only to 3.5e-5 at
 # 2^24. Warned once per caller from 2^12 states; the type is used as given.
