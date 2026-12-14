@@ -283,9 +283,12 @@ the true metric at a cutoff that scales with the system. This is a breaking rele
   In `real_space_topology` the markers leave the operator path: the Haldane map takes
   `evaluation = :columns` and the valley markers `sequential = true`. The buckled-graphene
   section runs on 8 × 8 cells, since 16 × 16 took 3.5 h; the whole notebook now runs in
-  13 min. The SSH plot shows W, which is 1 in the topological phase. It showed −W, because
-  the stored outputs, from before v0.1.0, had the opposite sign. The bulk masks scale with
-  the lattice: the Semenoff means printed `NaN`. In `scf_examples` the Hartree-Fock cell
+  13 to 17 min. The SSH plot shows W, which is 1 in the topological phase. It showed −W,
+  because the stored outputs, from before v0.1.0, had the opposite sign. The bulk masks
+  scale with the lattice: the Semenoff means printed `NaN`. The Thouless pump section
+  reports the pumped charge, the M1Q marker summed over one unit cell and divided by its
+  length (−0.99), with `thouless_pump` at `cutoff = 1e-12`; it printed the value at one
+  site as the Chern number (−1.70). In `scf_examples` the Hartree-Fock cell
   passes `product = :densitymatrix` (see the Hermiticity warning).
 
 ### Deprecated
