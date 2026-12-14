@@ -479,7 +479,10 @@ traceless anti-Hermitian part gave the local markers imaginary parts of O(0.1)
 - `column_cutoff`: the truncation of the columns of `:columns` (`nothing`: 1e-13); an
   error with another evaluation
 - `pk_mpo`  : optional MPO `PK` (e.g. a valley projector, see `valley_chern_marker`);
-  when given, the marker is evaluated as `⟨α|PK C_op PK|α⟩` (not with `:columns`)
+  when given, the marker is evaluated as `⟨α|PK C_op PK|α⟩` (not with `:columns`).
+  A `PK` inside the occupied space has `PK·Q = 0`, which removes the `Q X P Y Q` half
+  of `C_op`: the value is then half the Chern marker of the states in `PK`
+  (`valley_chern_marker` doubles it)
 
 # Returns
 `calculate_chern_number(uc::Int) -> ComplexF64` where `uc` is a 1-indexed
@@ -1092,26 +1095,41 @@ end
                         Nel=nothing, quenched=true, sequential=false,
                         product=:zipup) -> Function
 
-Compute the valley-resolved Chern marker and return a closure
-`calculate_valley_chern(uc::Int) -> ComplexF64`.
+The valley-resolved Chern marker of a honeycomb Hamiltonian, as a closure
+`calculate_valley_chern(uc::Int) -> ComplexF64` (summed over the atoms of the unit cell
+`uc`, as `chern_marker`).
 
-The valley operator V is built automatically via `get_valley_operator(H)`.
-Its sign S = sign(V) is computed via `sign_mpo` (McWeeny purification),
-giving eigenvalues in {−1, +1}.  The occupied K-valley projector is then
+The valley operator V = `get_valley_operator(H)` is a Haldane-type next-nearest-neighbour
+operator, V(k) = v(k)·1 on the two sublattices, with v(K) = +1, v(K′) = −1 and v = 0 on
+the Γ–M lines. With `use_sign = true`, S = sign(V) (`sign_mpo`) is the indicator of the half
+of the Brillouin zone around each valley (+1 around K, −1 around K′, 0 on the lines where
+v = 0), and the occupied states of one valley are
 
-    PK = P · (I ± S) / 2 · P
+    PK = P · (I ± S) / 2 · P        (`valley = :K` → +, `:K_prime` → −)
 
-where `P` is the ground-state projector and the sign is chosen by `valley`
-(`:K` → +, `:K_prime` → −).  The PK is symmetrized and passed as `pk_mpo`
-to `get_C_op_MPO_from_P`, which evaluates the Chern marker as
-`⟨α|PK C_op PK|α⟩`.
+with `P` the ground-state projector. The value is the Chern marker of the states in PK:
+PK (symmetrised) is passed as `pk_mpo` to `get_C_op_MPO_from_P`, and the result doubled,
+since PK·Q = 0 removes one of the two halves of the marker operator.
+
+# What it measures
+In the bulk of a gapped system, the Berry flux of the occupied bands through the half of the
+Brillouin zone around the valley, divided by 2π. It is **not quantised**: for graphene with
+on-site energies +M and −M on sublattices 1 and 2 (hopping t), C_K = +0.317 at M = 0.5t
+(+0.316 from a 16 × 16 dense calculation, +0.303 at 8 × 8), tending to +1/2 as M → 0 and
+smaller for larger M. C_K′ = −C_K for a real H. C_K + C_K′ tends to the Chern marker deep
+in the bulk of large systems, slowly: for the Haldane model (t₂ = 0.1t, φ = π/2) it is
+−0.84 against −0.97 at 8 × 8 cells and −0.91 against −1.00 at 16 × 16. It needs a bulk gap
+at `fermi`; without one the value means nothing. S decays only as 1/distance along the
+lattice lines, so the marker is quasi-local: cells must sit farther from the edges than for
+`chern_marker`.
+
+Up to 0.2.2 the value was half of this (the factor 2 above was missing).
 
 # Arguments
 - `valley`   : `:K` or `:K_prime`.
-- `use_sign` : if `true` (default), sharpen V to eigenvalues {−1,+1} via
-               `sign_mpo` before forming the valley projector.  Set to
-               `false` to use V directly (cheaper but less accurate when
-               the valley operator spectrum is not already close to ±1).
+- `use_sign` : `true` (default): the projector above. `false`: V in place of S, so that a
+               bulk state at k is weighted by ((1 ± v(k))/2)²: strictly local, but a
+               different quantity from the half-zone flux (also doubled).
 
 All remaining arguments are forwarded to `_get_projector` and
 `get_C_op_MPO_from_P`; see those functions for documentation (up to v0.1.1 this function
@@ -1167,13 +1185,16 @@ function valley_chern_marker(H::TBHamiltonian,
     PK    = 0.5 * +(PK, dag(swapprime(PK, 0, 1)); maxdim=maxdim, cutoff=cutoff)
 
     # the position operators and probes of the layout, as in chern_marker
-    _in_layout(H) &&
-        return _chern_marker(P, H.L, H.sites, xfunc, yfunc; l, Λ = Λ, maxdim, cutoff, quenched,
-                             sequential, pk_mpo = PK, layout_H = H)
-    return get_C_op_MPO_from_P(P, H.L, H.sites, xfunc, yfunc;
-                                l=l, Lambda=Λ, maxdim=maxdim, cutoff=cutoff,
-                                quenched=quenched, sequential=sequential,
-                                pk_mpo=PK)
+    C_half = _in_layout(H) ?
+        _chern_marker(P, H.L, H.sites, xfunc, yfunc; l, Λ = Λ, maxdim, cutoff, quenched,
+                      sequential, pk_mpo = PK, layout_H = H) :
+        get_C_op_MPO_from_P(P, H.L, H.sites, xfunc, yfunc;
+                            l=l, Lambda=Λ, maxdim=maxdim, cutoff=cutoff,
+                            quenched=quenched, sequential=sequential,
+                            pk_mpo=PK)
+    # PK·Q = 0 keeps only the P X Q Y P half of the marker operator (see the docstring)
+    calculate_valley_chern(uc) = 2 * C_half(uc)
+    return calculate_valley_chern
 end
 
 

@@ -64,7 +64,7 @@ end
     for valley in (:K, :K_prime)
         Cb = TB.valley_chern_marker(Hb; valley, KW...)
         Cl = TB.valley_chern_marker(Hl; valley, KW...)
-        @test abs(Cb(6)) > 0.1                  # ±0.15 here: not a comparison of zeros
+        @test abs(Cb(6)) > 0.1                  # ±0.3 here: not a comparison of zeros
         for uc in (1, 6, 16)
             @test Cl(uc) ≈ Cb(uc) atol = 1e-5
         end

@@ -16,6 +16,7 @@
 # Rerun with --only from src/ tree e83166f4d672: purification/dos_drho, purification/get_density/mcweeny, purification/mcweeny_mpo_defaults, purification/sign_mpo, scf/get_scf/cdw_local_mcweeny_complement, scf/get_scf/magnetic_spinless_mcweeny, scf/get_scf/pwave, scf/get_scf/swave_hole_complement_mu_seed, scf/get_scf/swave_hubbard, scf/pwave_profiles, scf/scf_meanfield/fock_builder, scf/scf_pwave_equalspin/converges_first_iteration, scf/scf_swave_hubbard/direct, scf/scf_swave_superconducting/converges_first_iteration, scf/swave_profiles, topology/_get_projector/mcweeny, topology/get_C/hofstadter_auto_geometry_staggered, topology/get_C/hofstadter_mcweeny, topology/get_C/hofstadter_mcweeny_sequential_Lambda, topology/get_C_op_MPO_from_P/pk_mpo, topology/get_C_op_MPO_from_P/plain_flat, topology/get_C_op_MPO_from_P/plain_quenched, topology/get_C_op_MPO_from_P/plain_sequential_l1, topology/get_W/mcweeny_explicit_xfunc, topology/get_W/mcweeny_l_Lambda, topology/get_W/trivial_mcweeny_flat, topology/pump/get_thouless_pump, topology/pump/thouless_pump, topology/valley/C_K, topology/valley/C_K_prime_nosign_flat; every other entry kept as stored.
 # Rerun with --only from src/ tree d614830b0624: scf/get_scf/cdw_local_kpm_chebyshev, scf/get_scf/cdw_local_mcweeny_complement, scf/get_scf/magnetic_kpm_fermi, scf/get_scf/magnetic_stored_mpo_interaction, scf/get_scf/pwave_eta_initial_dn, scf/get_scf/swave_hole_complement_mu_seed, scf/scf_swave_hubbard/direct, scf/scf_swave_superconducting/pairing_only_sp2; every other entry kept as stored.
 # Rerun with --only from src/ tree 3782a4b7b46d: topology/pump/get_thouless_pump, topology/pump/thouless_pump; every other entry kept as stored.
+# Rerun with --only from src/ tree fa3a31a321dc: topology/valley/C_K, topology/valley/C_K_prime_nosign_flat; every other entry kept as stored.
 #
 # Each entry is (name, throws, expected): `name` selects a case of
 # ScftopoGolden.CASES (test/golden_scftopo.jl); `throws` is the name of the
@@ -448,10 +449,10 @@ push!(SCFTOPO_GOLDEN_CASES, (name = "topology/valley/operator_errors", throws = 
     expected = (no_Lx = (throws = "ErrorException", message_prefix = "get_valley_operator requires a 2D Hamiltonian (H.Lx must be "), no_sublattice = (throws = "ErrorException", message_prefix = "get_valley_operator requires a sublattice Hamiltonian."), three_sublattices = (throws = "ErrorException", message_prefix = "get_valley_operator requires 2 sublattices (honeycomb); got "))))
 
 push!(SCFTOPO_GOLDEN_CASES, (name = "topology/valley/C_K", throws = nothing,
-    expected = (quenched = ComplexF64[0.050238613177674946 + 0.0im, 0.06625560159681544 + 0.0im, 0.06621961263094056 + 0.0im, 0.015407360270060871 + 0.0im], sequential = ComplexF64[0.05023946869440784 + 0.0im, 0.06626056735888289 + 0.0im, 0.06622155331399804 + 0.0im, 0.01541062158612383 + 0.0im])))
+    expected = (quenched = ComplexF64[0.10047722635534989 + 0.0im, 0.13251120319363088 + 0.0im, 0.13243922526188112 + 0.0im, 0.030814720540121743 + 0.0im], sequential = ComplexF64[0.10047893738881568 + 0.0im, 0.13252113471776578 + 0.0im, 0.13244310662799608 + 0.0im, 0.03082124317224766 + 0.0im])))
 
 push!(SCFTOPO_GOLDEN_CASES, (name = "topology/valley/C_K_prime_nosign_flat", throws = nothing,
-    expected = ComplexF64[-0.02171046392006446 + 0.0im, -0.02859686891304602 + 0.0im, -0.028598681339726095 + 0.0im, -0.006671665201812422 + 0.0im]))
+    expected = ComplexF64[-0.04342092784012892 + 0.0im, -0.05719373782609204 + 0.0im, -0.05719736267945219 + 0.0im, -0.013343330403624844 + 0.0im]))
 
 push!(SCFTOPO_GOLDEN_CASES, (name = "topology/valley/C_bad_valley", throws = "ErrorException",
     expected = (message_prefix = "valley must be :K or :K_prime, got :Gamma",)))

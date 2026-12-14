@@ -287,9 +287,9 @@ the true metric at a cutoff that scales with the system. This is a breaking rele
   over one unit cell and divided by its length (−0.99), with `thouless_pump` at
   `cutoff = 1e-12`; it printed the value at one site as the Chern number (−1.70). The two
   valley sections (Semenoff and buckled graphene) are replaced by a note on the valley
-  markers. They claimed C_K = ±1, but the valley Chern marker is not quantised: ±0.16 on the
-  Semenoff example, and about 0 on the buckled one, which has no bulk gap at its Fermi
-  energy. In `scf_examples` the Hartree-Fock cell
+  markers. They claimed C_K = ±1, but the valley Chern marker is not quantised: ±0.30 on the
+  Semenoff example (±0.15 before the doubling under Changed results), and about 0 on the
+  buckled one, which has no bulk gap at its Fermi energy. In `scf_examples` the Hartree-Fock cell
   passes `product = :densitymatrix` (see the Hermiticity warning).
 
 ### Deprecated
@@ -588,6 +588,18 @@ there are many; in the binary data, the new `:auto` data, or both).
     sets (a closed 8-site pump at Nt = 3). C goes from −0.623 to −0.0305, `C_only` from
     0.494 to −0.0621, `flat` from −0.623 to −0.0305, `quenched_r2` from 0.0078 to −0.0078
     and `sp2` from −0.622 to −0.0305; the last three points of the trajectory move too.
+- **`valley_chern_marker` is doubled: it is now the Chern marker of the occupied bands
+  restricted to the valley's states.** It evaluates ⟨α|PK C PK|α⟩ with
+  C = 2πi(QXPYQ − PXQYP) and PK = P(1 ± sign V)/2 P. PK lies inside the occupied space, so
+  PK·Q = 0 removes the first half of C, and up to 0.2 the value was half that marker.
+  On graphene with on-site energies ±0.5t, the bulk value is now 0.303 at 8 × 8 cells, as a
+  dense evaluation gives; it was 0.152. This is the Berry flux of the occupied band through
+  the half Brillouin zone around K, divided by 2π (0.317 in the large-size limit).
+  `use_sign = false` is doubled too. The docstring now says what the marker measures. It is
+  not quantised, C_K′ = −C_K for a real H, and C_K + C_K′ tends slowly to the Chern marker.
+  It needs a bulk gap. Test `test/bugfix_valley_marker_normalisation.jl`.
+  - **Golden:** scftopo `topology/valley/{C_K, C_K_prime_nosign_flat}` in both data sets,
+    every value exactly doubled (`C_K` at the first cell from 0.0502 to 0.1005).
 
 ### Fixed
 
