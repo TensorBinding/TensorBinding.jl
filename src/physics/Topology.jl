@@ -481,8 +481,8 @@ traceless anti-Hermitian part gave the local markers imaginary parts of O(0.1)
 - `pk_mpo`  : optional MPO `PK` (e.g. a valley projector, see `valley_chern_marker`);
   when given, the marker is evaluated as `⟨α|PK C_op PK|α⟩` (not with `:columns`).
   A `PK` inside the occupied space has `PK·Q = 0`, which removes the `Q X P Y Q` half
-  of `C_op`: the value is then half the Chern marker of the states in `PK`
-  (`valley_chern_marker` doubles it)
+  of `C_op`: the value is then half the Chern marker of the occupied bands restricted to
+  the states in `PK` (`valley_chern_marker` doubles it)
 
 # Returns
 `calculate_chern_number(uc::Int) -> ComplexF64` where `uc` is a 1-indexed
@@ -1107,9 +1107,16 @@ v = 0), and the occupied states of one valley are
 
     PK = P · (I ± S) / 2 · P        (`valley = :K` → +, `:K_prime` → −)
 
-with `P` the ground-state projector. The value is the Chern marker of the states in PK:
-PK (symmetrised) is passed as `pk_mpo` to `get_C_op_MPO_from_P`, and the result doubled,
-since PK·Q = 0 removes one of the two halves of the marker operator.
+with `P` the ground-state projector. The value is the Chern marker of the occupied bands
+restricted to the states in PK, 4π Im⟨α|PK X Q Y PK|α⟩ per cell area: PK (symmetrised) is
+passed as `pk_mpo` to `get_C_op_MPO_from_P`, and the result doubled, since PK·Q = 0 removes
+one of the two halves of the marker operator. (The marker of PK as a projector, with
+1 − PK in place of Q, is a different and non-local quantity.)
+
+V has exact zero modes on the Γ–M lines (16 at 8 × 8 cells). The exact sign keeps them at
+0, but `sign_mpo` cannot: they sit at an unstable fixed point of its iteration, and
+truncation decides where they end up. That moves single bulk cells, by up to 1e-2 on gapped
+graphene at 8 × 8 cells and up to 0.15 on the Haldane model (0.1 at 16 × 16).
 
 # What it measures
 In the bulk of a gapped system, the Berry flux of the occupied bands through the half of the

@@ -890,7 +890,11 @@ map eigenvalues of ±A from [−scale, +scale] to [0, 1] before purification.
 correct when A has already been constructed with normalised eigenvalues (e.g.
 from `get_valley_operator` whose spectrum lies in (−1, +1)).
 
-The returned MPO has eigenvalues in {−1, +1}.
+The returned MPO has eigenvalues close to −1 and +1, except on the zero modes of `A`: they
+start at 1/2 in both guesses, an unstable fixed point of McWeeny, so exact arithmetic keeps
+them at 0 and truncation leaves them anywhere in [−1, 1]. Eigenvalues near 0 converge
+slowly, within `maxiters`. The valley operator has such zero modes (see
+`valley_chern_marker`).
 
 The initial guesses are exact sums (as in `purification_initial_guess`, 0.3). `cutoff`
 and `product` are those of `mcweeny_purify`; with a true-metric `product` the difference

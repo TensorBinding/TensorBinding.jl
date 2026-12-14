@@ -621,6 +621,11 @@ there are many; in the binary data, the new `:auto` data, or both).
   Λ = N the far end of the chain sits at N sin 1 ≈ 0.84N, so the jump at the periodic
   boundary stays, and the marker at a site is about the flat one times cos(x/Λ). They now
   say so, and that a periodic coordinate needs Λ = N/(2π). No result changes.
+- **`sign_mpo`'s docstring promised eigenvalues in {−1, +1}.** A zero mode of A starts at
+  the unstable fixed point 1/2 of McWeeny, so truncation decides where it ends up. The
+  valley operator has such modes on the Γ–M lines, and the docstring of `valley_chern_marker`
+  now says how far they move a cell (up to 1e-2 on gapped graphene at 8 × 8 cells, 0.15 on
+  the Haldane model). No result changes.
 
 ## [0.2.2] — 2026-11-18
 
