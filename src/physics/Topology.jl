@@ -1229,10 +1229,16 @@ length `N = 2^L`, and returns the raw coordinate.  For a 1-indexed chain:
 `xfunc(i, N) = Float64(i + 1)`.
 
 - `quenched=false` (default): diagonal entries are `xfunc(i, N)` directly.
-- `quenched=true`: entries are `Λ * sin(xfunc(i, N) / Λ)` with Λ = `Lambda`, which
-  smooths the discontinuity at PBC at the cost of a `Λ` prefactor.  A negative
-  `Lambda` (the default `-1.0`) means `Λ = N` (one full period), giving
-  `sin(x/N) * N ≈ x` for `x ≪ N`.
+- `quenched=true`: entries are `Λ * sin(xfunc(i, N) / Λ)` with Λ = `Lambda`; a negative
+  `Lambda` (the default, `-1.0`) means `Λ = N`. This is not periodic over the chain: at
+  `Λ = N` the last site sits at `N sin(1) ≈ 0.84N`, so the jump at the periodic boundary
+  stays. The pump marker read at a site `r` is then about the flat one times the local slope
+  `cos(x_r/Λ)` (about 0.9 in the middle of the chain at `Λ = N`). A periodic coordinate needs
+  `Λ = N/(2π)`, where the slope `cos(2πx_r/N)` runs from +1 at `x = 0` to −1 in the middle
+  of the chain. The marker follows the slope only where it changes little across a unit cell
+  and the localisation length: in the middle of the 32-site Aubry–André pump of the topology
+  example (see `thouless_pump`), the cell sum is −0.88 times the flat one, and near `x = N/4`,
+  where the slope vanishes, dividing by it fails.
 """
 function get_pump_xop(L::Int, sites::Vector{<:Index}, xfunc;
                       quenched::Bool = false,
@@ -1394,8 +1400,11 @@ unit cell, divided by the cell length, is the charge pumped per cycle (see `thou
 - `P_method` : `:mcweeny`, `:sp2`, or `:kpm`; `fermi`, `Ncheb` and `Nel` are
                passed to `_get_projector` with it.
 - `r_center` : 0-indexed bulk site for M1Q evaluation; defaults to `N ÷ 2`.
-- `quenched` : `false` = flat x̂; `true` = sin-quenched (removes PBC discontinuity).
-- `Lambda`   : quenching period of the sin-quenched x̂ (see `get_pump_xop`).
+- `quenched` : `false` = flat x̂; `true` = `Λ sin(x/Λ)`, which scales the marker at
+  `r_center` by about `cos(x_r/Λ)` and, at the default Λ, keeps the jump at the periodic
+  boundary (see `get_pump_xop`).
+- `Lambda`   : the scale Λ of the sin-quenched x̂ (negative or `nothing`: N; see
+  `get_pump_xop`).
 - `verbose`  : print progress.
 - `cutoff`   : truncation of the pump's MPO products (`nothing`: 1e-8; see the accuracy
                note of `thouless_pump`) and of `P(t_k)`.

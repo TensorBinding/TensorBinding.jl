@@ -616,6 +616,11 @@ there are many; in the binary data, the new `:auto` data, or both).
   estimate of its residual check drew its random state on the CPU. The state is now built
   in the operator's array and element type, and the result agrees with the CPU to 1e-13
   (ComplexF64). Test `test/bugfix_cv_gpu.jl` (skipped without CUDA).
+- **The docstrings of `get_pump_xop` and `get_thouless_pump` said the quenched position
+  `Λ sin(x/Λ)` is periodic** ("one full period", "removes PBC discontinuity"). At the default
+  Λ = N the far end of the chain sits at N sin 1 ≈ 0.84N, so the jump at the periodic
+  boundary stays, and the marker at a site is about the flat one times cos(x/Λ). They now
+  say so, and that a periodic coordinate needs Λ = N/(2π). No result changes.
 
 ## [0.2.2] — 2026-11-18
 
