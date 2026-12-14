@@ -5,7 +5,7 @@
 # ComplexF64, and the CPU solvers of solvers/CorrectionVector.jl run unchanged on the device
 # tensors: ITensorMPS.linsolve with KrylovKit's GMRES or the package's MINRES, the Krylov
 # seed, the residual check with its exact-sum fallback (_linsolve_residual, whose norm
-# estimate builds its state on the operator's device since 1d63ac2). `x` comes back to the
+# estimate builds its state on the operator's device since 0.3.0). `x` comes back to the
 # CPU, and the device memory is released before the twin returns.
 #
 # ComplexF64 only, so there is no `type` keyword (an ArgumentError names it): the rounding
