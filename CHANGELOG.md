@@ -569,6 +569,21 @@ there are many; in the binary data, the new `:auto` data, or both).
     1e-4 to 3e-3 in the RPA bubbles and 8e-7 to 3e-4 in the SCF readouts, toward the exact
     projector (on the 8-site chain of `purification/mcweeny_mpo_defaults`, from 1.5e-3 to
     2.3e-4).
+- **`thouless_pump` reads U(k·dt) with P(k·dt), and closes the cycle with P(T) = P(0)**
+  (also through `get_thouless_pump`). After k steps U is at t = k·dt, but up to 0.2
+  M1Q(k·dt) was read with `P_array[k]` = P((k−1)·dt), and M1Q(T) with P(T − dt). At a
+  single site that added x·(ρ(T − dt) − ρ(0)), of order dt·x, so C depended on the origin
+  of x: on the 32-site Aubry–André pump of the topology example, at x = 16 with exact
+  projectors, C was −1.786 at Nt = 200 and −2.552 at Nt = 60. It is now −1.439 and −1.408;
+  the limit of small dt is −1.448. The sum over a bulk unit cell, divided by its length,
+  gives the particles pumped per cycle, and it was right to order dt (−0.996 then, −0.993
+  now, at Nt = 200). The docstrings now say what C measures (a single site is not quantised)
+  and advise `cutoff ≤ 1e-12`: at the default 1e-8 that cell gives −0.928 at Nt = 200.
+  Test `test/bugfix_thouless_pump_endpoint.jl`.
+  - **Golden:** scftopo `topology/pump/{thouless_pump, get_thouless_pump}` in both data
+    sets (a closed 8-site pump at Nt = 3). C goes from −0.623 to −0.0305, `C_only` from
+    0.494 to −0.0621, `flat` from −0.623 to −0.0305, `quenched_r2` from 0.0078 to −0.0078
+    and `sp2` from −0.622 to −0.0305; the last three points of the trajectory move too.
 
 ### Fixed
 

@@ -221,6 +221,7 @@ include("bugfix_hermiticity_warning.jl")    # a non-Hermitian H warns at the pur
 include("bugfix_marker_columns.jl")          # Chern marker, evaluation = :columns (0.3)
 include("bugfix_layout_dense_warn_order.jl")   # the layout readers print no ITensors order warning (0.3)
 include("bugfix_tdvp_expand.jl")             # Krylov-enlarged TDVP, expand_basis (0.3)
+include("bugfix_thouless_pump_endpoint.jl")  # the pump reads U(k·dt) with P(k·dt) (0.3)
 
 # The lattice builders as exact carry automata (src/lattice/automata.jl).
 _binary_include("automata.jl")
