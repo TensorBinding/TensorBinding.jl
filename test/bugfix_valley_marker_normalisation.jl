@@ -8,8 +8,10 @@
 # 0.317 in the large-size limit (it was 0.152).
 module ValleyMarkerNormalisationTests
 
-using Test, LinearAlgebra, Statistics, TensorBinding
+using Test, LinearAlgebra, TensorBinding
 const TB = TensorBinding
+
+mean(x) = sum(x) / length(x)   # Statistics is not a test dependency
 
 const l, Λ = 3, 15.0          # 2^l × 2^l cells; Λ of the sin-quenched positions
 const n = 2^l
