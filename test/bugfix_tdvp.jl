@@ -82,7 +82,9 @@ end
     # of these functions up to v0.2.0; it now warns. The exactness checks run without
     # truncation (cutoff = 0): at the default cutoff = 1e-10 the two-site SVD can drop a
     # singular value near the threshold, which with Julia 1.10's OpenBLAS cost
-    # |Δψ| = 3e-9 after three steps (1e-15 without truncation).
+    # |Δψ| = 3e-9 after three steps (1e-15 without truncation). The three-step check of
+    # evolve_with_tdvp takes 1e-8, as the time-dependent one: it gave 3e-15 on Julia 1.12 but
+    # 2.9e-10 with the OpenBLAS of Julia 1.11 (CI); the missing backward step costs 0.21.
     dt = 0.05
     H  = get_Hamiltonian("chain_1d", 1.0; L = 3)
     seed!(7)
@@ -91,7 +93,7 @@ end
 
     @test norm(tdvp_evolve(H, ψ0, dt; normalize = false, cutoff = 0.0) - ex1) < 1e-10
     @test norm(tdvp_evolve(H, ψ0, dt; normalize = false, nsite = 1, cutoff = 0.0) - ex1) < 1e-10
-    @test norm(evolve_with_tdvp(H, ψ0, 3, dt; normalize_each_step = false, cutoff = 0.0)[end] - ex3) < 1e-10
+    @test norm(evolve_with_tdvp(H, ψ0, 3, dt; normalize_each_step = false, cutoff = 0.0)[end] - ex3) < 1e-8
     st = evolve_with_tdvp_timedep(_ -> H.mpo, ψ0, 3, dt; normalize_each_step = false, cutoff = 0.0)
     @test norm(st[end] - ex3) < 1e-8
 
