@@ -5,7 +5,7 @@ reading of semantic versioning: before 1.0, a change in the minor number (0.1 �
 is breaking, and a change in the last number (0.1.0 → 0.1.1) adds features or fixes
 bugs without breaking the API.
 
-## [0.3.0] — 2026-12-13
+## [0.3.0] — 2026-12-15
 
 Site layouts: the builders now return Hamiltonians in the site order that keeps the bonds of
 projectors and functions of H small (the chain layout in 1D, the anti-mirror layout in 2D),
