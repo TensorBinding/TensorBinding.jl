@@ -205,7 +205,32 @@ case_seed(name::AbstractString) =
 is_available(c::Case) = c.requires === nothing || isdefined(TensorBinding, c.requires)
 
 """Run one case with its seed, discarding what it prints (DMRG progress lines)."""
-function run_case(c::Case)
+# Every case runs at this runner's default layout LAYOUT[]: :binary for the stored data,
+# whatever the default of the run (TB_LAYOUT in the test harness, or the package's own);
+# a generator of the data of another layout sets it.
+const LAYOUT = Ref(:binary)
+
+# The data of the other layout: `nh_golden.jl` holds the :binary outputs,
+# `nh_auto_golden.jl` the :auto ones. set_layout! switches LAYOUT
+# (no fixture is cached across cases here); with_layout(f, v) runs f at v and returns to :binary.
+function set_layout!(v::Symbol)
+    (v === :binary || v === :auto) || throw(ArgumentError("layout :binary or :auto, got :$v"))
+    LAYOUT[] = v
+    return v
+end
+function with_layout(f, v::Symbol)
+    set_layout!(v)
+    try
+        return f()
+    finally
+        set_layout!(:binary)
+    end
+end
+
+
+run_case(args...; kw...) = TB._with_default_layout(() -> _run_case_body(args...; kw...), LAYOUT[])
+
+function _run_case_body(c::Case)
     Random.seed!(case_seed(c.name))
     return redirect_stdout(devnull) do
         c.run()
@@ -222,7 +247,7 @@ function hh_record(Hh, H)
             position_space = string(nameof(typeof(Hh.position_space))),
             interaction_is_nothing = Hh.interaction_mpo === nothing,
             fock_is_nothing = Hh.fock_mpo === nothing,
-            spin_is_nothing = Hh.spin_s === nothing)
+            spin_is_nothing = aux_index(Hh, :spin) === nothing)
 end
 
 function nh_record(NH)
@@ -1042,4 +1067,12 @@ end # module NHGolden
 
 if !isdefined(@__MODULE__, :NH_GOLDEN_GENERATOR)
     NHGolden.run_tests()
+    # the data of the :auto layout, checked at that layout
+    let f = joinpath(@__DIR__, "data", "nh_auto_golden.jl")
+        isfile(f) && NHGolden.with_layout(:auto) do
+            @testset ":auto layout" begin
+                NHGolden.run_tests(NHGolden.load_golden(f))
+            end
+        end
+    end
 end

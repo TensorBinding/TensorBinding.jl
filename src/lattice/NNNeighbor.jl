@@ -9,7 +9,9 @@
 #                                                f(ix,iy,dx,dy,fs,ts)
 #   get_shell_disps(H, nn; Lx, Ly)             - inspect canonical displacements
 # Internals:
-#   _shift_mpo               - kinetic MPO for displacement (dx, dy); TJunction.jl uses it too
+#   _shift_mpo               - kinetic MPO for displacement (dx, dy) (shift times a QTCI validity
+#                              mask; no caller since 0.3, kept for its golden cases — the builders
+#                              take the exact automaton shifts of lattice/automata.jl)
 #   _nth_shell_disps         - canonical displacement vectors for the nn-th shell
 #   _check_bravais_layout    - rejects geometries that are not Bravais in the cell index
 #   _resolve_layer_selection - the `layer` keyword of add_hopping_2D! as a list of layers
@@ -92,7 +94,7 @@ function _nth_shell_disps(H::TBHamiltonian, n::Int, Lx::Int)
     @assert !isnothing(H.geometry) "H.geometry must be set for add_hopping_2D!"
 
     Nx    = 2^Lx
-    n_sub = H.sublattice_s === nothing ? 1 : dim(H.sublattice_s)
+    n_sub = !has_aux(H, :sublattice) ? 1 : aux_dim(H, :sublattice)
 
     # Extract lattice vectors from three cheap anchor cells.
     # Atom indices used: 1..n_sub (cell 0,0), n_sub+1..2*n_sub (cell 1,0),
@@ -186,7 +188,7 @@ end
 """
     add_hopping_2D!(H, f; Lx, Ly, nn=1, layer=nothing,
                     lattice=nothing, geometry=nothing,
-                    maxdim=50, tol=nothing) -> H
+                    maxdim=nothing, tol=nothing) -> H
 
 Add the `nn`-th nearest-neighbor hopping to a 2D `TBHamiltonian`.
 
@@ -212,11 +214,12 @@ Add the `nn`-th nearest-neighbor hopping to a 2D `TBHamiltonian`.
 - `lattice` / `geometry`: optional geometry hints for layered Hamiltonians whose
   `H.geometry` is not set. `lattice` may be `:square`, `:triangular`, or
   `:honeycomb`; `geometry` may be either a function `i -> r_i` or a coordinate
-  matrix with one row per position site, or per atom when `H.sublattice_s` is set.
+  matrix with one row per position site, or per atom when `H` has a sublattice factor.
 - `nn`: neighbor shell index (1 = nearest, 2 = next-nearest, etc.).
-- `maxdim`, `tol`: truncation of the summed MPO; `tol` defaults to `min(1e-8, 0.1/D)`, D the
-  dimension of the site space (`1e-8` up to D = 2^23; see "Large systems" in
-  [`get_Hamiltonian`](@ref)).
+- `tol`: the cutoff of the sum (an exact sum, truncated once), by default `max(1e-12/D, 1e-26)`, D
+  the dimension of the whole site space (see "Large systems" in [`get_Hamiltonian`](@ref)).
+- `maxdim`: a cap on the bond dimension of the sum, none by default (`nothing`; until 0.3 the
+  default 50 cut a Hamiltonian of larger bond dimension).
 
 **Compatibility**
 Works on the 2D geometries whose `H.geometry` is a Bravais lattice in the cell index
@@ -232,10 +235,10 @@ which one shift per displacement cannot express.
 
 **Complexity**
 Shell detection uses a reference patch of `(2nn+3)²` unit cells — O(nn²) work,
-independent of system size.  MPO construction uses a direct `build_shift_mpo`
-per displacement, plus a simple diagonal source mask to remove finite-grid
-wrap-around bonds.  QTCI-based spatial modulation adds O(2^L) function
-evaluations.
+independent of system size. A scalar or direction-dependent amplitude gives the whole shell
+as one exact carry automaton (lattice/automata.jl: open per-axis shifts, no row-break mask,
+every bond kept at any size); a spatially varying one multiplies its QTCI modulation
+(O(2^L) function evaluations) into the exact shift of each displacement.
 
 ```julia
 H = get_Hamiltonian("honeycomb_nnn", (t=1.0, t2=0.0); L=8, Lx=4, Ly=4)
@@ -253,21 +256,29 @@ function add_hopping_2D!(H::TBHamiltonian, f;
                           layer       = nothing,
                           lattice     = nothing,
                           geometry    = nothing,
-                          maxdim::Int = 50,
-                          tol::Union{Nothing,Real} = nothing)
-    cut = _mpo_cutoff(tol, _site_space_dim(H.sites) / 2.0^min(Lx, Ly), "add_hopping_2D!")
-    if H.layer_s !== nothing
-        (H.spin_s === nothing && H.nambu_s === nothing) ||
+                          maxdim::Union{Nothing,Integer} = nothing,
+                          tol::Union{Nothing,Real} = nothing,
+                          boundary::Symbol = :open)
+    _in_layout(H) && return _layout_add_hopping_2D!(H, f; Lx, Ly, nn, layer, lattice, geometry,
+                                                      maxdim, tol, boundary)
+    boundary === :open ||
+        throw(ArgumentError("add_hopping_2D!: boundary = :$boundary needs per-axis shifts, " *
+                            "in the anti-mirror layout (to_layout(H, :auto)); the binary " *
+                            "order is open"))
+    cut = _term_cutoff(tol, _site_space_dim(H.sites), "add_hopping_2D!")
+    mdkw = maxdim === nothing ? (;) : (; maxdim)     # no cap unless one is given
+    if has_aux(H, :layer)
+        (!has_aux(H, :spin) && !has_aux(H, :nambu)) ||
             error("Layered add_hopping_2D! currently supports layer/position/sublattice Hamiltonians only.")
 
         pos_s  = _pos_sites(H)
         geom   = _resolve_2d_geometry(H, lattice, geometry, Lx, Ly)
-        layers = _resolve_layer_selection(H.layer_s, layer)
-        term_sites = H.sublattice_s === nothing ? pos_s : [pos_s; H.sublattice_s]
-        zero_mpo = H.sublattice_s === nothing ?
+        layers = _resolve_layer_selection(_aux_index(H, :layer), layer)
+        term_sites = !has_aux(H, :sublattice) ? pos_s : [pos_s; _aux_index(H, :sublattice)]
+        zero_mpo = !has_aux(H, :sublattice) ?
             0.0 * MPO(pos_s, "Id") :
-            0.0 * postpend_op(MPO(pos_s, "Id"), H.sublattice_s,
-                               Matrix{Float64}(I, dim(H.sublattice_s), dim(H.sublattice_s)))
+            0.0 * postpend_op(MPO(pos_s, "Id"), _aux_index(H, :sublattice),
+                               Matrix{Float64}(I, aux_dim(H, :sublattice), aux_dim(H, :sublattice)))
 
         H_layered_term = nothing
         for ell in layers
@@ -277,13 +288,11 @@ function add_hopping_2D!(H::TBHamiltonian, f;
             add_hopping_2D!(H_pos, f;
                             Lx=Lx, Ly=Ly, nn=nn,
                             maxdim=maxdim, tol=tol)
-            term = prepend_layer_projector(H_pos.mpo, H.layer_s, ell)
-            H_layered_term = H_layered_term === nothing ? term :
-                +(H_layered_term, term; cutoff=cut)
+            term = prepend_layer_projector(H_pos.mpo, _aux_index(H, :layer), ell)
+            H_layered_term = H_layered_term === nothing ? term : _dsum(H_layered_term, term)
         end
 
-        H.mpo = +(H.mpo, H_layered_term; cutoff=cut, maxdim=maxdim)
-        ITensorMPS.truncate!(H.mpo; cutoff=cut, maxdim=maxdim)
+        H.mpo = _sum_terms(H.mpo, H_layered_term; cutoff = cut, maxdim)
         _invalidate_cache!(H)
         return H
     end
@@ -295,17 +304,22 @@ function add_hopping_2D!(H::TBHamiltonian, f;
         H.geometry = _resolve_2d_geometry(H, lattice, geometry, Lx, Ly)
     end
 
-    apkw   = (; cutoff=cut, maxdim=maxdim)
-    n_sub  = H.sublattice_s === nothing ? 1 : dim(H.sublattice_s)
+    apkw   = (; cutoff=cut, mdkw...)
+    n_sub  = !has_aux(H, :sublattice) ? 1 : aux_dim(H, :sublattice)
     pos_s  = _pos_sites(H)
     Nx     = 2^Lx
     L      = H.L
+    # generate_kin_u's check that H is on the binary 2^L register (it rejects a projected
+    # position space), kept from the shift-and-mask build this replaces
+    L == length(pos_s) && H.N == 2^L ||
+        throw(ArgumentError("add_hopping_2D! needs a Hamiltonian on the 2^L binary register"))
 
-    # Build kinetic primitives once -reused for every displacement
-    ku     = generate_kin_u(pos_s, H.N)
-    kd     = generate_kin_d(pos_s, H.N)
-    Id_pos = MPO(pos_s, "Id")
-    brk_xp = _row_break_mpo(Lx, Ly, pos_s; which=:xplus)
+    # The exact shift by (dx, dy) on the position bits: a carry automaton per axis, open
+    # (lattice/automata.jl). Until 0.3 a shift of the linear index times a row-break mask,
+    # multiplied at the cutoff, which lost carry classes at large sizes.
+    lay_pos = _rowmajor_layout(Lx, Ly)
+    shift(dx, dy) = _automaton_mpo(pos_s, lay_pos, [Lx, Ly],
+                                   [_aut_hop([dx, dy], 1.0; hermitian = false)])
 
     disps  = _nth_shell_disps(H, nn, Lx)
 
@@ -332,6 +346,23 @@ function add_hopping_2D!(H::TBHamiltonian, f;
         error("Cannot determine f signature for add_hopping_2D!.\n" *
               "Supported: Number, f(dx,dy,fs,ts), f(n), f(ix,iy),\n" *
               "           f(n,dx,dy,fs,ts), f(ix,iy,dx,dy,fs,ts)")
+    end
+
+    if fkind === :scalar || fkind === :dir
+        # The whole shell as one exact carry automaton: amp · S(dx, dy) ⊗ |to⟩⟨from| per
+        # canonical displacement, plus its Hermitian conjugate.
+        terms = [_aut_hop([dx, dy], fkind === :scalar ? f : f(dx, dy, from_s, to_s);
+                          op = n_sub > 1 ? (to_s, from_s) : nothing, nsub = n_sub)
+                 for (dx, dy, from_s, to_s) in disps]
+        # (complex with a sublattice index, real or complex as the amplitudes without one: the
+        # element types of the former build, whose sublattice matrices were ComplexF64)
+        new_term = n_sub > 1 ?
+            _automaton_mpo(Index[pos_s; _aux_index(H, :sublattice)],
+                           _rowmajor_layout(Lx, Ly; nsub = n_sub), [Lx, Ly], terms; real = false) :
+            _automaton_mpo(pos_s, lay_pos, [Lx, Ly], terms)
+        H.mpo = _sum_terms(H.mpo, new_term; cutoff = cut, maxdim)
+        _invalidate_cache!(H)
+        return H
     end
 
     # Build position-only modulation MPO once (shared across all displacements)
@@ -365,28 +396,28 @@ function add_hopping_2D!(H::TBHamiltonian, f;
                 type=ComplexF64)
         end
 
-        K_fwd = _shift_mpo( dx,  dy, ku, kd, Id_pos, brk_xp, Nx; apkw=apkw)
-        K_bwd = _shift_mpo(-dx, -dy, ku, kd, Id_pos, brk_xp, Nx; apkw=apkw)
+        K_fwd = shift( dx,  dy)
+        K_bwd = shift(-dx, -dy)
 
         # Apply spatial modulation: V evaluated at destination of forward hop
         K_fwd_m = V === nothing ? K_fwd : apply(V,     K_fwd; apkw...)
         K_bwd_m = V === nothing ? K_bwd : apply(K_bwd, dag(V); apkw...)
 
-        fwd, bwd = if H.sublattice_s === nothing
+        fwd, bwd = if !has_aux(H, :sublattice)
             amp * K_fwd_m, conj(amp) * K_bwd_m
         else
             M_fwd = zeros(ComplexF64, n_sub, n_sub);  M_fwd[to_s,   from_s] = 1
             M_bwd = zeros(ComplexF64, n_sub, n_sub);  M_bwd[from_s, to_s  ] = 1
-            amp       * postpend_op(K_fwd_m, H.sublattice_s, M_fwd),
-            conj(amp) * postpend_op(K_bwd_m, H.sublattice_s, M_bwd)
+            amp       * postpend_op(K_fwd_m, _aux_index(H, :sublattice), M_fwd),
+            conj(amp) * postpend_op(K_bwd_m, _aux_index(H, :sublattice), M_bwd)
         end
 
-        pair     = +(fwd, bwd; cutoff=cut)
-        new_term = new_term === nothing ? pair : +(new_term, pair; cutoff=cut)
+        pair     = _dsum(fwd, bwd)
+        # shells accumulate by exact sums, each truncated at the rule (bounded bonds)
+        new_term = new_term === nothing ? pair : _sum_terms(new_term, pair; cutoff = cut)
     end
 
-    H.mpo = +(H.mpo, new_term; cutoff=cut, maxdim=maxdim)
-    ITensorMPS.truncate!(H.mpo; cutoff=cut, maxdim=maxdim)
+    H.mpo = _sum_terms(H.mpo, new_term; cutoff = cut, maxdim)
     _invalidate_cache!(H)
     return H
 end
@@ -438,7 +469,7 @@ function get_shell_disps(H::TBHamiltonian, nn::Int; Lx::Int, Ly::Int)
     disps = _nth_shell_disps(H, nn, Lx)
     Nx    = 2^Lx
     Ny    = 2^Ly
-    n_sub = H.sublattice_s === nothing ? 1 : dim(H.sublattice_s)
+    n_sub = !has_aux(H, :sublattice) ? 1 : aux_dim(H, :sublattice)
 
     println("nn=$nn shell: $(length(disps)) canonical bond type(s)  [Nx=$Nx, Ny=$Ny]")
     if n_sub > 1

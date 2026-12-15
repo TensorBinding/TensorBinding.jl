@@ -45,7 +45,15 @@ const DYNAMICS_GOLDEN_GENERATOR = true
 include(joinpath(@__DIR__, "..", "golden_dynamics.jl"))   # loads DynamicsGoldenRunner only
 
 const R = DynamicsGoldenRunner
-const OUTFILE = joinpath(@__DIR__, "dynamics_golden.jl")
+
+# TB_GOLDEN_LAYOUT=auto writes the data of the :auto site layout instead,
+# dynamics_auto_golden.jl, every case run with the builders' default at :auto. A case that throws
+# there is pinned as throwing whatever its exception type: its fixture may read the binary
+# order. The :binary data (the default) is generated as before.
+const GOLDEN_LAYOUT = Symbol(get(ENV, "TB_GOLDEN_LAYOUT", "binary"))
+R.set_layout!(GOLDEN_LAYOUT)
+
+const OUTFILE = joinpath(@__DIR__, GOLDEN_LAYOUT === :auto ? "dynamics_auto_golden.jl" : "dynamics_golden.jl")
 
 # `--only name1,name2,…`: rerun these cases, keep the stored entries of the others.
 # (`--only=name1,…` works too.) Any other argument is an error, so that a mistyped option
@@ -77,7 +85,7 @@ function evaluate(cases)
         timed = @timed R.run_case(case)
         value, err = timed.value
         if err !== nothing
-            any(T -> err isa T, GENERATOR_BUGS) && throw(err)
+            GOLDEN_LAYOUT === :binary && any(T -> err isa T, GENERATOR_BUGS) && throw(err)
             push!(notes, "throws $(typeof(err)): $(case.name) -- $(first(sprint(showerror, err), 120))")
             push!(entries, (; name = case.name, group = case.group, seed = case.seed,
                             throws = typeof(err), expected = (; message_prefix = R.message_prefix(err))))
@@ -132,6 +140,7 @@ function write_golden(path, entries; header = nothing)
         println(io, "# Pinned outputs of the dynamics area, checked by test/golden_dynamics.jl.")
         if header === nothing
             println(io, "# Generated from $source")
+            GOLDEN_LAYOUT === :auto && println(io, "# In the :auto site layout (TB_GOLDEN_LAYOUT=auto: every case run with the builders' default at :auto).")
             println(io, "# with Julia $VERSION.")
         else
             # a partial rerun (--only): the previous generation lines, then this rerun

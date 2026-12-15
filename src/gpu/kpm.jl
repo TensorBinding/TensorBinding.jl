@@ -24,7 +24,7 @@
 """
     KPM_Tn_gpu(H_mpo, N, sites; scale=nothing, center=0.0, maxdim=40,
                dmrg_nsweeps=5, dmrg_maxdim=[10, 20, 40], dmrg_linkdim=4,
-               cutoff=1e-8, keep_indices=nothing, type=ComplexF32, dtype=nothing,
+               cutoff=nothing, product=:wide, keep_indices=nothing, type=ComplexF32, dtype=nothing,
                verbose=true)
         -> (Tn_list, scale, center)
 
@@ -49,14 +49,17 @@ function KPM_Tn_gpu(H_mpo::MPO, N::Int, sites;
                     dmrg_nsweeps::Int                   = 5,
                     dmrg_maxdim                         = [10, 20, 40],
                     dmrg_linkdim::Int                   = 4,
-                    cutoff::Real                        = 1e-8,
+                    cutoff                              = nothing,
+                    product::Symbol                     = :wide,
                     keep_indices::Union{Nothing,AbstractSet{Int}} = nothing,
                     type::Type{<:Number}                = ComplexF32,
                     dtype::Union{Nothing,Type{<:Number}} = nothing,
                     verbose::Bool                       = true)
 
     _check_gpu("KPM_Tn_gpu")
-    gpu_type = _resolve_gpu_type("KPM_Tn_gpu", type, dtype, cutoff)
+    cut = _kpm_cutoff(cutoff, product, _site_space_dim(sites), "KPM_Tn_gpu")
+    gpu_type = _resolve_gpu_type("KPM_Tn_gpu", type, dtype, cut)
+    _warn_gpu_boundary("KPM_Tn_gpu", gpu_type, _site_space_dim(sites), product)
 
     if isnothing(scale)
         scale, center = _estimate_spectral_bounds(H_mpo, sites;
@@ -66,16 +69,16 @@ function KPM_Tn_gpu(H_mpo::MPO, N::Int, sites;
     end
 
     I_mpo = MPO(sites, "Id")
-    Ham_n = _scaled_hamiltonian(H_mpo, scale, center, I_mpo; cutoff = cutoff)
+    Ham_n = _scaled_hamiltonian(H_mpo, scale, center, I_mpo; float_type = gpu_type)
 
     I_mpo = _to_gpu(I_mpo, gpu_type)
     Ham_n = _to_gpu(Ham_n, gpu_type)
 
     keep = keep_indices
     Tn_list = Vector{Union{MPO,Nothing}}(undef, N + 1)
-    chebyshev_foreach(Ham_n, I_mpo, N + 1; T1 = Ham_n, maxdim = maxdim, cutoff = cutoff,
+    chebyshev_foreach(Ham_n, I_mpo, N + 1; T1 = Ham_n, maxdim = maxdim, cutoff = cut,
                       apply_trunc = (:cutoff,), add_trunc = (:maxdim,),
-                      post_trunc = (:cutoff,)) do n, T_n
+                      post_trunc = (:cutoff,), product) do n, T_n
         k = n + 1
         Tn_list[k] = (keep === nothing || k ∈ keep) ? T_n : nothing
         if k >= 3
@@ -99,7 +102,7 @@ end
                          x_groups=nothing, num_x=H.N, num_y=nothing, num_avg=1,
                          x_start=1, x_end=H.N, grid=false, xwin=nothing, ywin=nothing,
                          box_half=0, reduce=:point, sublattice=:auto,
-                         kernel=:jackson, lambda=4.0, maxdim=100, cutoff=1e-8,
+                         kernel=:jackson, lambda=4.0, maxdim=100, cutoff=nothing, product=:wide,
                          verbose=false, printinfo=false,
                          nambu_proj=false, proj_nambu=nothing,
                          spin_proj=false, proj_s=nothing,
@@ -140,6 +143,13 @@ The keywords shared with `get_ldos_spatial` mean the same. There is no `mode`
 the MPO recurrence, projections, and diagonal extraction: `ComplexF32`
 (default), `ComplexF64`, or `Float32`/`Float64` for a real `H`. A warning is
 emitted for a 32-bit `type` with `cutoff < 1e-6`.
+`product` (0.3): the MPO × MPO product of the recursion (see [`KPM_Tn`](@ref)).
+`:wide` (default since 0.3) keeps the boundary of a large system: a zip-up loosened to
+`min(cutoff/D, 1e-12)` and `4·maxdim`, then one truncation, at about 16× the time and 4× the
+memory of a zip-up step; `cutoff = nothing` means `min(1e-8, 1e-4/D)`. `:zipup` is the 0.2
+step (and `cutoff = nothing` then `1e-8`), which loses the boundary. `:densitymatrix`, the CPU choice, keeps environments of
+`χ_H²χ²` numbers per bond, more than a GPU holds at large `χ`. With a 32-bit `type`
+the boundary of a system above 2^12 states is not resolved (warned once).
 
 Usage
 -----
@@ -173,7 +183,8 @@ function get_ldos_spatial_gpu(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
                                kernel::Symbol    = :jackson,
                                lambda::Real      = 4.0,
                                maxdim::Int       = 100,
-                               cutoff::Real      = 1e-8,
+                               cutoff            = nothing,
+                               product::Symbol   = :wide,
                                verbose::Bool     = false,
                                printinfo::Bool   = false,
                                nambu_proj::Bool  = false,
@@ -187,10 +198,16 @@ function get_ldos_spatial_gpu(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
                                type::Type{<:Number} = ComplexF32,
                                dtype::Union{Nothing,Type{<:Number}} = nothing)
 
-    _require_binary_position_space(H, "get_ldos_spatial_gpu")
+    # the anti-mirror layout: register blocks and layout probes, as on the CPU;
+    # block sampling reads the label bits of the layout's sites, as on the CPU
+    _in_layout(H) || _require_binary_position_space(H, "get_ldos_spatial_gpu")
 
     _check_gpu("get_ldos_spatial_gpu")
     gpu_type = _gpu_type("get_ldos_spatial_gpu", type, dtype)   # warned below, before the recursion
+    D_sp = _site_space_dim(H.sites)
+    cut  = _kpm_cutoff(cutoff, product, D_sp, "get_ldos_spatial_gpu")
+    dcut = _kpm_diag_cutoff(cut, product, D_sp, gpu_type)
+    _warn_gpu_boundary("get_ldos_spatial_gpu", gpu_type, D_sp, product)
 
     # ── Geometry-aware sampling plan (same convention as get_ldos_spatial) ────
     if box_half > 0 || grid || xwin !== nothing || ywin !== nothing || reduce === :block
@@ -204,7 +221,7 @@ function get_ldos_spatial_gpu(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
     end
     Lx_uc   = something(H.Lx, H.L ÷ 2)
     Ly_uc   = H.L - Lx_uc
-    n_sub_H = isnothing(H.sublattice_s) ? 1 : dim(H.sublattice_s)
+    n_sub_H = !has_aux(H, :sublattice) ? 1 : aux_dim(H, :sublattice)
     plan = spatial_sampling_plan(H.L;
         Lx       = Lx_uc,
         grid     = grid,
@@ -220,6 +237,8 @@ function get_ldos_spatial_gpu(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
     block_a  = plan.a
     block_b  = plan.b
     nbx      = 2^block_a    # coarse pixels along x (block mode)
+    # the label bit of each position site, in a layout (the binary order reads them by place)
+    block_bits = is_block && _in_layout(H) ? _layout_label_bits(H) : nothing
 
     _ensure_scale!(H)
     # ── Aux projection: flags auto-enabled, indices detected ─────────────────
@@ -244,7 +263,7 @@ function get_ldos_spatial_gpu(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
 
     # ── GPU operators ────────────────────────────────────────────────────────
     I_mpo_cpu = physical_projector(H)
-    Ham_n_cpu = _scaled_hamiltonian(H; cutoff=cutoff, identity=I_mpo_cpu)
+    Ham_n_cpu = _scaled_hamiltonian(H; identity=I_mpo_cpu, float_type=gpu_type)
     I_mpo_gpu = _to_gpu(I_mpo_cpu, gpu_type)
     Ham_n_gpu = _to_gpu(Ham_n_cpu, gpu_type)
 
@@ -258,10 +277,18 @@ function get_ldos_spatial_gpu(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
     #   reduce=:block  → integrate over each coarse block by tracing the within-
     #                    block bits (_eval_block_mps_gpu). Both return (u, value)
     #                    where u is the 1-indexed output pixel (column unit).
+    # in the layout, point sampling: the position states of the sampled cells, uploaded once
+    lay_psi = _in_layout(H) && !is_block ?
+        Dict(x => _to_gpu(_layout_position_state(H, x - 1), gpu_type) for x in unique(vcat(groups...))) :
+        nothing
     function spatial_vals_gpu(diag_mps)
-        if is_block
+        if lay_psi !== nothing
+            return [(ig, sum(real(inner(lay_psi[x], diag_mps)) for x in grp) / length(grp))
+                    for (ig, grp) in enumerate(groups)]
+        elseif is_block
             return [(ixp + iyp * nbx + 1,
-                     _eval_block_mps_gpu(diag_mps, ixp, iyp, block_a, block_b, Lx_uc, Ly_uc))
+                     _eval_block_mps_gpu(diag_mps, ixp, iyp, block_a, block_b, Lx_uc, Ly_uc;
+                                         bits = block_bits))
                     for iyp in 0:(2^block_b - 1) for ixp in 0:(nbx - 1)]
         else
             return [(ig, sum(_eval_mps_bigendian_gpu(diag_mps, x - 1) for x in grp) / length(grp))
@@ -274,9 +301,13 @@ function get_ldos_spatial_gpu(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
     # column; averaged → fold all atoms into the single per-pixel column u (mean
     # over the n_sub atoms); no sublattice (n_sub = s = 1, scale 1.0) → pixel u.
     function accumulate_Tn_ldos_gpu!(ak_accum, Tn_gpu, n)
-        for (Tp, s) in _project_aux_sectors(Tn_gpu, aux; project=_project_aux_gpu,
-                                            spin_index=spin_idx, sublattice=has_sublat)
-            diag_mps = ITensorMPS.truncate!(extract_diagonal_to_mps_gpu(Tp); cutoff=cutoff)
+        Tsectors = _in_layout(H) ?
+            _layout_project_aux_sectors(Tn_gpu, H, aux; sublattice=has_sublat,
+                                        dev = t -> _to_gpu(t, gpu_type)) :
+            _project_aux_sectors(Tn_gpu, aux; project=_project_aux_gpu,
+                                 spin_index=spin_idx, sublattice=has_sublat)
+        for (Tp, s) in Tsectors
+            diag_mps = ITensorMPS.truncate!(extract_diagonal_to_mps_gpu(Tp); cutoff=dcut)
             scale    = average_sl ? 1.0 / n_sub : 1.0
             for (u, val) in spatial_vals_gpu(diag_mps)
                 c = average_sl ? u : (u - 1) * n_sub + s
@@ -291,8 +322,8 @@ function get_ldos_spatial_gpu(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
     end
 
     # ── Chebyshev recurrence (GPU) ───────────────────────────────────────────
-    _warn_gpu_cutoff("get_ldos_spatial_gpu", gpu_type, cutoff)
-    gpu_cutoff = Float64(cutoff)
+    _warn_gpu_cutoff("get_ldos_spatial_gpu", gpu_type, cut)
+    gpu_cutoff = Float64(cut)
     two = gpu_type(2)
     negone = gpu_type(-1)
 
@@ -301,7 +332,7 @@ function get_ldos_spatial_gpu(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
 
     chebyshev_foreach(Ham_n_gpu, I_mpo_gpu, Ncheb; T1=Ham_n_gpu, maxdim=maxdim,
                       cutoff=gpu_cutoff, post_trunc=(:cutoff,),
-                      two=two, negone=negone) do n, Tn
+                      two=two, negone=negone, product) do n, Tn
         k = n + 1
         accumulate_Tn_ldos_gpu!(accum, Tn, k)
         if k >= 3
@@ -467,10 +498,10 @@ function get_ldos_spatial_mps_gpu(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
     aux_requested = nambu_proj || spin_proj || layer_proj || sublat_proj ||
                     proj_nambu !== nothing || proj_s !== nothing ||
                     proj_layer !== nothing || proj_sl !== nothing
-    has_aux = !isnothing(H.nambu_s) || !isnothing(H.spin_s) ||
-              !isnothing(H.layer_s) || !isnothing(H.sublattice_s) ||
+    any_aux = has_aux(H, :nambu) || has_aux(H, :spin) ||
+              has_aux(H, :layer) || has_aux(H, :sublattice) ||
               length(H.sites) != H.L
-    (aux_requested || has_aux) && throw(ArgumentError(
+    (aux_requested || any_aux) && throw(ArgumentError(
         "get_ldos_spatial_mps_gpu: only position-only Hamiltonians are supported; " *
         "auxiliary degrees of freedom and auxiliary projections are not available " *
         "on this MPS GPU path."
@@ -488,7 +519,7 @@ function get_ldos_spatial_mps_gpu(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
     # P (the default identity of _scaled_hamiltonian), rather than the ambient
     # identity, is essential for projected position spaces: invalid register
     # states must remain zero under the spectral shift.
-    Ham_n_cpu = _scaled_hamiltonian(H; cutoff=Float64(cutoff))
+    Ham_n_cpu = _scaled_hamiltonian(H; cutoff=Float64(cutoff), float_type=gpu_type)
     Ham_n_gpu = _to_gpu(Ham_n_cpu, gpu_type)
 
     ω_vals, W, denom, valid = _kpm_energy_grid(
@@ -618,7 +649,8 @@ function get_dos_stochastic_gpu(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
                                   type::Type{<:Number}     = ComplexF32,
                                   dtype::Union{Nothing,Type{<:Number}} = nothing)
 
-    _require_binary_position_space(H, "get_dos_stochastic_gpu")
+    # the CPU _dos_stochastic, layout-aware (probes and sector projections), on GPU MPOs
+    _in_layout(H) || _require_binary_position_space(H, "get_dos_stochastic_gpu")
     _check_gpu("get_dos_stochastic_gpu")
     gpu_type = _resolve_gpu_type("get_dos_stochastic_gpu", type, dtype, cutoff)
     _ensure_scale!(H)
@@ -627,7 +659,7 @@ function get_dos_stochastic_gpu(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
     N_sample >= 0 || error("get_dos_stochastic_gpu: N_sample must be non-negative.")
     N_bound >= 0 || error("get_dos_stochastic_gpu: N_bound must be non-negative.")
 
-    Ham_n_gpu = _to_gpu(_scaled_hamiltonian(H; cutoff=cutoff), gpu_type)
+    Ham_n_gpu = _to_gpu(_scaled_hamiltonian(H; cutoff=cutoff, float_type=gpu_type), gpu_type)
 
     is_exc = _is_exciton_register(H)
     continuum_only && !is_exc &&

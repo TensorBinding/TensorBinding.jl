@@ -9,8 +9,8 @@
 #
 # Main entry points: hopping2MPO, kinetic_1d_nn, kineticNNN.
 #
-# Depends on: Utils (shift_pair_mpos, shift_hopping_mpo, custom_mpo, fused_mpo), MPOTools
-# (_default_mpo_cutoff).
+# Depends on: Utils (shift_hopping_mpo, custom_mpo, fused_mpo), MPOTools
+# (_default_mpo_cutoff), lattice/automata.jl (kinetic_1d_nn).
 # The 2D kinetic builders are in lattice/hopping2d.jl.
 
 # ============================================================
@@ -30,15 +30,18 @@ Build the nearest-neighbour hopping MPO for a 1D chain of 2^L sites
 in the quantics binary representation. Hopping amplitude = 1; scale by
 multiplying the result. The default `boundary=:open` preserves the package's
 open-chain convention; `boundary=:periodic` adds the wrap-around bond. `bc`
-(e.g. `:pbc`), when given, overrides `boundary`.
+(e.g. `:pbc`), when given, overrides `boundary`. An exact carry automaton
+(lattice/automata.jl), Float64, bond dimension at most 3 at any L.
 """
 function kinetic_1d_nn(L, sites; boundary::Symbol=:open, bc=nothing)
     @assert L == length(sites) "L must equal length(sites)"
+    # the sites are read as the label bits, most significant first (as shift_mpo does)
+    _require_label_sites(sites, "kinetic_1d_nn")
     bc === nothing || (boundary = Symbol(bc))
-    K, Kdag = shift_pair_mpos(sites, 1; cyclic=_tb_periodic_boundary(boundary))
-    # 1e-12 up to L = 36, 0.1/2^L above: the fixed 1e-12 dropped the bond across the
-    # middle of the chain at L = 39 (one direction) and 40 (see _default_mpo_cutoff)
-    return +(K, Kdag; cutoff=min(1e-12, _default_mpo_cutoff(2.0^L)))
+    # Until v0.2.2: K + K† summed at min(1e-12, 0.1/2^L), which kept every bond only
+    # because the size-aware cutoff did (a fixed 1e-12 lost the middle bond from L = 39).
+    return _automaton_mpo(sites, _chain_layout(L), [L], _aut_chain_terms(1.0);
+                          periodic = _tb_periodic_boundary(boundary))
 end
 
 
@@ -49,7 +52,7 @@ end
 """
     hopping2MPO(f, N, sites; tol=1e-8, initial_positions=[], type=Float64,
                 unfoldingscheme=:interleaved, nrandominitpivot=5,
-                nsearchglobalpivot=5, check=false) -> MPO
+                nsearchglobalpivot=5, check=false, cutoff=nothing) -> MPO
 
 Compress an arbitrary NxN hopping matrix `H[i,j] = f(i,j)` into an
 MPO using Quantics Tensor Cross Interpolation on a 2D quantics grid
@@ -87,13 +90,17 @@ from the RNG. `get_Hamiltonian("custom", f)`, `add_hopping!(H, f)` with a two-ar
 The QTCI output is truncated at a relative cutoff of `min(1e-8, 0.1/N)`: the fixed `1e-8`
 of v0.2.0 dropped bonds carried by a single matrix element from N = 2^26 on, such as the
 bond across the middle of a chain (see "Large systems" in [`get_Hamiltonian`](@ref)).
+`cutoff` replaces it (since 0.3). This truncation, not `tol`, usually limits the accuracy of
+a dense `f`: the twisted-bilayer coupling at `tol = 1e-6` is 1.5e-6 accurate before it and
+2e-3 after it at `1e-8`, so a smaller `tol` needs a smaller `cutoff` to help.
 """
 function hopping2MPO(f, N, sites; tol=1e-8, initial_positions=[], type=Float64,
                      unfoldingscheme=:interleaved, nrandominitpivot::Int=5,
-                     nsearchglobalpivot::Int=5, check::Bool=false)
+                     nsearchglobalpivot::Int=5, check::Bool=false, cutoff=nothing)
+    _require_label_sites(sites, "hopping2MPO")
     build(pivots, nrand, nsearch) =
         _hopping2MPO(f, N, sites; tol, initial_positions=pivots, type, unfoldingscheme,
-                     nrandominitpivot=nrand, nsearchglobalpivot=nsearch)
+                     nrandominitpivot=nrand, nsearchglobalpivot=nsearch, cutoff)
     check || return build(initial_positions, nrandominitpivot, nsearchglobalpivot)
 
     samples = _hopping_samples(f, N)
@@ -122,7 +129,7 @@ end
 
 # The QTCI build of hopping2MPO (what hopping2MPO runs without `check`).
 function _hopping2MPO(f, N, sites; tol, initial_positions, type, unfoldingscheme,
-                      nrandominitpivot, nsearchglobalpivot)
+                      nrandominitpivot, nsearchglobalpivot, cutoff = nothing)
     L     = Int(log2(N))
     qgrid = QuanticsGrids.DiscretizedGrid{2}(
         L, (1, 1), (N, N);
@@ -144,8 +151,10 @@ function _hopping2MPO(f, N, sites; tol, initial_positions, type, unfoldingscheme
     mpo  = unfoldingscheme == :fused ? fused_mpo(mps, sites) : custom_mpo(mps, sites)
     @debug "hopping2MPO: MPS turned into MPO"
     # 1e-8 up to N = 2^23, 0.1/N above: the fixed 1e-8 of v0.2.0 dropped the bond across
-    # the middle of a chain from L = 26 on (see _default_mpo_cutoff)
-    ITensorMPS.truncate!(mpo; cutoff=_default_mpo_cutoff(N))
+    # the middle of a chain from L = 26 on (see _default_mpo_cutoff). A given `cutoff` replaces
+    # it, used as given and warning above 0.3/N (the QTCI train at tol = 1e-6 is 1.5e-6
+    # accurate, its truncation at 1e-8 2e-3).
+    ITensorMPS.truncate!(mpo; cutoff=_mpo_cutoff(cutoff, N, "hopping2MPO"; keyword = "cutoff"))
     return mpo
 end
 
@@ -223,6 +232,7 @@ applies an extra truncation step with `maxdim=20`.
 """
 function qtci_matrix_to_MPO(A_fun, L, sites;
                              tol=1e-8, type=Float64, initial_positions=[])
+    _require_label_sites(sites, "qtci_matrix_to_MPO")
     Nc    = Int(2^L)
     qgrid = QuanticsGrids.DiscretizedGrid{2}(
         L, (1, 1), (Nc, Nc);
@@ -276,6 +286,6 @@ function kineticNNN(L, sites, hopping::MPO, nn::Integer;
     bc === nothing || (boundary = Symbol(bc))
     return shift_hopping_mpo(hopping, sites, nn;
                              cyclic=_tb_periodic_boundary(boundary),
-                             cutoff=min(1e-12, _default_mpo_cutoff(2.0^L)),   # as kinetic_1d_nn
+                             cutoff=_sum_cutoff(2.0^L),   # the rule of the term sums (MPOTools §7)
                              apply_kwargs=apply_kwargs)
 end

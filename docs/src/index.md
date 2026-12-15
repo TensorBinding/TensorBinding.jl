@@ -67,11 +67,17 @@ functions need CUDA.jl to be loaded (see the README).
   `evolve_with_propagator`, `evolve_with_tdvp`, `evolve_with_tdvp_timedep`
 - Sampling plans: `fibonacci_ldos_sampling_plan`, `kspace_sampling_plan`,
   `spatial_sampling_plan`
-- GPU: `chern_marker_gpu`, `get_bands_gpu`, `get_dos_stochastic_gpu`,
-  `get_exciton_ldos_spatial_gpu`, `get_ldos_spatial_gpu`, `get_ldos_spatial_mps_gpu`,
+- Site layouts (see the Site Layouts page): `aux_block`, `aux_blocks`, `aux_dim`, `aux_embed`,
+  `aux_expectation`, `aux_index`, `aux_operator`, `aux_state`, `aux_trace`, `aux_unfuse`,
+  `auxiliary_sites`, `axis_shift_mpo`, `has_aux`, `layout_diagonal`, `layout_diagonal_mpo`,
+  `layout_element`, `layout_kspace_diagonal`, `layout_kspace_vector`, `layout_matrix`,
+  `layout_state`, `position_sites`, `site_layout`, `to_layout`
+- GPU: `chern_marker_gpu`, `get_bands_gpu`, `get_correction_vector_gpu`,
+  `get_dos_stochastic_gpu`, `get_exciton_ldos_cv_gpu`, `get_exciton_ldos_spatial_gpu`,
+  `get_ldos_cv_gpu`, `get_ldos_spatial_gpu`, `get_ldos_spatial_mps_gpu`,
   `get_nh_density_trajectory_gpu`, `get_nh_dos_grid_gpu`, `get_nh_dos_points_gpu`,
   `get_scf_bands_gpu`, `get_scf_magnetization_gpu`, `get_state_amplitude_trajectory_gpu`,
-  `KPM_Tn_gpu`, `scf_magnetic_hubbard_gpu`
+  `KPM_Tn_gpu`, `refine_bound_state_gpu`, `scf_magnetic_hubbard_gpu`
 
 If you load the source rather than the installed package, with
 `include("src/TensorBinding.jl"); using .TensorBinding` as the example notebooks do, run

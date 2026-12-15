@@ -1,16 +1,16 @@
 # TJunction.jl — T/Y-junction Hamiltonians via a spin-1 (dim-3) chain-label index:
 # three 1D chains meeting at a common site, and a triangular lattice of such
-# junctions, each returned as a TBHamiltonian with the index in H.sublattice_s.
+# junctions, each returned as a TBHamiltonian with the index as its sublattice factor.
 #
 # Entry points: add_tjunction!, tjunction_hamiltonian,
 #   tjunction_lattice_hamiltonian, tjunction_index; _is_tjunction (the check of the
 #   grid LDOS maps in solvers/kpm/ldos.jl and gpu/kpm.jl).
 #
 # Depends on: core/Utils.jl (postpend_op, prepend_op), core/MPOTools.jl
-# (_site_projector_mpo, sum_mpos), core/Hamiltonian.jl (kinetic_1d_nn), core/TBSystem.jl
+# (_site_projector_mpo, _sum_terms, _dsum), core/Hamiltonian.jl (kinetic_1d_nn), core/TBSystem.jl
 # (TBHamiltonian, get_Hamiltonian, _pos_sites, _invalidate_cache!),
-# lattice/geometry.jl (tjunction_positions), lattice/masks2d.jl (_row_break_mpo)
-# and lattice/NNNeighbor.jl (_shift_mpo).
+# lattice/geometry.jl (tjunction_positions) and lattice/automata.jl (_automaton_mpo, _aut_hop,
+# _rowmajor_layout: the exact inter-cell shifts since 0.3; up to then NNNeighbor.jl's _shift_mpo).
 #
 # A T-junction (Y-junction) connects three 1D chains at a common site.
 # The spin-1 index (dim-3) postpended to the MPO labels the branch:
@@ -46,8 +46,12 @@ tjunction_index() = Index(3, "TJunction")
 
 # A T-junction Hamiltonian (add_tjunction!, tjunction_hamiltonian,
 # tjunction_lattice_hamiltonian): chains drawn in 2D, whose position register is not a
-# row-major 2^Lx × 2^Ly grid, so grid, window, box and block LDOS maps do not apply.
-_is_tjunction(H) = H.sublattice_s !== nothing && hastags(H.sublattice_s, "TJunction")
+# row-major 2^Lx × 2^Ly grid, so grid, window, box and block LDOS maps do not apply. Its
+# junction index is a site of its own (a fused factor has none: not a T-junction).
+function _is_tjunction(H)
+    s = _reg_own(getfield(H, :aux), :sublattice)
+    return s !== nothing && hastags(s, "TJunction")
+end
 
 
 # ============================================================
@@ -80,10 +84,11 @@ T-junction where only two of the three branches are mutually coupled).
 branches radiating at 0°, 120°, 240° from the origin (junction site).
 See `tjunction_positions` for the atom index convention.
 
-After the call, `H.sublattice_s` stores the TJunction index and
+After the call, the sublattice factor of `H` holds the TJunction index and
 `H.aux_side = :post`.  All caches are invalidated.
 
-`cutoff` is the relative cutoff of the sum. The default is `min(1e-8, 0.1/D)`, D = 3·2^L
+`cutoff` is the relative cutoff of the sum (an exact sum, truncated once). The default is
+`max(1e-12/D, 1e-26)`, D = 3·2^L
 (see "Large systems" in [`get_Hamiltonian`](@ref)), and at most a tenth of the junction's
 share of `‖H‖²`: the junction is a single-site term weighing `≈ (t_j/t)²/2^L`, and up to
 v0.2.0 the fixed `1e-8` removed a weak one entirely (`t_j = 0.02 t` at L = 16), leaving
@@ -111,11 +116,12 @@ function add_tjunction!(H::TBHamiltonian, t_j;
                         coupling           = nothing,
                         cutoff::Union{Nothing,Real} = nothing,
                         maxdim::Int        = 200)
-    # the default min(1e-8, 0.1/D), D the dimension of the 3-branch site space; capped
-    # below by the junction's weight once the term is built
-    cut = _mpo_cutoff(cutoff, 3 * _cutoff_dim(H), "add_tjunction!"; keyword="cutoff")
-    isnothing(H.sublattice_s) && isnothing(H.layer_s) &&
-        isnothing(H.spin_s)   && isnothing(H.nambu_s) ||
+    _require_binary_site_order(H, "add_tjunction!")
+    # the default max(1e-12/D, 1e-26), D the dimension of the 3-branch site space (core/
+    # MPOTools.jl §7); capped below by the junction's weight once the term is built
+    cut = _term_cutoff(cutoff, 3 * _site_space_dim(H.sites), "add_tjunction!"; keyword="cutoff")
+    !has_aux(H, :sublattice) && !has_aux(H, :layer) &&
+        !has_aux(H, :spin)   && !has_aux(H, :nambu) ||
         error("add_tjunction! requires H with no existing auxiliary indices " *
               "(spin, Nambu, layer, or sublattice).")
 
@@ -152,10 +158,9 @@ function add_tjunction!(H::TBHamiltonian, t_j;
     H.geometry = let m = rs; i -> m[i, :]; end
 
     # --- Assemble and update struct -------------------------------------------
-    H.mpo          = +(H_intra, H_junc; cutoff=cut, maxdim=maxdim)
-    ITensorMPS.truncate!(H.mpo; maxdim=maxdim, cutoff=cut)
+    H.mpo          = _sum_terms(H_intra, H_junc; cutoff = cut, maxdim)
     H.sites        = [pos_s; tj_s]
-    H.sublattice_s = tj_s
+    _set_aux_index!(H, :sublattice, tj_s)
     H.aux_side     = :post
     _invalidate_cache!(H)
     return H
@@ -176,9 +181,9 @@ with hopping amplitude `t` meeting at a common junction site.
 
 **Encoding** (`L+1` sites total):
 - Sites 1…L : `L` position qubits (chain length = `2^L` per branch)
-- Site  L+1 : dim-3 "TJunction" index (postpended), stored in `H.sublattice_s`
+- Site  L+1 : dim-3 "TJunction" index (postpended), the sublattice factor (`aux_index(H, :sublattice)`)
 
-**Chain-label states** (in `H.sublattice_s`):
+**Chain-label states** (the values of the sublattice factor):
   1 ↔ branch |-1⟩,  2 ↔ branch |0⟩,  3 ↔ branch |+1⟩
 
 **Geometry** (`H.geometry`): 2D Y-junction with branches at 0°, 120°, 240°
@@ -195,7 +200,7 @@ from the junction site (placed at the origin).  See `tjunction_positions`.
                     `t_j * [0 1 1; 1 0 1; 1 1 0]`)
 - `boundary`      : `:open` (default) or `:periodic` for the intra-chain hoppings
 - `cutoff`        : MPO truncation cutoff, by default that of [`add_tjunction!`](@ref)
-                    (`min(1e-8, 0.1/D)`, D = 3·2^L, kept below the junction's weight)
+                    (`max(1e-12/D, 1e-26)`, D = 3·2^L, kept below the junction's weight)
 - `maxdim`        : maximum MPO bond dimension
 
 Examples
@@ -217,7 +222,7 @@ function tjunction_hamiltonian(L::Int, t::Number, t_j::Number;
                                 boundary::Symbol   = :open,
                                 cutoff::Union{Nothing,Real} = nothing,
                                 maxdim::Int        = 200)
-    H = get_Hamiltonian("chain_1d", t; L=L, boundary=boundary)
+    H = get_Hamiltonian("chain_1d", t; L=L, boundary=boundary, layout=:binary)
     add_tjunction!(H, t_j;
                    junction_site = junction_site,
                    coupling      = coupling,
@@ -237,7 +242,7 @@ end
 """
     tjunction_lattice_hamiltonian(Lx, Ly, L, t, t_j, t_inter;
                                    junction_site=0, coupling=nothing,
-                                   boundary=:open, cutoff=1e-8, maxdim=200)
+                                   boundary=:open, cutoff=nothing, maxdim=200)
         -> TBHamiltonian
 
 Build a triangular lattice of T/Y-junctions with `2^Lx × 2^Ly` unit cells,
@@ -270,9 +275,12 @@ where each unit cell is a T-junction with three arms of `2^L` sites.
 - `junction_site` : 0-indexed junction position within each arm (default `0`)
 - `coupling`      : custom 3×3 coupling matrix (overrides `t_j` default)
 - `boundary`      : `:open` or `:periodic` for intra-arm hopping
-- `cutoff`, `maxdim` : MPO truncation parameters
+- `cutoff`, `maxdim` : MPO truncation parameters: the parts are summed exactly and truncated
+                      once, by default at `max(1e-12/D, 1e-26)`, D = 3·2^(Lx+Ly+L) (core/
+                      MPOTools.jl §7; `1e-8` up to 0.2)
 
-`H.sublattice_s` stores the dim-3 TJunction index; `H.aux_side = :post`.
+In the binary layout the sublattice factor (dim 3, `aux_index(H, :sublattice)`) holds the
+TJunction index, the last site (`H.aux_side = :post`).
 `H.L = Lx + Ly + L`, `H.N = 2^(Lx+Ly) * 2^L` (unit_cells × arm_length).
 
 Examples
@@ -290,12 +298,15 @@ function tjunction_lattice_hamiltonian(Lx::Int, Ly::Int, L::Int,
                                         junction_site::Int = 0,
                                         coupling           = nothing,
                                         boundary::Symbol   = :open,
-                                        cutoff::Real       = 1e-8,
+                                        cutoff::Union{Nothing,Real} = nothing,
                                         maxdim::Int        = 200)
     Nx     = 2^Lx
     Llat   = Lx + Ly
     Nchain = 2^L
     Nlat   = 2^Llat
+    # the rule of the term sums on the whole site space (core/MPOTools.jl §7), or a given
+    # cutoff (used as given, also for the products)
+    cut = _term_cutoff(cutoff, 3 * 2.0^(Llat + L), "tjunction_lattice_hamiltonian"; keyword = "cutoff")
 
     # site indices: [iy_bits(Ly)..., ix_bits(Lx)..., chain(L)..., tj_s]
     lat_sites   = siteinds("Qubit", Llat)
@@ -305,7 +316,7 @@ function tjunction_lattice_hamiltonian(Lx::Int, Ly::Int, L::Int,
 
     I2   = Float64[1 0; 0 1]
     I3   = Matrix{Float64}(I, 3, 3)
-    apkw = (; cutoff=cutoff, maxdim=maxdim)
+    apkw = (; cutoff=cut, maxdim=maxdim)
 
     # extend MPO on chain_sites to [lat_sites..., chain_sites] via prepend
     extend_chain(m) = (for ls in reverse(lat_sites); m = prepend_op(m, ls, I2); end; m)
@@ -328,17 +339,16 @@ function tjunction_lattice_hamiltonian(Lx::Int, Ly::Int, L::Int,
     # End-of-arm projector extended to [lat..., chain]
     P_end_lc = extend_chain(_site_projector_mpo(L, chain_sites, Nchain - 1))
 
-    # Direct shifts on lat_sites with exact per-cell valid-source masking.
-    # Composing binary shift MPOs (as was done before) leaks carry-bits across
-    # row boundaries and generates spurious intra-cell hoppings.
-    Id_lat     = MPO(lat_sites, "Id")
-    brk_xp_lat = _row_break_mpo(Lx, Ly, lat_sites; which=:xplus)
-    K1 = _shift_mpo(-1,  0, Id_lat, Id_lat, Id_lat, brk_xp_lat, Nx; apkw=apkw)
-    K2 = _shift_mpo( 0,  1, Id_lat, Id_lat, Id_lat, brk_xp_lat, Nx; apkw=apkw)
-    K3 = _shift_mpo(-1,  1, Id_lat, Id_lat, Id_lat, brk_xp_lat, Nx; apkw=apkw)
-    D1 = _shift_mpo( 1,  0, Id_lat, Id_lat, Id_lat, brk_xp_lat, Nx; apkw=apkw)
-    D2 = _shift_mpo( 0, -1, Id_lat, Id_lat, Id_lat, brk_xp_lat, Nx; apkw=apkw)
-    D3 = _shift_mpo( 1, -1, Id_lat, Id_lat, Id_lat, brk_xp_lat, Nx; apkw=apkw)
+    # The six inter-cell shifts on lat_sites, (ix, iy) → (ix + dx, iy + dy): exact open shifts,
+    # one carry automaton per axis on the row-major register (lattice/automata.jl), as
+    # add_hopping_2D! builds them since 0.3. Up to 0.3 a shift of the linear index times a
+    # QTCI validity mask (_shift_mpo), whose random misses left one-directional wrap-around
+    # bonds: a non-Hermitian H in 6 of 9 builds on 2^6 to 2^10 cells per side.
+    lay_lat = _rowmajor_layout(Lx, Ly)
+    lat_shift(dx, dy) = _automaton_mpo(lat_sites, lay_lat, [Lx, Ly],
+                                       [_aut_hop([dx, dy], 1.0; hermitian = false)])
+    K1, K2, K3 = lat_shift(-1, 0), lat_shift(0, 1), lat_shift(-1, 1)
+    D1, D2, D3 = lat_shift(1, 0), lat_shift(0, -1), lat_shift(1, -1)
 
     # inter_hop: forward hop is K_f ⊗ P_end ⊗ |arm_dst><arm_src|; h.c. uses K_b
     function inter_hop(Kf, Kb, arm_dst, arm_src)
@@ -346,7 +356,7 @@ function tjunction_lattice_hamiltonian(Lx::Int, Ly::Int, L::Int,
         KPb = apply(extend_lat(Kb), P_end_lc; apkw...)
         H_f = t_inter        * postpend_op(KPf, tj_s, arm_dst, arm_src)
         H_b = conj(t_inter)  * postpend_op(KPb, tj_s, arm_src, arm_dst)
-        return +(H_f, H_b; cutoff=cutoff)
+        return _dsum(H_f, H_b)
     end
 
     # ── 4. Assembly ───────────────────────────────────────────────────────────
@@ -354,11 +364,10 @@ function tjunction_lattice_hamiltonian(Lx::Int, Ly::Int, L::Int,
     #   x-shift    (-1)   : arm 3 (210°) [src] → arm 1 (330°) [dst at ix-1]
     #   y-shift    (+Nx)  : arm 2 (90°)  [src] → arm 3 (210°) [dst at iy+1]
     #   diagonal (+Nx-1)  : arm 2 (90°)  [src] → arm 1 (330°) [dst at ix-1,iy+1]
-    H_total = sum_mpos((H_chain_ext, H_junc_ext,
+    H_total = _sum_terms((H_chain_ext, H_junc_ext,
                         inter_hop(K1, D1, 1, 3),
                         inter_hop(K2, D2, 3, 2),
-                        inter_hop(K3, D3, 1, 2)); cutoff=cutoff)
-    ITensorMPS.truncate!(H_total; maxdim=maxdim, cutoff=cutoff)
+                        inter_hop(K3, D3, 1, 2))...; cutoff = cut, maxdim)
 
     # ── 5. Geometry ───────────────────────────────────────────────────────────
     # ITensors column-major ordering (tj_s fastest, then chain LSB, ..., lat LSB, ...):

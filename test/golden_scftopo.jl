@@ -107,7 +107,7 @@ end
 mpofp(mpo::MPO) = mat(dense(mpo))
 mpofp(mpo::MPO, sites) = mat(dense(mpo, sites))
 
-_nsub(H) = H.sublattice_s === nothing ? 1 : dim(H.sublattice_s)
+_nsub(H) = aux_index(H, :sublattice) === nothing ? 1 : dim(aux_index(H, :sublattice))
 _auxpos(H, s) = s === nothing ? nothing : findfirst(==(s), H.sites)
 
 "Every field of a TBHamiltonian that the mutators and SCF builders touch."
@@ -120,8 +120,8 @@ function hsum(H)
             tags = [string(tags(s)) for s in H.sites],
             L = H.L, N = H.N, Lx = H.Lx, scale = H.scale, center = H.center,
             aux_side = H.aux_side,
-            spin_pos = _auxpos(H, H.spin_s), nambu_pos = _auxpos(H, H.nambu_s),
-            layer_pos = _auxpos(H, H.layer_s), sublattice_pos = _auxpos(H, H.sublattice_s),
+            spin_pos = _auxpos(H, aux_index(H, :spin)), nambu_pos = _auxpos(H, aux_index(H, :nambu)),
+            layer_pos = _auxpos(H, aux_index(H, :layer)), sublattice_pos = _auxpos(H, aux_index(H, :sublattice)),
             geometry = geom(H.geometry), geometry_uc = geom(H.geometry_uc),
             interaction = H.interaction_mpo === nothing ? nothing : mpofp(H.interaction_mpo),
             fock = H.fock_mpo === nothing ? nothing : mpofp(H.fock_mpo),
@@ -181,7 +181,32 @@ case_seed(name) = foldl((h, c) -> (31 * h + Int(c)) % 2_147_483_647, codeunits(n
 
 "Run one case: seed the global RNG, silence stdout and log records, record the value or
 the exception."
-function run_case(name::String, f::Function)
+# Every case runs at this runner's default layout LAYOUT[]: :binary for the stored data,
+# whatever the default of the run (TB_LAYOUT in the test harness, or the package's own);
+# a generator of the data of another layout sets it.
+const LAYOUT = Ref(:binary)
+
+# The data of the other layout: `scftopo_golden.jl` holds the :binary outputs,
+# `scftopo_auto_golden.jl` the :auto ones. set_layout! switches LAYOUT
+# (no fixture is cached across cases here); with_layout(f, v) runs f at v and returns to :binary.
+function set_layout!(v::Symbol)
+    (v === :binary || v === :auto) || throw(ArgumentError("layout :binary or :auto, got :$v"))
+    LAYOUT[] = v
+    return v
+end
+function with_layout(f, v::Symbol)
+    set_layout!(v)
+    try
+        return f()
+    finally
+        set_layout!(:binary)
+    end
+end
+
+
+run_case(args...; kw...) = TB._with_default_layout(() -> _run_case_body(args...; kw...), LAYOUT[])
+
+function _run_case_body(name::String, f::Function)
     Random.seed!(case_seed(name))
     try
         value = redirect_stdout(devnull) do
@@ -363,9 +388,9 @@ case!("tbsystem/add_spin!/post") do
     H = chain(2); add_spin!(H; position = :post); H
 end
 case!("tbsystem/add_spin!/twice_is_noop") do
-    H = chain(2); add_spin!(H); mpo = H.mpo; s = H.spin_s
+    H = chain(2); add_spin!(H); mpo = H.mpo; s = aux_index(H, :spin)
     add_spin!(H; position = :post)
-    (; same_mpo = H.mpo === mpo, same_spin = H.spin_s === s, H = hsum(H))
+    (; same_mpo = H.mpo === mpo, same_spin = aux_index(H, :spin) === s, H = hsum(H))
 end
 case!("tbsystem/add_spin!/ssh_sublattice") do
     H = ssh(; L = 2); add_spin!(H); H
@@ -774,7 +799,8 @@ case!("topology/get_C/hofstadter_sp2_flat") do
     H = hofstadter(); marker(chern_marker(H, XSQ(4), YSQ(4); method = :sp2, Nel = 8, maxdim = 40, quenched = false), H.N)
 end
 case!("topology/get_C/hofstadter_mcweeny_sequential_Lambda") do
-    # passing the deprecated Λ next to Lambda is an error since 0.2 (Lambda won up to v0.1.1)
+    # Λ next to Lambda: Lambda won up to v0.1.1, an ArgumentError in 0.2; since 0.3 Λ is an
+    # unknown keyword (a MethodError)
     H = hofstadter()
     (; Lambda = marker(chern_marker(H, XSQ(4), YSQ(4); method = :mcweeny, maxdim = 40, Lambda = 2.5,
                                     sequential = true), H.N),
@@ -920,7 +946,7 @@ bdg_H0() = spinful_chain(2; scale = 2.5)
 delta_mps(H0, v = 0.3) = TB.constant_mps(collect(TB._pos_sites(H0)), v)
 case!("scf/_bdg_from_pairing/spinless_input_mu") do
     H0 = chain(2); d = TB._pairing_profile_mps(n -> 0.2 + 0.1 * n, 2, H0.sites)
-    (; H0_untouched = H0.spin_s === nothing, Hbdg = hsum(TB._bdg_from_pairing(H0, d; mu = 0.1)))
+    (; H0_untouched = aux_index(H0, :spin) === nothing, Hbdg = hsum(TB._bdg_from_pairing(H0, d; mu = 0.1)))
 end
 case!("scf/_bdg_from_pairing/spinful_hartree_scale_center") do
     H0 = bdg_H0(); ps = TB._pos_sites(H0)
@@ -934,9 +960,9 @@ case!("scf/_bdg_from_pairing/zero_scale_stays_zero") do
 end
 case!("scf/_project_aux_block") do
     H0 = bdg_H0(); Hb = TB._bdg_from_pairing(H0, delta_mps(H0); scale = 3.0)
-    ph = TB._project_aux_block(Hb.mpo, Hb.nambu_s, 1, 2; tag = "Nambu")
-    (; ph = dense(ph), ph_ud = dense(TB._project_aux_block(ph, Hb.spin_s, 1, 2; tag = "Spin")),
-       hh = dense(TB._project_aux_block(Hb.mpo, Hb.nambu_s, 2, 2)),
+    ph = TB._project_aux_block(Hb.mpo, aux_index(Hb, :nambu), 1, 2; tag = "Nambu")
+    (; ph = dense(ph), ph_ud = dense(TB._project_aux_block(ph, aux_index(Hb, :spin), 1, 2; tag = "Spin")),
+       hh = dense(TB._project_aux_block(Hb.mpo, aux_index(Hb, :nambu), 2, 2)),
        foreign_index_by_tag = attempt(() -> dense(TB._project_aux_block(Hb.mpo, TB.nambu_index(), 2, 1;
                                                                         tag = "Nambu"))),
        not_found = attempt(() -> TB._project_aux_block(Hb.mpo, TB.spin_index(), 1, 1)))
@@ -1246,4 +1272,12 @@ end # module ScftopoGolden
 
 if !isdefined(@__MODULE__, :SCFTOPO_GOLDEN_GENERATOR)
     ScftopoGolden.run_tests(include(joinpath(@__DIR__, "data", "scftopo_golden.jl")))
+    # the data of the :auto layout, checked at that layout
+    let f = joinpath(@__DIR__, "data", "scftopo_auto_golden.jl")
+        isfile(f) && ScftopoGolden.with_layout(:auto) do
+            @testset ":auto layout" begin
+                ScftopoGolden.run_tests(include(f))
+            end
+        end
+    end
 end

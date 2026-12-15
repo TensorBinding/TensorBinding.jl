@@ -27,7 +27,7 @@ _imag_hop(sites) = 0.3im * +(shift_mpo(sites, 1; cyclic=false), -1 * shift_mpo(s
         add_zeeman!(H, 0.3; direction=dir)
         H0 = _dense(H.mpo)                                 # normal state on [spin, pos…]
         add_superconductivity!(H, Δ)
-        @test H.sites[1] == H.nambu_s
+        @test H.sites[1] == aux_index(H, :nambu)
         D = Δ * kron(_iσy, Matrix{ComplexF64}(I, size(H0, 1) ÷ 2, size(H0, 1) ÷ 2))
         B = _dense(H.mpo)
         @test norm(B - [H0 D; D' -conj(H0)]) < 1e-10

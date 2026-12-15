@@ -57,6 +57,11 @@
 #   Time evolution  [timeev.jl]
 #     get_nh_density_trajectory_gpu(H, rho0; ...)          — NH density diag vs t
 #     get_state_amplitude_trajectory_gpu(H, psi0; ...)     — TDVP state amplitudes vs t
+#   Correction vectors (ComplexF64 only, no `type` keyword)  [correction_vector.jl]
+#     get_correction_vector_gpu(H, b, ω; ...)             — (ω + iη − H)⁻¹|b⟩ and ⟨b|…|b⟩
+#     get_ldos_cv_gpu(H, X, ω; ...)                       — site LDOS scan
+#     get_exciton_ldos_cv_gpu(H, X, ω; ...)               — exciton contact LDOS scan
+#     refine_bound_state_gpu(H, b, ω0; ...)               — energy and weight of a level
 #   Topology  [topology.jl]
 #     chern_marker_gpu(H, xfunc, yfunc; ...)              — real-space Chern marker
 #   Magnetic Hubbard SCF  [scf.jl]
@@ -104,7 +109,9 @@
 #   stochastic DOS (solvers/kpm/dos.jl), the McWeeny/SP2 iterations and the
 #   linear initial guess (physics/Purification.jl), the Chern operator assembly
 #   (physics/Topology.jl), the NH block contraction and probe states
-#   (core/AuxDOF.jl, physics/nh/kpm.jl). Keywords of those kernels carry the
+#   (core/AuxDOF.jl, physics/nh/kpm.jl), the correction-vector scans
+#   (solvers/CorrectionVector.jl; the one-probe twins upload their inputs and call the
+#   CPU solvers on them). Keywords of those kernels carry the
 #   truncations and element types in which the GPU steps differ. The rest is GPU
 #   code over the shared recursion chebyshev_foreach: the LDOS/bands accumulations,
 #   the NH recurrences, the exciton convergence check and the trajectories.
@@ -204,6 +211,21 @@ end
 function _warn_gpu_cutoff(caller::String, gpu_type, cutoff; below::Real = 1e-6)
     (gpu_type == ComplexF32 || gpu_type == Float32) && cutoff < below &&
         @warn "$caller: cutoff=$cutoff with 32-bit $gpu_type may produce NaN on large systems; use a 64-bit dtype or cutoff ≥ 1e-4."
+    return nothing
+end
+
+# A 32-bit type cannot hold the boundary of a large system in an operator Chebyshev
+# recursion (0.3; measured 6 Dec 2026 on the CPU in Float32): the
+# zip-up lost the ends of an open chain from 2^12 sites at cutoffs ≥ 1e-10 and returned
+# garbage at 2^24; an exact product with one truncation still held them only to 3.5e-5 at
+# 2^24. Warned once per caller from 2^12 states; the type is used as given.
+function _warn_gpu_boundary(caller::String, gpu_type, D::Real, product::Symbol = :zipup)
+    (gpu_type == ComplexF32 || gpu_type == Float32) && D >= 2^12 &&
+        @warn "$caller: with 32-bit $gpu_type the recursion does not resolve the boundary of " *
+              "a system of $(Float64(D)) states (the ends of a chain, the edges and corners of " *
+              "a lattice)" * (product === :zipup ? ", which the zip-up product loses from " *
+              "2^12 states;" : ";") * " pass type = ComplexF64 when edge or corner features " *
+              "matter." maxlog=1 _id=Symbol(caller, :_gpu_boundary)
     return nothing
 end
 

@@ -69,6 +69,7 @@ end
 function _cheb2d_require_position_sites(H1::TBHamiltonian, H2::TBHamiltonian,
                                         fname::AbstractString)
     for (name, H) in (("H1", H1), ("H2", H2))
+        _in_layout(H) || _require_binary_site_order(H, fname)
         length(H.sites) == H.L && continue
         throw(ArgumentError(
             "$fname: $name has $(length(H.sites)) site indices for $name.L = $(H.L) " *
@@ -130,7 +131,7 @@ function _cheb2d_setup(H1::TBHamiltonian, H2::TBHamiltonian, ωlist::AbstractVec
     Tn1, _, _ = KPM_Tn(H1.mpo, Ncheb, H1.sites;
                        scale=scale1, center=center1,
                        identity_mpo=physical_projector(H1),
-                       maxdim=maxdim, cutoff=cutoff, verbose=false)
+                       maxdim=maxdim, cutoff=cutoff, product = :zipup, verbose=false)
     if H1 === H2
         Tn2 = Tn1
     else
@@ -138,7 +139,7 @@ function _cheb2d_setup(H1::TBHamiltonian, H2::TBHamiltonian, ωlist::AbstractVec
         Tn2, _, _ = KPM_Tn(H2.mpo, Ncheb, H2.sites;
                            scale=scale2, center=center2,
                            identity_mpo=physical_projector(H2),
-                           maxdim=maxdim, cutoff=cutoff, verbose=false)
+                           maxdim=maxdim, cutoff=cutoff, product = :zipup, verbose=false)
     end
     N = length(Tn1)   # = Ncheb + 1  (T_0 … T_Ncheb)
 
@@ -235,9 +236,13 @@ end
 # k-space diagonal of an ω-independent term D, as an MPS: replace_sites maps D's output
 # indices onto `sites` (H1.sites, the Qubit structure conjugate_by_qft expects), then
 # QFT conjugation and diagonal extraction.
-function _cheb2d_kdiag(D::MPO, sites; qft_tol::Real, qft_maxdim::Int, cutoff::Real)
+# In the anti-mirror layout (`H` given) the transform is the per-axis QFT_y ⊗ QFT_x: the
+# diagonal is at the true k = k_x + k_y·2^Lx (layout_kspace_vector reads it).
+function _cheb2d_kdiag(D::MPO, sites; qft_tol::Real, qft_maxdim::Int, cutoff::Real, H = nothing)
     D_phys = replace_sites(D, sites)
-    D_k    = conjugate_by_qft(D_phys; tol=qft_tol, maxdim=qft_maxdim)
+    D_k    = (H !== nothing && _in_layout(H)) ?
+             _layout_conjugate_by_qft(H, D_phys; tol=qft_tol, maxdim=qft_maxdim) :
+             conjugate_by_qft(D_phys; tol=qft_tol, maxdim=qft_maxdim)
     return ITensorMPS.truncate!(extract_diagonal_to_mps(D_k); cutoff=cutoff)
 end
 
@@ -626,11 +631,13 @@ is the sum of the results for the two spin sectors
 - `qft_tol`     : truncation tolerance inside `conjugate_by_qft`. Default `1e-9`.
 - `qft_maxdim`  : max bond dimension inside `conjugate_by_qft`. Default `100`.
 
-!!! warning "2D momenta"
-    The diagonal is taken after one QFT over the linear index `n = ix + iy·2^Lx`, as in
-    [`get_bands`](@ref), so on a 2D lattice it is not `χ₀(kx, ky, ω)`: kx and ky are mixed,
-    with a shear. The same holds for `get_bubble_diag_cheb2d_svd` and
-    `get_bubble_diag_cheb2d_tucker`. 1D is not affected.
+!!! warning "2D momenta in the binary order"
+    On a 2D lattice in the binary order the diagonal is taken after one QFT over the linear
+    index `n = ix + iy·2^Lx`, as in [`get_bands`](@ref), so it is not `χ₀(kx, ky, ω)`: kx
+    and ky are mixed, with a shear. The same holds for `get_bubble_diag_cheb2d_svd` and
+    `get_bubble_diag_cheb2d_tucker`. 1D is not affected. In the anti-mirror layout (the
+    default of the 2D builders since 0.3, or `to_layout(H, :auto)`) the transform is `QFT_y ⊗ QFT_x`: the diagonal is
+    `χ₀(kx, ky, ω)`, read densely at `k = kx + ky·2^Lx` with `layout_kspace_vector(H1, ψ)`.
 """
 function get_bubble_diag_cheb2d(H1::TBHamiltonian, H2::TBHamiltonian,
                                  ωlist::AbstractVector{<:Real};
@@ -663,7 +670,7 @@ function get_bubble_diag_cheb2d(H1::TBHamiltonian, H2::TBHamiltonian,
         # D_mn = TP1[m]ᵀ ⊙ Tn2[n] − Tn1[m]ᵀ ⊙ TP2[n]  (ω-independent)
         D_mn = _hadamard_difference(S.TP1[m], S.Tn2[n], S.Tn1[m], S.TP2[n], S.out_sites;
                                     transpose1=S.transpose1, maxdim, cutoff)
-        _cheb2d_kdiag(D_mn, H1.sites; qft_tol, qft_maxdim, cutoff)
+        _cheb2d_kdiag(D_mn, H1.sites; qft_tol, qft_maxdim, cutoff, H = H1)
     end
 
     verbose && println("cheb2d_diag: done — $(n_computed)/$(N*N) pairs computed, $n_skipped skipped")
@@ -787,7 +794,7 @@ function get_bubble_diag_cheb2d_svd(H1::TBHamiltonian, H2::TBHamiltonian,
 
             D      = _hadamard_difference(A_s, B_s, C_s, E_s, S.out_sites;
                                           transpose1=S.transpose1, maxdim, cutoff)
-            diag_s = _cheb2d_kdiag(D, H1.sites; qft_tol, qft_maxdim, cutoff)
+            diag_s = _cheb2d_kdiag(D, H1.sites; qft_tol, qft_maxdim, cutoff, H = H1)
             _accumulate_scaled!(diag_Π, iω, σ_s, diag_s; maxdim, cutoff)
         end
 
@@ -880,7 +887,7 @@ function get_bubble_diag_cheb2d_tucker(H1::TBHamiltonian, H2::TBHamiltonian,
 
     # ── ω-independent Hadamard + QFT  (r_m × r_n total) ─────────────────────
     verbose && println("cheb2d_tucker: computing $(r_m*r_n) Hadamard+QFT components...")
-    kdiag  = D -> _cheb2d_kdiag(D, H1.sites; qft_tol, qft_maxdim, cutoff)
+    kdiag  = D -> _cheb2d_kdiag(D, H1.sites; qft_tol, qft_maxdim, cutoff, H = H1)
     diag_D = _tucker_hadamard(kdiag, A_tuck, B_tuck, C_tuck, E_tuck, S.out_sites, MPS;
                               transpose1=S.transpose1, maxdim, cutoff, verbose)
 

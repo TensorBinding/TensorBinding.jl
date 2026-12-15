@@ -5,8 +5,10 @@ using TensorBinding: get_Hamiltonian, add_onsite!, binary_to_MPS
 # of v0.2.0 the 1D builders and the term adders dropped the bond across the middle of a
 # chain (n = 2^(L-1) - 1 → 2^(L-1), whose carry flips every qubit) from L = 26 on, and
 # get_Hamiltonian("custom") with nearest-neighbour hops threw (its self-check caught the
-# missing bond). The default cutoff is now min(1e-8, 0.1/D), D the dimension of the site
-# space; an explicit value is used as given and warns above 0.3/D.
+# missing bond). The builders' default cutoff is min(1e-8, 0.1/D), D the dimension of the
+# site space; an explicit value is used as given and warns above 0.3/D. Since 0.3 the term
+# adders sum exactly and truncate once at max(1e-12/D, 1e-26), D the whole site space, and
+# warn on that D (test/bugfix_term_sum_elements.jl).
 
 const _TBc = TensorBinding
 _el(H, a, b) = real(inner(binary_to_MPS(a, H.L, H.sites)', H.mpo, binary_to_MPS(b, H.L, H.sites)))
@@ -51,10 +53,10 @@ _wrap(H)   = _el(H, 0, 2^H.L - 1)                     # zero on an open chain
     Hz = get_Hamiltonian("chain_1d", 1.0; L)
     @test_logs (:warn, r"^add_zeeman!") TensorBinding.add_zeeman!(Hz, 0.1; tol=1e-8)
 
-    # 2D: a long carry repeats along a whole row or column, so the cutoff scales with the
-    # longer side and an explicit 1e-8 neither warns nor changes at L = 26
-    @test_logs min_level=Logging.Warn get_Hamiltonian("square_2d", 1.0; L, Lx=13, tol=1e-8)
-    @test TensorBinding._cutoff_dim(get_Hamiltonian("square_2d", 1.0; L=8, Lx=3)) == 2.0^5
+    # 2D: an element that is not repeated along the other axis (an impurity) weighs 1/D of
+    # the whole site space, so since 0.3 an explicit 1e-8 warns at L = 26 in 2D too (it was
+    # judged against the longer side, 2^13)
+    @test_logs (:warn, r"single matrix element") get_Hamiltonian("square_2d", 1.0; L, Lx=13, tol=1e-8)
 
     # kinetic_1d_nn's own sum: 1e-12 cut one direction of the bond at L = 39, both at 40.
     # At L = 40 (‖H‖ ≈ 1.5e6) the kept bond carries rounding noise of ~5e-9 here and

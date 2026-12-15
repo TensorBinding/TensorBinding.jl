@@ -4,6 +4,17 @@ CurrentModule = TensorBinding
 
 # Lattice
 
+## Exact Lattice Automata
+
+The preset and multi-atom lattices, and the 1D chain, are built as exact carry automata:
+one binary carry transducer per axis, terms summed exactly and reduced to minimal bond
+dimension, so no matrix element is lost at any size.
+
+```@autodocs
+Modules = [TensorBinding]
+Pages   = ["lattice/automata.jl"]
+```
+
 ## 2D Lattice & Shift Operators
 
 ```@autodocs

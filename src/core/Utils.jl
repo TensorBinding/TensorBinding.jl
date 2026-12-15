@@ -5,7 +5,7 @@
 # sampling planners (real space, Fibonacci, k space), QTCI compression of
 # functions into MPS/MPO, diagonal MPO <-> MPS conversion, auxiliary-site
 # prepend/postpend, small-system debug helpers and the deprecation helpers
-# _depwarn_once/_renamed_kw.
+# _depwarn_once.
 #
 # Main entry points: get_mps, get_mpo, get_diagonal_mpo, qtt_mpo, eval_mps,
 # eval_mps_spatial, spatial_sampling_plan, interval_sampling_plan,
@@ -38,6 +38,39 @@ ITensors.op(::OpName"sigma_minus", ::SiteType"Qubit") =
 ITensors.op(::OpName"sigma_d",::SiteType"Qubit") = [0 0; 0 1]   # |1><1|
 ITensors.op(::OpName"sigma_u",::SiteType"Qubit") = [1 0; 0 0]   # |0><0|
 
+# The layout tag. Every position site that a non-binary site layout moves (the anti-mirror
+# layout, position_spaces/BitOrder.jl) is the binary site with this tag added: the same id,
+# so `_frame_site` gives back the site of the binary register (the "binary frame"), but a
+# different Index, so an object of the layout and one of the binary order share no site
+# index. The helpers below that build or read in the binary label order from a bare site
+# list (get_mps, get_mpo, get_diagonal_mpo, shift_mpo, eval_mps, get_matrix, …) refuse
+# tagged sites through `_require_label_sites` instead of reading layout positions as label
+# bits. Build on `position_sites(H)` (the binary frame, label order) and bring the result
+# over with `to_layout(W, H)`.
+const _LAYOUT_TAG = "antimirror"
+function _layout_site(s::Index)
+    t = addtags(s, _LAYOUT_TAG)
+    hastags(t, _LAYOUT_TAG) ||
+        throw(ArgumentError("the layout tag \"$_LAYOUT_TAG\" cannot be added to $s (an ITensors " *
+                            "TagSet holds four tags): give position sites with at most three tags"))
+    return t
+end
+_frame_site(s::Index) = removetags(s, _LAYOUT_TAG)
+_is_layout_site(s::Index) = hastags(s, _LAYOUT_TAG)
+
+function _require_label_sites(sites, api::AbstractString)
+    for s in sites
+        s isa Index && _is_layout_site(s) &&
+            throw(ArgumentError("$api reads the sites it is given as the bits of the cell " *
+                                "label, most significant first, but these are the sites of " *
+                                "a Hamiltonian in the anti-mirror layout. Build on " *
+                                "position_sites(H) (the label order) and bring the result " *
+                                "over with to_layout(W, H), or use the layout tools " *
+                                "(layout_state, layout_diagonal, layout_matrix, aux_embed)."))
+    end
+    return nothing
+end
+
 # ============================================================
 # 2. Shift MPOs: |n⟩ → |n + q⟩ on a binary-encoded chain, so (Qψ)(x) = ψ(x − q)
 # ============================================================
@@ -54,6 +87,7 @@ default `true` was never reached: a two-argument call dispatches to the keyword 
 Negative shifts: `shift_mpo`.
 """
 function build_shift_mpo(sites, q, cyclic)
+    _require_label_sites(sites, "shift_mpo")
     N      = length(sites)
     q_bits = [(q >> (N - i)) & 1 for i in 1:N]
     links  = [Index(2, "Link,l$n") for n in 0:N+1]
@@ -105,16 +139,16 @@ end
 function shift_hopping_mpo(hopping::MPO, sites, q::Integer;
                            cyclic::Bool=false,
                            maxdim::Int=typemax(Int),
-                           cutoff::Real=min(1e-12, _default_mpo_cutoff(2.0^length(sites))),
+                           cutoff::Real=_sum_cutoff(2.0^length(sites)),
                            apply_kwargs=NamedTuple())
     K, Kdag = shift_pair_mpos(sites, q; cyclic=cyclic)
     apkw = isempty(apply_kwargs) ?
         (maxdim == typemax(Int) ? (; cutoff=cutoff) : (; cutoff=cutoff, maxdim=maxdim)) :
         apply_kwargs
-    return +(apply(hopping, K; apkw...),
-             apply(Kdag, dag(hopping); apkw...);
-             cutoff=cutoff,
-             (maxdim == typemax(Int) ? NamedTuple() : (; maxdim=maxdim))...)
+    # the two halves summed exactly and truncated once (core/MPOTools.jl §7; until 0.3 the
+    # density-matrix `+` at min(1e-12, 0.1/D), whose eps/w floor left 3e-10 at L = 40)
+    return _sum_terms(apply(hopping, K; apkw...), apply(Kdag, dag(hopping); apkw...);
+                      cutoff, maxdim = maxdim == typemax(Int) ? nothing : maxdim)
 end
 
 
@@ -151,6 +185,7 @@ psi   = binary_to_MPS(5, 4, sites)   # |0101>
 ```
 """
 function binary_to_MPS(n::Integer, L::Integer, sites)
+    _require_label_sites(sites, "binary_to_MPS")
     return MPS(sites, to_binary_vector(n, L))
 end
 
@@ -159,6 +194,7 @@ end
 # xe, xh are 1-indexed (in {1, ..., 2^LPhys}), consistent with get_diagonal_mpo
 # and add_onsite! conventions in TensorBinding.
 function mpsexciton(xe, xh, sites)
+    _require_label_sites(sites, "mpsexciton")
     L     = length(sites)
     LPhys = div(L, 2)
     bits_e = to_binary_vector(Int(xe) - 1, LPhys)   # shift to 0-indexed for binary encoding
@@ -389,6 +425,7 @@ convention.
 """
 function eval_mps(A::MPS, n::Int)
     sites = siteinds(A)
+    _require_label_sites(sites, "eval_mps")
     psi = binary_to_MPS(n, length(sites), sites)
     return real(inner(psi, A))
 end
@@ -431,21 +468,30 @@ _on_host(x, T) = x
 # `to_device(·, eltype(A))` (the GPU passes `_to_gpu`; the CPU default `_on_host`
 # leaves them); `value` maps the contracted scalar to the result (`real`, or
 # `ComplexF64` for complex amplitudes).
+#
+# `bits` reads the sites in another order: the label bit of each site (Index id => bit p
+# of n = ix + iy·2^Lx, 0 the least significant; `_layout_label_bits(H)`), for the site
+# layouts, whose position sites come in another order. By default site i carries
+# bit L − i (the binary order), the same vectors as before.
 function _eval_block_mps(A::MPS, ixp::Int, iyp::Int,
                          a::Int, b::Int, Lx::Int, Ly::Int;
-                         to_device = _on_host, value = real)
+                         to_device = _on_host, value = real, bits = nothing)
     s   = siteinds(A)
     ElT = eltype(A[1])
     L   = Lx + Ly
     acc = to_device(ITensor(one(ElT)), ElT)
     for i in 1:L
         v_arr = zeros(ElT, dim(s[i]))
-        if i <= b                       # keep: iy block bit (b - i)
-            v_arr[((iyp >> (b - i)) & 1) + 1] = one(real(ElT))
-        elseif i <= Ly                  # sum: iy within-block bit
-            v_arr .= one(real(ElT))
-        elseif i <= Ly + a              # keep: ix block bit (a - (i - Ly))
-            v_arr[((ixp >> (a - (i - Ly))) & 1) + 1] = one(real(ElT))
+        p = bits === nothing ? L - i : bits[ITensors.id(s[i])]   # the label bit of site i
+        if p >= Lx                      # an iy bit, k = p − Lx
+            k = p - Lx
+            if k >= Ly - b              # keep: iy block bit k − (Ly − b)
+                v_arr[((iyp >> (k - (Ly - b))) & 1) + 1] = one(real(ElT))
+            else                        # sum: iy within-block bit
+                v_arr .= one(real(ElT))
+            end
+        elseif p >= Lx - a              # keep: ix block bit p − (Lx − a)
+            v_arr[((ixp >> (p - (Lx - a))) & 1) + 1] = one(real(ElT))
         else                            # sum: ix within-block bit
             v_arr .= one(real(ElT))
         end
@@ -1081,7 +1127,7 @@ end
 """
     kspace_sampling_plan(L_pos, D; num_x, num_y=10, num_avg=1,
                          xmin=0, xmax=nothing, ymin=0, ymax=nothing,
-                         k_groups_override=nothing) -> (; k_groups, num_x)
+                         k_groups_override=nothing, Lx=nothing) -> (; k_groups, num_x)
 
 Momentum-space sampling plan shared by `get_bands` and `get_bands_gpu`, the
 k-space counterpart of [`spatial_sampling_plan`](@ref). Momenta are 0-indexed
@@ -1093,7 +1139,7 @@ QFT register labels `k in 0:2^L_pos-1`.
   (`xmax` defaults to `2^L_pos - 1`); with `num_avg > 1` each centre is widened
   to `num_avg` equidistant offsets within half a step on either side, clamped
   to the register.
-- `D == 2`: `Lx = L_pos ÷ 2`; `nx = min(num_x, xmax - xmin + 1, ymax - ymin + 1)`
+- `D == 2`: `Lx` ix bits (keyword, default `L_pos ÷ 2`); `nx = min(num_x, xmax - xmin + 1, ymax - ymin + 1)`
   points of the diagonal cut from `(xmin, ymin)` to `(xmax, ymax)` (`xmax`, `ymax`
   default to the last label of each axis): the `ilinspace` grids of `nx` points in
   `x` and in `y`, zipped into row-major labels `(y << Lx) | x`, again with optional
@@ -1108,7 +1154,8 @@ function kspace_sampling_plan(L_pos::Int, D::Int;
                               xmax = nothing,
                               ymin::Int = 0,
                               ymax = nothing,
-                              k_groups_override = nothing)
+                              k_groups_override = nothing,
+                              Lx::Union{Nothing,Int} = nothing)
     if !isnothing(k_groups_override)
         return (; k_groups = k_groups_override, num_x = length(k_groups_override))
     end
@@ -1121,7 +1168,7 @@ function kspace_sampling_plan(L_pos::Int, D::Int;
         k_groups  = [clamp.(xcenters[i] .+ offsets, 0, N - 1) for i in 1:num_x]
         return (; k_groups, num_x)
     elseif D == 2
-        Lx     = div(L_pos, 2)
+        Lx     = something(Lx, div(L_pos, 2))
         Nx_loc = 2^Lx
         Ny_loc = 2^(L_pos - Lx)
         _xmax  = xmax === nothing ? Nx_loc - 1 : Int(xmax)
@@ -1202,13 +1249,15 @@ lost for 3 of 5 seeds; a single nonzero site threw for 5 of 5). Two ways round i
 `check=false` (the default) keeps the plain QTCI build of v0.2.0.
 """
 function get_mps(L::Int, sites, f; type=Float64, tol::Real=1e-8, check::Bool=false)
+    _require_label_sites(sites, "get_mps")
     check && return _checked_qtci_mps(L, sites, f; type=type, tol=tol)
     return _qtci_mps(L, sites, f; type=type, tol=tol)
 end
 
 # A vector needs no check (TT-SVD samples nothing); `check` is accepted for generic callers.
 get_mps(L::Int, sites, v::AbstractVector; type=nothing, tol::Real=1e-8, check::Bool=false) =
-    _ttsvd_mps(L, sites, type === nothing ? v : convert(Vector{type}, collect(v)); tol=tol)
+    (_require_label_sites(sites, "get_mps");
+     _ttsvd_mps(L, sites, type === nothing ? v : convert(Vector{type}, collect(v)); tol=tol))
 
 # The QTCI build of get_mps (what it runs without `check`).
 function _qtci_mps(L::Int, sites, f; type, tol)
@@ -1411,6 +1460,7 @@ Compress a function into an MPO via QTCI using 0-indexed coordinates
 A vector `v` (`v[n+1] = f(n)`) gives the diagonal MPO by TT-SVD, exact up to `tol`.
 """
 function get_mpo(L::Int, sites, f; type=Float64, tol::Real=1e-8, check::Bool=false, kwargs...)
+    _require_label_sites(sites, "get_mpo / get_diagonal_mpo")
     if applicable(f, 0, 0)
         check && throw(ArgumentError("get_mpo: check=true is for a one-argument profile f(n); " *
                                      "check a two-argument f with hopping2MPO(f, N, sites; check=true)"))
@@ -1552,6 +1602,7 @@ See also `get_diagonal_mpo` (also in core/Utils.jl) for a simpler 1-based-index 
 function qtt_mpo(L, xvals, sites, func;
                  tol_quantics::Real    = 1e-8,
                  maxbonddim_quantics::Int = 50)
+    _require_label_sites(sites, "qtt_mpo")
     qtt = QuanticsTCI.quanticscrossinterpolate(ComplexF64, func, xvals;
               tolerance=tol_quantics, maxbonddim=maxbonddim_quantics)[1]
     tt  = TCI.tensortrain(qtt.tci)
@@ -1742,6 +1793,7 @@ Return the matrix element <i|mpo|j>.  Works for any site types
 (Qubit, Layer, Spin, Nambu, ...).  Intended for small-system validation.
 """
 function matrix_checker(mpo, sites, i, j)
+    _require_label_sites(sites, "matrix_checker")
     psii = _basis_state_mps(Int(i), sites)
     psij = _basis_state_mps(Int(j), sites)
     return inner(psii, apply(mpo, psij))
@@ -1758,6 +1810,7 @@ Works for any site types (Qubit, Layer, Spin, Nambu, ...).
 Feasible only for small systems (D <= 512).
 """
 function get_matrix(mpo, sites)
+    _require_label_sites(sites, "get_matrix")
     sz  = prod(dim(s) for s in sites)
     mat = Matrix{ComplexF64}(undef, sz, sz)
     for i in 0:sz-1, j in 0:sz-1
@@ -1799,8 +1852,8 @@ end
 # 13. Deprecation helpers
 # ============================================================
 
-# The 0.1 names and keywords renamed in 0.2 (src/deprecated.jl, `_renamed_kw`) keep
-# working through 0.2.x and go in 0.3. Each warns once per name and session:
+# The deprecated names of the package (the v0.2 auxiliary fields of TBHamiltonian, the
+# antimirror_* converters) warn once per name and session:
 # `Base.depwarn` is silent unless Julia runs with --depwarn=yes, which plain sessions and
 # IJulia do not, so the warning is a `@warn` with `maxlog=1`. Under --depwarn=error it
 # throws, as `Base.depwarn` does, so a test run with that flag shows that no internal
@@ -1811,24 +1864,4 @@ function _depwarn_once(msg::AbstractString, id::Symbol)
     return nothing
 end
 
-# A renamed keyword of `fn`: both spellings default to `nothing`; the old one is used with
-# a one-time warning, passing both is an ArgumentError, and an absent new one falls back
-# to `default`.
-function _renamed_kw(fn::Symbol, newname::Symbol, new, oldname::Symbol, old, default)
-    old === nothing && return something(new, default)
-    new === nothing ||
-        throw(ArgumentError("$fn: pass `$newname` or the deprecated `$oldname`, not both"))
-    _depwarn_once("$fn: the keyword `$oldname` is deprecated, use `$newname`",
-                  Symbol(fn, "_", oldname))
-    return old
-end
-
-# The value `:KPM` of the method keyword `kw` of `fn`, spelled `:kpm` since 0.2: mapped
-# with a one-time warning per function (one shared id would let the first function's
-# warning silence the others').
-function _kpm_method(fn::Symbol, kw::Symbol, method::Symbol)
-    method === :KPM || return method
-    _depwarn_once("$fn: $kw=:KPM is deprecated, use $kw=:kpm", Symbol(fn, "_", kw, "_KPM"))
-    return :kpm
-end
 

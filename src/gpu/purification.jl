@@ -17,22 +17,32 @@
 # 1. McWeeny from a TBHamiltonian (CPU initial guess)
 # ============================================================
 
+# The products of the GPU purification loops: the zip-up (0.2) and the lean product (0.3),
+# both in the 0.2 loop. The true-metric products of the CPU loops are not run on the GPU yet.
+function _check_gpu_purification_product(product::Symbol, fname::AbstractString)
+    product in (:zipup, :lean) ||
+        throw(ArgumentError("$fname: product is :zipup or :lean on the GPU, got $(repr(product))"))
+    return product
+end
+
 # GPU McWeeny purification of a (rescaled) single-channel Hamiltonian.
 # Builds the initial guess on CPU, moves it to GPU (ComplexF32), iterates the
 # McWeeny map on GPU, and returns the purified density matrix back on CPU
 # (ComplexF64), or on GPU with `return_gpu=true`. The GPU McWeeny steps truncate
 # with `cutoff` only (the CPU ones with `maxdim` too) and free GPU memory after
-# each iteration.
+# each iteration. `product` is `:zipup` or `:lean` (`_check_gpu_purification_product`).
 function _mcweeny_purify_gpu(H::TBHamiltonian; ϵF::Real = 0.0,
                               fermi::Union{Nothing,Real} = nothing,
                               maxdim::Int, cutoff::Real,
                               maxiters::Int, tol::Real,
-                              return_gpu::Bool = false)
+                              return_gpu::Bool = false,
+                              product::Symbol = :zipup)
+    _check_gpu_purification_product(product, "_mcweeny_purify_gpu")
     epsF   = fermi === nothing ? ϵF : Float64(fermi)
     P0_cpu = purification_initial_guess(H; ϵF=epsF, maxdim=maxdim, cutoff=Float64(cutoff))
     P      = _mcweeny_iterate(_to_gpu(P0_cpu, ComplexF32); maxiters, maxdim,
                               cutoff=Float64(cutoff), tol, trunc=(:cutoff,),
-                              after_step=_gpu_gc!)
+                              after_step=_gpu_gc!, product)
     return return_gpu ? P : _to_cpu_mpo(P)
 end
 
@@ -65,10 +75,12 @@ function _mcweeny_purify_mpo_gpu(H_mpo_gpu::MPO, sites;
                                  maxdim::Int,
                                  cutoff::Real,
                                  maxiters::Int,
-                                 tol::Real)
+                                 tol::Real,
+                                 product::Symbol = :zipup)
+    _check_gpu_purification_product(product, "_mcweeny_purify_mpo_gpu")
     P = _purification_initial_guess_gpu(H_mpo_gpu, sites;
         ϵF=ϵF, scale=scale, center=center, maxdim=maxdim,
         cutoff=cutoff, Id_gpu=Id_gpu)
     return _mcweeny_iterate(P; maxiters, maxdim, cutoff=Float64(cutoff), tol,
-                            trunc=(:cutoff,), after_step=_gpu_gc!)
+                            trunc=(:cutoff,), after_step=_gpu_gc!, product)
 end

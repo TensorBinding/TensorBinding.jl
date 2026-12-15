@@ -17,6 +17,9 @@ using ITensors, ITensorMPS
 
 include(joinpath(@__DIR__, "../../../src/TensorBinding.jl"))
 using .TensorBinding
+# The published results were computed in the binary site order of v0.2: keep it, whatever
+# the package default (from 0.3.0 the builders use the layout that minimises the bonds).
+TensorBinding._DEFAULT_LAYOUT[] = :binary
 include(joinpath(@__DIR__, "APSOS_Haldane.jl"))
 
 # ── command-line arguments ────────────────────────────────────────────────────
@@ -62,7 +65,7 @@ println("[info] Warm-up done.")
 
 # ── Chern marker (GPU) ────────────────────────────────────────────────────────
 println("[info] Building Chern marker (GPU McWeeny + C1–C4)...")
-@time C_at = TensorBinding.get_C_gpu(H;
+@time C_at = TensorBinding.chern_marker_gpu(H;
     method    = :mcweeny,
     maxdim    = maxdim,
     cutoff    = cutoff,

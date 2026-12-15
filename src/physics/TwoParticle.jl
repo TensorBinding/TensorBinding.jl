@@ -57,12 +57,13 @@ TensorBinding's KPM, DMRG, and spectral tools.
                           term from `Ufunc` is interpolated at a fixed `1e-8`, see
                           `build_interaction_op_exciton`.)
 - `maxbonddim_quantics` : QTCI max bond dimension for `on_site`. Default `100`.
-- `tol`                 : MPO assembly truncation tolerance, by default
-                          `min(1e-8, 0.1/2^L)` (`1e-8` up to L = 23). The geometry
-                          method also passes it to `get_Hamiltonian` for both sectors,
-                          whose default is the same: with the fixed `1e-8` of v0.2.0 a 1D
-                          sector lost the bond across the middle of the chain from L = 26
-                          (see "Large systems" in [`get_Hamiltonian`](@ref)).
+- `tol`                 : MPO assembly truncation tolerance: the confinement is summed
+                          exactly and truncated at `max(1e-12/2^L, 1e-26)` by default
+                          (core/MPOTools.jl §7). The geometry method also passes it to
+                          `get_Hamiltonian` for both sectors, exact automata by default
+                          (with the fixed `1e-8` of v0.2.0 a 1D
+                          sector lost the bond across the middle of the chain from L = 26;
+                          see "Large systems" in [`get_Hamiltonian`](@ref)).
 - `maxdim`              : the geometry method passes it to `get_Hamiltonian` for both
                           sectors (default `200`, not `get_Hamiltonian`'s `15`); the
                           assembled exciton MPO itself is not truncated, so with
@@ -81,8 +82,11 @@ function exciton_hamiltonian(geometry::String, params, Ufunc;
                               cutoff               = 1e-8,
                               maxdim               = 200,
                               kwargs...)
-    H_c = get_Hamiltonian(geometry, params; L=L, tol=tol, maxdim=maxdim, kwargs...)
-    H_v = get_Hamiltonian(geometry, params; L=L, tol=tol, maxdim=maxdim, kwargs...)
+    # the two-particle register is binary: both sectors are built so whatever the default
+    # layout (an explicit `layout` keyword is passed on, and refused below if not binary)
+    kw = merge((; layout = :binary), kwargs)
+    H_c = get_Hamiltonian(geometry, params; L=L, tol=tol, maxdim=maxdim, kw...)
+    H_v = get_Hamiltonian(geometry, params; L=L, tol=tol, maxdim=maxdim, kw...)
     return exciton_hamiltonian(H_c, H_v, Ufunc;
                                on_site             = on_site,
                                scale               = scale,
@@ -111,9 +115,11 @@ function exciton_hamiltonian(H_c::TBHamiltonian, H_v::TBHamiltonian, Ufunc;
     # Inherit single-sector geometry and Lx from H_c (physical positions are the same).
     # L = position qubits per sector; N = physical positions; sites = 2L interleaved
     # H_c's aux indices and one-body kernels do not describe the e-h register (U is in H_exc_mpo).
+    # (binary: an H_c in the chain layout would otherwise label the register so)
     return TBHamiltonian(H_c; sites=sites_eh, mpo=H_exc_mpo, scale=sc, center=0.0,
                          spin_s=nothing, nambu_s=nothing, layer_s=nothing,
-                         sublattice_s=nothing, interaction_mpo=nothing, fock_mpo=nothing)
+                         sublattice_s=nothing, interaction_mpo=nothing, fock_mpo=nothing,
+                         layout=BinaryLayout())
 end
 
 
@@ -147,8 +153,8 @@ and `−V` to the valence sector, so that the hole also feels `+V` after the
 `H_c − H_v` subtraction (type-I semiconductor convention: both carriers confined).
 `tol_quantics` and `maxbonddim_quantics` control the QTCI compression of `V`.
 
-`tol` is the cutoff of the sums that add `V`, by default `min(1e-8, 0.1/D)` with D the
-dimension of a sector's site space (`1e-8` up to D = 2^23); the keywords `cutoff` and
+`tol` is the cutoff of the sums that add `V` (exact sums, truncated once), by default
+`max(1e-12/D, 1e-26)` with D the dimension of a sector's site space; the keywords `cutoff` and
 `maxdim` are accepted but unused (the returned MPO is not truncated).
 
 Examples
@@ -160,9 +166,9 @@ H_v = get_Hamiltonian("chain_1d", t; L=L)
 H_exc = Exciton_Hamiltonian(H_c, H_v, x -> U;
                              on_site = x -> -V0 * exp(-((x - N/2)^2) / (2σ^2)))
 
-# 2D square lattice
-H_c = get_Hamiltonian("square_2d", t; L=Lx+Ly, Lx=Lx, Ly=Ly)
-H_v = get_Hamiltonian("square_2d", t; L=Lx+Ly, Lx=Lx, Ly=Ly)
+# 2D square lattice: the sectors in the binary order (the two-particle register is binary)
+H_c = get_Hamiltonian("square_2d", t; L=Lx+Ly, Lx=Lx, Ly=Ly, layout=:binary)
+H_v = get_Hamiltonian("square_2d", t; L=Lx+Ly, Lx=Lx, Ly=Ly, layout=:binary)
 H_exc = Exciton_Hamiltonian(H_c, H_v, Ufunc; on_site = x -> dot_potential(x))
 ```
 """
@@ -174,6 +180,10 @@ function Exciton_Hamiltonian(H_c::TBHamiltonian, H_v::TBHamiltonian, Ufunc;
                               cutoff               = 1e-8,
                               maxdim               = 200)
     @assert H_c.L == H_v.L "Electron and hole sectors must have the same system size"
+    # the interaction and the confinement are built on the sectors' sites read as label
+    # bits: a layout that permutes them is refused (every binary-order input as before)
+    _require_binary_site_order(H_c, "Exciton_Hamiltonian")
+    _require_binary_site_order(H_v, "Exciton_Hamiltonian")
 
     mpo_c = H_c.mpo
     mpo_v = H_v.mpo
@@ -188,9 +198,9 @@ function Exciton_Hamiltonian(H_c::TBHamiltonian, H_v::TBHamiltonian, Ufunc;
                         tol_quantics=tol_quantics, maxbonddim_quantics=maxbonddim_quantics)
         V_v   = qtt_mpo(L, xvals, H_v.sites, on_site;
                         tol_quantics=tol_quantics, maxbonddim_quantics=maxbonddim_quantics)
-        cut   = _mpo_cutoff(tol, _cutoff_dim(H_c), "Exciton_Hamiltonian")
-        mpo_c = +(mpo_c,       V_c; cutoff=cut)
-        mpo_v = +(mpo_v, -1.0*V_v; cutoff=cut)
+        cut   = _term_cutoff(tol, _site_space_dim(H_c.sites), "Exciton_Hamiltonian")
+        mpo_c = _sum_terms(mpo_c,       V_c; cutoff = cut)
+        mpo_v = _sum_terms(mpo_v, -1.0*V_v; cutoff = cut)
     end
 
     # Electron (H_c.sites) on the odd sites of sites_eh (interleave_mpo n = 1), hole

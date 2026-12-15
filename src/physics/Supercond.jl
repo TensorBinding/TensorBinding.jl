@@ -45,6 +45,7 @@ For uniform pairing `hopping = Δ·I`:
 the `τ_- ⊗ H_pair†` (hole-particle) term is built automatically there.
 """
 function pairingNNN(L, sites, hopping::MPO, nn::Integer; apply_kwargs = NamedTuple())
+    _require_label_sites(sites, "pairingNNN")
     @assert L == length(sites) "L must equal length(sites)"
     @assert nn ≥ 1             "nn must be ≥ 1"
     kinetic_1 = OpSum()
@@ -67,9 +68,10 @@ function pairingNNN(L, sites, hopping::MPO, nn::Integer; apply_kwargs = NamedTup
     k2 = MPO(kinetic_2, sites)
     An = compose_power(k1, nn; side=:right, apply_kwargs)
     Am = compose_power(k2, nn; side=:left,  apply_kwargs)
-    return +(apply(hopping, An; apply_kwargs...),
-             -1.0 * apply(Am, dag(hopping); apply_kwargs...);
-             cutoff=min(1e-12, _default_mpo_cutoff(2.0^L)))   # as kineticNNN
+    # the two halves summed exactly and truncated once at the rule (MPOTools §7), as kineticNNN
+    return _sum_terms(apply(hopping, An; apply_kwargs...),
+                      -1.0 * apply(Am, dag(hopping); apply_kwargs...);
+                      cutoff = _sum_cutoff(2.0^L))
 end
 
 
@@ -115,19 +117,17 @@ spin-orbit coupling or magnetic exchange).  `H_Zeeman` is an optional
 position-MPO encoding a local magnetic field `h(x)`; it enters as
 `S_z ⊗ H_Zeeman` so spin-↑ gains `+½ h(x)` and spin-↓ gains `−½ h(x)`.
 
-`cutoff` is the relative cutoff of the sums, by default `min(1e-8, 0.1/D)`, D the dimension
-of the spinful site space (`1e-8` up to D = 2^23; see "Large systems" in
-[`get_Hamiltonian`](@ref)).
+`cutoff` is the relative cutoff of the sum (an exact sum of the blocks, truncated once), by
+default `max(1e-12/D, 1e-26)`, D the dimension of the spinful site space (see "Large systems" in [`get_Hamiltonian`](@ref)).
 """
 function spin_hamiltonian(H_up::MPO, H_down::MPO, spin_s::Index;
                           H_Zeeman::Union{MPO, Nothing} = nothing,
                           cutoff::Union{Nothing,Real} = nothing)
-    cutoff = _mpo_cutoff(cutoff, dim(spin_s) * _site_space_dim(_mpo_ket_sites(H_up)),
-                         "spin_hamiltonian"; keyword="cutoff")
-    H = +(prepend_spin(H_up,   spin_s, :Pup),
-          prepend_spin(H_down, spin_s, :Pdn); cutoff=cutoff)
-    isnothing(H_Zeeman) || (H = +(H, prepend_spin(H_Zeeman, spin_s, :Sz); cutoff=cutoff))
-    return H
+    cutoff = _term_cutoff(cutoff, dim(spin_s) * _site_space_dim(_mpo_ket_sites(H_up)),
+                          "spin_hamiltonian"; keyword="cutoff")
+    parts = (prepend_spin(H_up,   spin_s, :Pup), prepend_spin(H_down, spin_s, :Pdn))
+    isnothing(H_Zeeman) || (parts = (parts..., prepend_spin(H_Zeeman, spin_s, :Sz)))
+    return _sum_terms(parts...; cutoff)
 end
 
 
@@ -160,18 +160,17 @@ H_pair = pairingNNN(L, sites, Δ * MPO(sites, "Id"), 1)   # Δ(i,i+1) = +Δ, Δ(
 
 The result is Hermitian for any `H_kin = H_kin†` and any complex `H_pair`.
 
-`cutoff` is the relative cutoff of the sums, by default `min(1e-8, 0.1/D)`, D the dimension
-of the BdG site space (`1e-8` up to D = 2^23; see "Large systems" in
-[`get_Hamiltonian`](@ref)).
+`cutoff` is the relative cutoff of the sum (an exact sum of the blocks, truncated once), by
+default `max(1e-12/D, 1e-26)`, D the dimension of the BdG site space (see "Large systems" in [`get_Hamiltonian`](@ref)).
 """
 function bdg_hamiltonian(H_kin::MPO, H_pair::MPO, nambu_s::Index;
                          cutoff::Union{Nothing,Real} = nothing)
-    cutoff = _mpo_cutoff(cutoff, dim(nambu_s) * _site_space_dim(_mpo_ket_sites(H_kin)),
-                         "bdg_hamiltonian"; keyword="cutoff")
+    cutoff = _term_cutoff(cutoff, dim(nambu_s) * _site_space_dim(_mpo_ket_sites(H_kin)),
+                          "bdg_hamiltonian"; keyword="cutoff")
     H_pair_adj = swapprime(dag(H_pair), 0, 1)
-    return +(+(_nambu_normal_block(H_kin, nambu_s, :pre; cutoff=cutoff),
-               prepend_nambu(H_pair,        nambu_s, :tp); cutoff=cutoff),
-               prepend_nambu(H_pair_adj,    nambu_s, :tm); cutoff=cutoff)
+    return _sum_terms(_nambu_normal_block(H_kin, nambu_s, :pre),
+                      prepend_nambu(H_pair,        nambu_s, :tp),
+                      prepend_nambu(H_pair_adj,    nambu_s, :tm); cutoff)
 end
 
 
@@ -204,9 +203,8 @@ spin factor `i·σ_y = [[0,1],[−1,0]]`.  For on-site s-wave pairing, build
 
 The result is Hermitian for real or complex `H_pair` and any `H_kin_up/dn`.
 
-`cutoff` is the relative cutoff of the sums, by default `min(1e-8, 0.1/D)`, D the dimension
-of the spinful BdG site space (`1e-8` up to D = 2^23; see "Large systems" in
-[`get_Hamiltonian`](@ref)).
+`cutoff` is the relative cutoff of the sum (an exact sum of the blocks, truncated once), by
+default `max(1e-12/D, 1e-26)`, D the dimension of the spinful BdG site space (see "Large systems" in [`get_Hamiltonian`](@ref)).
 """
 function bdg_spin_hamiltonian(
     H_kin_up::MPO, H_kin_down::MPO, H_pair::MPO,
@@ -214,25 +212,23 @@ function bdg_spin_hamiltonian(
     H_soc::Union{MPO, Nothing} = nothing,
     cutoff::Union{Nothing,Real} = nothing,
 )
-    cutoff = _mpo_cutoff(cutoff,
-                         dim(nambu_s) * dim(spin_s) * _site_space_dim(_mpo_ket_sites(H_kin_up)),
-                         "bdg_spin_hamiltonian"; keyword="cutoff")
+    cutoff = _term_cutoff(cutoff,
+                          dim(nambu_s) * dim(spin_s) * _site_space_dim(_mpo_ket_sites(H_kin_up)),
+                          "bdg_spin_hamiltonian"; keyword="cutoff")
     # N(P_↑ ⊗ H_kin_up) and N(P_↓ ⊗ H_kin_down): τ_z ⊗ … for real terms
-    H = +(_nambu_normal_block(prepend_spin(H_kin_up,   spin_s, :Pup), nambu_s, :pre; cutoff=cutoff),
-          _nambu_normal_block(prepend_spin(H_kin_down, spin_s, :Pdn), nambu_s, :pre; cutoff=cutoff);
-          cutoff=cutoff)
+    parts = MPO[_nambu_normal_block(prepend_spin(H_kin_up,   spin_s, :Pup), nambu_s, :pre),
+                _nambu_normal_block(prepend_spin(H_kin_down, spin_s, :Pdn), nambu_s, :pre)]
 
     # τ_+ ⊗ (i·σ_y) ⊗ Δ  +  τ_- ⊗ (−i·σ_y) ⊗ Δ†
     # i·σ_y = [[0,1],[-1,0]] (real matrix): P_↑ pairs with h-↓, P_↓ pairs with h-↑ (singlet)
     H_pair_adj = swapprime(dag(H_pair), 0, 1)
     H_tp = prepend_nambu(prepend_spin(H_pair,       spin_s, :iSy),  nambu_s, :tp)
     H_tm = prepend_nambu(prepend_spin(H_pair_adj,   spin_s, :miSy), nambu_s, :tm)
-    H    = +(+(H, H_tp; cutoff=cutoff), H_tm; cutoff=cutoff)
+    push!(parts, H_tp, H_tm)
 
     # Optional Ising SOC: N(S_z ⊗ H_soc)
-    if !isnothing(H_soc)
-        H = +(H, _nambu_normal_block(prepend_spin(H_soc, spin_s, :Sz), nambu_s, :pre; cutoff=cutoff);
-              cutoff=cutoff)
-    end
-    return H
+    isnothing(H_soc) ||
+        push!(parts, _nambu_normal_block(prepend_spin(H_soc, spin_s, :Sz), nambu_s, :pre))
+    # the exact sum, truncated once (core/MPOTools.jl §7)
+    return _sum_terms(parts...; cutoff)
 end

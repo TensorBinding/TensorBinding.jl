@@ -137,7 +137,7 @@ turns it into an MPO on those `sites`).
   `get_bubble_mpo(H, H, ω)`.
 - `:magnetic` — transverse spin bubble χ^{+−}: projects H onto its
   spin-↑ and spin-↓ blocks and calls `get_magnon_bubble`.
-  Requires `H.spin_s !== nothing`. `MPOV` and the result then live on the
+  Requires a spin factor (`has_aux(H, :spin)`). `MPOV` and the result then live on the
   spin-projected sites (`H.sites` without the spin index), as in
   `get_magnon_susceptibility`.
 
@@ -178,21 +178,22 @@ function get_rpa_susceptibility(H::TBHamiltonian, MPOV::MPO, ω::Real;
                                  krylov_cutoff::Union{Real,Nothing} = 1e-8,
                                  krylov_start::Symbol  = :random,
                                  krylov_residual_warn::Real = 0.1,
+                                 krylov_solver::Symbol = :gmres,
                                  verbose::Bool         = false)
+    _in_layout(H) || _require_binary_site_order(H, "get_rpa_susceptibility")
 
     bubble_kw = (; ϵF, P_method, GF_method, Ncheb, maxdim, cutoff,
                    purify_method, purify_maxdim, purify_maxiters, purify_tol,
                    η, krylov_nsweeps, krylov_maxdim, krylov_cutoff, krylov_start,
-                   krylov_residual_warn, verbose)
+                   krylov_residual_warn, krylov_solver, verbose)
 
     if mode == :charge
         Π         = get_bubble_mpo(H, H, ω; bubble_kw...)
         out_sites = H.sites
     elseif mode == :magnetic
-        H.spin_s === nothing &&
+        !has_aux(H, :spin) &&
             error("get_rpa_susceptibility: mode=:magnetic requires a spinful H (call add_spin!(H) first)")
-        H_up      = _project_spin_sector(H, 1)
-        H_dn      = _project_spin_sector(H, 2)
+        H_up, H_dn = _split_spin_channels(H)          # register blocks in a site layout
         Π         = get_bubble_mpo(H_up, H_dn, ω; bubble_kw...)
         out_sites = H_up.sites
     else
@@ -214,7 +215,8 @@ const _RPA_BUBBLE_DEFAULTS = (; ϵF = 0.0, P_method = :purification, GF_method =
     Ncheb = 150, maxdim = 200, cutoff = 1e-8, purify_method = :mcweeny, purify_maxdim = 40,
     purify_maxiters = 30, purify_tol = 1e-5, η = 1e-3, krylov_nsweeps = 12,
     krylov_maxdim = 100, krylov_cutoff = 1e-8, krylov_start = :random,
-    krylov_residual_warn = 0.1, verbose = false)
+    krylov_residual_warn = 0.1, krylov_solver = :gmres,
+    verbose = false)
 
 # One column of the Dyson solution: (I − Π₀V)x = Π₀|b⟩ on the L sites of Π₀, from x = Π₀|b⟩.
 # The operator and the right-hand side are built at min(cutoff, 1e-14), and I − Π₀V as a
@@ -292,6 +294,7 @@ function get_rpa_susceptibility_column(H::TBHamiltonian, MPOV::MPO, ω::Real,
                                        rpa_residual_warn::Real = 1e-2,
                                        return_info::Bool       = false,
                                        kwargs...)
+    _in_layout(H) || _require_binary_site_order(H, "get_rpa_susceptibility_column")
     mode in (:charge, :magnetic) ||
         error("get_rpa_susceptibility_column: unknown mode=$mode. Choose :charge or :magnetic")
     # `eta` and `fermi` are the ASCII names of the bubble keywords η and ϵF
@@ -299,14 +302,14 @@ function get_rpa_susceptibility_column(H::TBHamiltonian, MPOV::MPO, ω::Real,
         "get_rpa_susceptibility_column: pass `eta` or `η`, not both"))
     (fermi === nothing || !haskey(kwargs, :ϵF)) || throw(ArgumentError(
         "get_rpa_susceptibility_column: pass `fermi` or `ϵF`, not both"))
-    mode == :magnetic && H.spin_s === nothing &&
+    mode == :magnetic && !has_aux(H, :spin) &&
         error("get_rpa_susceptibility_column: mode=:magnetic requires a spinful H (call add_spin!(H) first)")
     # the column index, before any bubble work (Π₀ lives on H.sites without the spin
     # index for :magnetic)
     if j isa Integer
         j isa Bool && throw(ArgumentError(
             "get_rpa_susceptibility_column: the column index j is an integer or an MPS, got a Bool"))
-        n_out = mode == :magnetic ? round(Int, _site_space_dim(H.sites) / dim(H.spin_s)) :
+        n_out = mode == :magnetic ? round(Int, _site_space_dim(H.sites) / aux_dim(H, :spin)) :
                                     round(Int, _site_space_dim(H.sites))
         1 <= j <= n_out || throw(BoundsError(1:n_out, j))
     end
@@ -317,14 +320,16 @@ function get_rpa_susceptibility_column(H::TBHamiltonian, MPOV::MPO, ω::Real,
         Π         = get_bubble_mpo(H, H, ω; bubble_kw...)
         out_sites = H.sites
     elseif mode == :magnetic
-        H.spin_s === nothing &&
+        !has_aux(H, :spin) &&
             error("get_rpa_susceptibility_column: mode=:magnetic requires a spinful H (call add_spin!(H) first)")
-        H_up      = _project_spin_sector(H, 1)
-        H_dn      = _project_spin_sector(H, 2)
+        H_up, H_dn = _split_spin_channels(H)          # register blocks in a site layout
         Π         = get_bubble_mpo(H_up, H_dn, ω; bubble_kw...)
         out_sites = H_up.sites
     end
-    b = j isa MPS ? j : _basis_state_mps(Int(j) - 1, out_sites)
+    b = j isa MPS ? j :
+        !_in_layout(H) ? _basis_state_mps(Int(j) - 1, out_sites) :
+        (Hout = mode == :magnetic ? H_up : H;
+         _from_binary_frame(_basis_state_mps(Int(j) - 1, _binary_frame(Hout)[1]), Hout))
     return _rpa_column_solve(Π, MPOV, out_sites, b; nsweeps=rpa_nsweeps, maxdim=rpa_maxdim,
                              cutoff=rpa_cutoff, residual_warn=rpa_residual_warn,
                              return_info)
@@ -385,7 +390,7 @@ const _WYNN_RHO_THRESHOLDS = (0.55, 0.70, 0.77, 0.81, 0.83)
 # Returns (chi_partial, chi_wynn) with the layout the public functions document;
 # (nothing, nothing) when `items` is empty.
 function _rpa_wynn_series(bubble, items, MPOV::MPO; K_max::Int, maxdim_apply::Int,
-                          cutoff_apply::Real, verbose::Bool, label)
+                          cutoff_apply::Real, verbose::Bool, label, spect = get_spect_k)
     nω     = length(items)
     n_wynn = K_max ÷ 2
 
@@ -398,7 +403,7 @@ function _rpa_wynn_series(bubble, items, MPOV::MPO; K_max::Int, maxdim_apply::In
 
         Π0   = bubble(x)
         term = deepcopy(Π0)
-        s0   = -imag.(get_spect_k(term))
+        s0   = -imag.(spect(term))
         nq   = length(s0)
 
         if chi_partial === nothing
@@ -415,7 +420,7 @@ function _rpa_wynn_series(bubble, items, MPOV::MPO; K_max::Int, maxdim_apply::In
         for n in 1:K_max
             term                = apply(term, MPOV; maxdim=maxdim_apply, cutoff=cutoff_apply)
             term                = apply(term, Π0;   maxdim=maxdim_apply, cutoff=cutoff_apply)
-            spect_terms[n+1, :] = -imag.(get_spect_k(term))
+            spect_terms[n+1, :] = -imag.(spect(term))
             tnorm[n+1]          = norm(term)
         end
         # (‖T_K‖/‖T_{K−2}‖)^½ tends to the spectral radius ρ of VΠ₀ from below: a Frobenius
@@ -473,6 +478,10 @@ by per-k-point Wynn ε-acceleration of the partial-sum sequence.
 - `chi_partial[k+1, iω, q]` : partial sum Σₙ₌₀ᵏ (−Im⟨q|Tₙ(ω)|q⟩)
 - `chi_wynn[m, iω, q]`      : Wynn ε_{2m}(0) estimate
 
+**Momenta:** `q` is the label of a Bloch wave of momentum `+q` (0.3; `−q` up to 0.2).
+In 2D the anti-mirror layout reads the true `(q_x, q_y)`; the binary order transforms
+the linear index `n = ix + iy·2^Lx` (`get_spect_k`), not each axis.
+
 **Keyword arguments**
 - `K_max`         : series order (K_max+1 terms). Default `6`.
 - `maxdim_apply`  : bond dim for Tₙ·V·Π₀ products. Default `200`.
@@ -502,7 +511,7 @@ the Wynn ε-algorithm for Padé acceleration of the geometric (bubble) series.
 - `:charge` (default) — density–density channel; uses `get_bubble_mpo(H, H, ω)`.
 - `:magnetic` — transverse spin channel S⁺S⁻; uses `get_magnon_bubble(H, ω)`.
   The spin-↑/↓ projections are performed once before the ω loop.
-  Requires `H.spin_s !== nothing`.
+  Requires a spin factor (`has_aux(H, :spin)`).
 
 **Key idea**: instead of inverting (I − Π₀V), build the Neumann series
   T₀ = Π₀,  Tₙ = Tₙ₋₁·V·Π₀  (so Σ Tₙ → χ_RPA as K→∞),
@@ -512,6 +521,10 @@ Wynn ε to the partial-sum sequence per (q,ω) for fast convergence.
 **Returns**
 - `chi_partial[k+1, i_ω, q]` : partial sum Σₙ₌₀ᵏ sₙ(q,ω)
 - `chi_wynn[m, i_ω, q]`      : Wynn ε_{2m}(0) estimate (uses 2m+1 terms)
+
+**Momenta:** `q` is the label of a Bloch wave of momentum `+q` (0.3; `−q` up to 0.2).
+In 2D the anti-mirror layout reads the true `(q_x, q_y)`; the binary order transforms
+the linear index `n = ix + iy·2^Lx` (`get_spect_k`), not each axis.
 
 **Keyword arguments**
 - `mode`          : `:charge` (default) or `:magnetic`.
@@ -544,27 +557,30 @@ function get_rpa_susceptibility_wynn(H::TBHamiltonian, MPOV::MPO,
                                       krylov_cutoff::Union{Real,Nothing} = 1e-8,
                                       krylov_start::Symbol  = :random,
                                       krylov_residual_warn::Real = 0.1,
+                                      krylov_solver::Symbol = :gmres,
                                       verbose::Bool         = false)
+    _in_layout(H) || _require_binary_site_order(H, "get_rpa_susceptibility_wynn")
 
     mode ∈ (:charge, :magnetic) ||
         error("get_rpa_susceptibility_wynn: unknown mode=$mode. Choose :charge or :magnetic")
-    mode == :magnetic && H.spin_s === nothing &&
+    mode == :magnetic && !has_aux(H, :spin) &&
         error("get_rpa_susceptibility_wynn: mode=:magnetic requires a spinful H (call add_spin!(H) first)")
 
     bubble_kw = (; ϵF, P_method, GF_method, Ncheb, maxdim, cutoff,
                    purify_method, purify_maxdim, purify_maxiters, purify_tol,
                    η, krylov_nsweeps, krylov_maxdim, krylov_cutoff, krylov_start,
-                   krylov_residual_warn, verbose)
+                   krylov_residual_warn, krylov_solver, verbose)
 
     # For :magnetic, project spin sectors once before the ω loop
-    H_up = mode == :magnetic ? _project_spin_sector(H, 1) : nothing
-    H_dn = mode == :magnetic ? _project_spin_sector(H, 2) : nothing
+    H_up, H_dn = mode == :magnetic ? _split_spin_channels(H) : (nothing, nothing)
 
     nω     = length(ωlist)
     bubble = mode == :charge ? (ω -> get_bubble_mpo(H, H, ω; bubble_kw...)) :
                                (ω -> get_bubble_mpo(H_up, H_dn, ω; bubble_kw...))
+    # the q-readout: the per-axis transform in the anti-mirror layout (true 2D momenta)
+    spect = _in_layout(H) ? (T -> _layout_spect_k(mode == :magnetic ? H_up : H, T)) : get_spect_k
     return _rpa_wynn_series(bubble, ωlist, MPOV; K_max, maxdim_apply, cutoff_apply, verbose,
-                            label=(i, ω) -> "Wynn RPA (mode=$mode): ω $i/$nω  (ω = $ω)")
+                            label=(i, ω) -> "Wynn RPA (mode=$mode): ω $i/$nω  (ω = $ω)", spect)
 end
 
 # ============================================================
@@ -584,14 +600,13 @@ This corresponds to the Kubo S⁺S⁻ bubble
 
     Π₀^{+−}(ω) = ∑_k (f_{k↓} − f_{k↑}) / (ω − (ε_{k↓} − ε_{k↑}) + iη)
 
-Errors if `H.spin_s === nothing`.  All `get_bubble_mpo` keyword arguments
+Errors if `H` has no spin factor.  All `get_bubble_mpo` keyword arguments
 are accepted and forwarded.
 """
 function get_magnon_bubble(H::TBHamiltonian, ω::Real; kwargs...)
-    H.spin_s === nothing &&
+    !has_aux(H, :spin) &&
         error("get_magnon_bubble: H is not spinful — call add_spin!(H) first")
-    H_up = _project_spin_sector(H, 1)
-    H_dn = _project_spin_sector(H, 2)
+    H_up, H_dn = _split_spin_channels(H)               # register blocks in a site layout
     return get_bubble_mpo(H_up, H_dn, ω; kwargs...)
 end
 
@@ -624,10 +639,9 @@ function get_magnon_susceptibility(H::TBHamiltonian, MPOV::MPO, ω::Real;
                                    rpa_residual_warn::Real  = 1e-2,
                                    return_info::Bool        = false,
                                    kwargs...)
-    H.spin_s === nothing &&
+    !has_aux(H, :spin) &&
         error("get_magnon_susceptibility: H is not spinful — call add_spin!(H) first")
-    H_up = _project_spin_sector(H, 1)
-    H_dn = _project_spin_sector(H, 2)
+    H_up, H_dn = _split_spin_channels(H)               # register blocks in a site layout
     Π = get_bubble_mpo(H_up, H_dn, ω; kwargs...)
     # H.L counts position qubits only; H_up.sites also keeps any sublattice/layer index.
     finalsites = _rpa_pair_sites(H_up.sites)
@@ -661,14 +675,14 @@ function get_magnon_susceptibility_wynn(H::TBHamiltonian, MPOV::MPO,
                                          cutoff_apply::Real = 1e-8,
                                          verbose::Bool      = false,
                                          kwargs...)
-    H.spin_s === nothing &&
+    !has_aux(H, :spin) &&
         error("get_magnon_susceptibility_wynn: H is not spinful — call add_spin!(H) first")
 
-    H_up = _project_spin_sector(H, 1)
-    H_dn = _project_spin_sector(H, 2)
+    H_up, H_dn = _split_spin_channels(H)               # register blocks in a site layout
 
     nω = length(ωlist)
     return _rpa_wynn_series(ω -> get_bubble_mpo(H_up, H_dn, ω; verbose, kwargs...),
                             ωlist, MPOV; K_max, maxdim_apply, cutoff_apply, verbose,
-                            label=(i, ω) -> "Magnon Wynn RPA: ω $i/$nω  (ω = $ω)")
+                            label=(i, ω) -> "Magnon Wynn RPA: ω $i/$nω  (ω = $ω)",
+                            spect = _in_layout(H) ? (T -> _layout_spect_k(H_up, T)) : get_spect_k)
 end

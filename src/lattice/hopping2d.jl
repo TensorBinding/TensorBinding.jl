@@ -73,7 +73,8 @@ function intrachain_hopping(L_chain, num_site, sites;
     hop_fwd = apply(apply(K, brk), hopping)
     # (K·B·W)† = W†·B·K†: the break on the destination side of the backward hop.
     hop_bwd = apply(apply(dag(hopping), brk), Kd)
-    return +(t * hop_fwd, conj(t) * hop_bwd; cutoff=1e-8)
+    # exact, truncated once at the rule of the term sums (core/MPOTools.jl §7; 1e-8 up to 0.2)
+    return _sum_terms(t * hop_fwd, conj(t) * hop_bwd; cutoff = _sum_cutoff(Float64(num_site)))
 end
 
 
@@ -90,7 +91,7 @@ function interchain_hopping_square(L_chain, num_site, sites;
     Kd      = shift_adjoint_mpo(K)
     hop_fwd = apply(hopping, K)
     hop_bwd = apply(Kd, dag(hopping))
-    return t * hop_fwd + conj(t) * hop_bwd
+    return _sum_terms(t * hop_fwd, conj(t) * hop_bwd; cutoff = _sum_cutoff(Float64(num_site)))
 end
 
 
@@ -112,7 +113,7 @@ Hermitian pair of shift hoppings on a `2^Lx × 2^Ly` grid (row-major encoding),
 
     (hopping · K) · M  +  M · (K† · hopping†),    K = shift_mpo(sites, q; cyclic=false),
 
-summed at `cutoff=1e-12`, where the source mask `M` is given by `src_mask`:
+summed exactly and truncated at the rule of the term sums (`max(1e-12/D, 1e-26)`), where the source mask `M` is given by `src_mask`:
 
 - `:xplus` / `:xplain`: `_row_break_mpo(Lx, Ly, sites; which=src_mask)`, which zeroes
   the sources at the end / start of each row;
@@ -132,7 +133,7 @@ function masked_shift_hopping(Lx, Ly, sites, hopping::MPO, q::Integer;
     src = _source_mask_mpo(Lx, Ly, sites, src_mask, apply_kwargs)
     hop_fwd = apply(apply(hopping, K; apply_kwargs...), src; apply_kwargs...)
     hop_bwd = apply(src, apply(Kdag, dag(hopping); apply_kwargs...); apply_kwargs...)
-    return +(hop_fwd, hop_bwd; cutoff=1e-12)
+    return _sum_terms(hop_fwd, hop_bwd; cutoff = _sum_cutoff(2.0^length(sites)))   # MPOTools §7
 end
 
 # The source mask of masked_shift_hopping from its `src_mask` description.

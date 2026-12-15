@@ -10,6 +10,35 @@ using TensorBinding: get_Hamiltonian, KPM_Tn, get_density_from_Tn,
                      mcweeny_purify, get_ldos, get_bands, winding_marker,
                      add_spin!, add_interaction!, get_scf
 
+# TB_AUX_READS=throw: any read of the v0.2 auxiliary fields (H.spin_s, H.nambu_s, H.layer_s,
+# H.sublattice_s) made by the package's own source throws, so that a run of the suite shows
+# every internal read goes through the auxiliary register (core/Register.jl). Reads in the
+# tests themselves are allowed. A runtime switch, not read at load time.
+if get(ENV, "TB_AUX_READS", "") == "throw"
+    TensorBinding._AUX_FIELD_READS[] = :throw_internal
+    @info "TB_AUX_READS=throw: internal reads of the v0.2 auxiliary fields throw"
+end
+
+# TB_LAYOUT=binary|auto: the default layout of the builders for this run
+# (TensorBinding._DEFAULT_LAYOUT; unset: the package default, :auto since 0.3). The layout
+# tests below and the golden runners build their binary references at the binary default
+# whatever it says. The package default is recorded first and checked below.
+const PACKAGE_DEFAULT_LAYOUT = TensorBinding._DEFAULT_LAYOUT[]
+if haskey(ENV, "TB_LAYOUT")
+    let v = Symbol(ENV["TB_LAYOUT"])
+        v in (:binary, :auto) || error("TB_LAYOUT must be binary or auto, got $(ENV["TB_LAYOUT"])")
+        TensorBinding._DEFAULT_LAYOUT[] = v
+        @info "TB_LAYOUT=$v: the default layout of the builders"
+    end
+end
+
+# A file run at the binary default whatever TB_LAYOUT says: the layout tests, whose builds
+# without a `layout` keyword are the binary references they compare the layouts with, and the
+# regression tests written for the binary order (they read H.sites by position, pass
+# `position = :pre`, test the 1D constructions on a 2D register or the 0.1 aliases, or pin
+# exact log output). The layout tests check the same physics in the other layouts.
+_binary_include(f) = TensorBinding._with_default_layout(() -> include(f), :binary)
+
 @testset "TensorBinding.jl" begin
 
     # shared setup — built once, reused across testsets
@@ -106,6 +135,24 @@ include("exports.jl")
 
 include("fibonacci.jl")
 include("fibonacci_sampling.jl")
+
+# The anti-mirror bit order of 2D registers (position_spaces/BitOrder.jl).
+_binary_include("antimirror_layout.jl")
+_binary_include("layout_register.jl")
+_binary_include("layout_lattices.jl")
+_binary_include("layout_mutators.jl")
+_binary_include("layout_builders.jl")
+_binary_include("layout_default.jl")
+@testset "the builders' default layout is :auto (0.3)" begin
+    @test PACKAGE_DEFAULT_LAYOUT === :auto
+end
+_binary_include("layout_spectral.jl")
+_binary_include("layout_topology.jl")
+_binary_include("layout_bare_helpers.jl")
+_binary_include("layout_scf.jl")
+_binary_include("layout_nh.jl")
+_binary_include("layout_rpa.jl")
+_binary_include("layout_gpu.jl")
 include("metallic_mean.jl")
 include("kbonacci.jl")
 include("kpm_moment_columns.jl")
@@ -113,22 +160,24 @@ include("gpu_mps_ldos.jl")
 include("krylov_minres.jl")
 include("linsolve_residual.jl")
 include("correction_vector.jl")
+include("bugfix_cv_gpu.jl")
+include("correction_vector_gpu.jl")      # GPU twins of the correction vectors (0.3)
 include("rpa_column.jl")
 
 # Regression tests for the bugs found in the 2026-09 code audit
 # (docs/dev/REORGANISATION_TODO.md, "Bugs").
-include("bugfix_tbsystem.jl")
-include("bugfix_rpa.jl")
-include("bugfix_scfnh.jl")
+_binary_include("bugfix_tbsystem.jl")
+_binary_include("bugfix_rpa.jl")
+_binary_include("bugfix_scfnh.jl")
 include("bugfix_topology.jl")
 include("bugfix_gpu.jl")
 include("bugfix_pivots.jl")
 include("bugfix_truncate.jl")
-include("bugfix_rpamag.jl")
+_binary_include("bugfix_rpamag.jl")
 include("bugfix_haldanescale.jl")
-include("bugfix_layeredlx.jl")
+_binary_include("bugfix_layeredlx.jl")
 include("bugfix_tbsystem3.jl")
-include("bugfix_rpacheb2d.jl")
+_binary_include("bugfix_rpacheb2d.jl")
 include("bugfix_gpu3.jl")
 include("bugfix_tdvp.jl")
 include("bugfix_haldane_textbook.jl")
@@ -137,25 +186,50 @@ include("bugfix_kpm4.jl")
 include("bugfix_rpa4.jl")
 include("bugfix_rpa5.jl")
 include("bugfix_rpa6.jl")
-include("bugfix_aux4.jl")
+_binary_include("bugfix_aux4.jl")
 include("bugfix_scftopo4.jl")
-include("bugfix_aux5.jl")
+_binary_include("bugfix_aux5.jl")
 include("bugfix_exciton_nh4.jl")
-include("bugfix_lattice4.jl")
+_binary_include("bugfix_lattice4.jl")
 include("bugfix_density_cache.jl")
 include("bugfix_cache_safety.jl")
-include("bugfix_soc_boundary.jl")
-include("bugfix_bdg_hole_block.jl")
+_binary_include("bugfix_soc_boundary.jl")
+_binary_include("bugfix_linear_index_2d_warn.jl")
+_binary_include("bugfix_bdg_hole_block.jl")
 include("bugfix_build_K.jl")
-include("bugfix_qtci_profiles.jl")
-include("bugfix_large_L_cutoffs.jl")
-include("bugfix_onsite_aux.jl")
+_binary_include("bugfix_qtci_profiles.jl")
+_binary_include("bugfix_large_L_cutoffs.jl")
+include("bugfix_term_sum_elements.jl")      # the rule of the term sums (0.3)
+_binary_include("bugfix_onsite_aux.jl")
 include("bugfix_green_krylov_start.jl")
 include("bugfix_green_krylov_size.jl")
 include("bugfix_rpa_dyson_residual.jl")
+include("bugfix_hsk_points.jl")             # the high-symmetry points (0.3)
+include("bugfix_bands_momentum.jl")         # the momentum basis (0.3)
+include("bugfix_scf_readouts.jl")           # the SCF readouts at large sizes (0.3)
+include("bugfix_scf_loop_sums.jl")          # the SCF loops' sums and `product` at large sizes (0.3)
+include("bugfix_tjunction_exact.jl")        # the T-junction lattice's exact shifts (0.3)
+include("bugfix_kpm_shift.jl")              # the exact shift of the Chebyshev argument (0.3)
+include("bugfix_kpm_product.jl")            # the true-metric KPM product, opt-in (0.3)
+include("bugfix_purification_guess.jl")     # the exact initial guess of the purifications (0.3)
+include("bugfix_mcweeny_stop.jl")           # McWeeny stops at its truncation floor (0.3)
+include("bugfix_purification_product.jl")   # the opt-in product of the purifications (0.3)
+include("bugfix_lean_product.jl")           # the lean zip-up of the purifications (0.3)
+include("bugfix_marker_product.jl")         # the markers' projector takes `product` (0.3)
+include("bugfix_marker_operator_warning.jl")  # the marker operator path warns (0.3)
+include("bugfix_hermiticity_warning.jl")    # a non-Hermitian H warns at the purifications (0.3)
+include("bugfix_marker_columns.jl")          # Chern marker, evaluation = :columns (0.3)
+include("bugfix_layout_dense_warn_order.jl")   # the layout readers print no ITensors order warning (0.3)
+include("bugfix_tdvp_expand.jl")             # Krylov-enlarged TDVP, expand_basis (0.3)
+include("bugfix_thouless_pump_endpoint.jl")  # the pump reads U(k·dt) with P(k·dt) (0.3)
+include("bugfix_valley_marker_normalisation.jl")  # the valley marker is doubled (0.3)
+
+# The lattice builders as exact carry automata (src/lattice/automata.jl).
+_binary_include("automata.jl")
+_binary_include("bugfix_add_hopping_exact.jl")
 
 # The 0.1 names and keywords renamed in 0.2: deprecated aliases with a one-time warning.
-include("deprecations.jl")
+_binary_include("deprecations.jl")
 
 # The keyword TBHamiltonian constructor (the positional overloads are gone).
 include("tbhamiltonian_ctor.jl")

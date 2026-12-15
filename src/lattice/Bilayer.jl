@@ -8,7 +8,7 @@
 # Entry points: bilayer_hamiltonian, multilayer_hamiltonian, interlayer_mpo.
 #
 # Depends on: core/Utils.jl (shift_mpo, get_diagonal_mpo, fix_sites, postpend_op,
-# prepend_layer_projector, prepend_layer_hopping), core/MPOTools.jl (sum_mpos),
+# prepend_layer_projector, prepend_layer_hopping), core/MPOTools.jl (_sum_terms, _dsum),
 # core/TBSystem.jl (TBHamiltonian), lattice/geometry.jl
 # (honeycomb_sublattice_positions), lattice/sublattice.jl
 # (honeycomb_sublattice_hamiltonian) and lattice/Twisted.jl (monolayer_hamiltonian).
@@ -29,7 +29,7 @@
 # ============================================================
 
 """
-    _bernal_interlayer_mpo(L, sites; t_inter=1.0, cutoff=1e-8) -> MPO
+    _bernal_interlayer_mpo(L, sites; t_inter=1.0, cutoff=max(1e-12/2^L, 1e-26)) -> MPO
 
 Build the interlayer coupling MPO for Bernal (AB) stacking on a honeycomb
 lattice.  In the quantics site ordering, sublattice-A sites have 1-based odd
@@ -46,13 +46,11 @@ operators.  This is Hermitian for any t_inter.
 """
 function _bernal_interlayer_mpo(L::Int, sites;
                                  t_inter::Number = 1.0,
-                                 cutoff::Real    = 1e-8)
+                                 cutoff::Real    = _sum_cutoff(2.0^L))
     D_A = get_diagonal_mpo(L, sites, x -> Float64(isodd(Int(x))))
     K_u = shift_mpo(sites,  1; cyclic=true)
     K_d = shift_mpo(sites, -1; cyclic=true)
-    V   = +(t_inter * apply(K_u, D_A),
-            conj(t_inter) * apply(D_A, K_d); cutoff=cutoff)
-    ITensorMPS.truncate!(V; cutoff=cutoff)
+    V   = _sum_terms(t_inter * apply(K_u, D_A), conj(t_inter) * apply(D_A, K_d); cutoff)
     return V
 end
 
@@ -81,7 +79,9 @@ function _explicit_sublattice_monolayer(lattice::Symbol, Lx::Int, Ly::Int,
                                         maxdim::Int = 200)
     lattice === :honeycomb ||
         error("sublattice=true is currently implemented for :honeycomb multilayers only.")
-    H_mono = honeycomb_sublattice_hamiltonian(Lx, Ly, t; cutoff=cutoff, maxdim=maxdim)
+    # binary whatever the default layout: fix_sites below maps its sites by position
+    H_mono = honeycomb_sublattice_hamiltonian(Lx, Ly, t; cutoff=cutoff, maxdim=maxdim,
+                                              layout=:binary)
     fix_sites(H_mono.mpo, [pos_sites; sub_s])
     rs = honeycomb_sublattice_positions(Lx, Ly)
     geom = let m = rs
@@ -129,14 +129,15 @@ function _explicit_sublattice_interlayer_pair(lattice::Symbol, stacking::Symbol,
         error("Unknown stacking :$stacking.  Supported: :AA, :Bernal.")
     end
 
-    return +(prepend_layer_hopping(V_fwd, layer_s, l, k),
-             prepend_layer_hopping(V_bwd, layer_s, k, l); cutoff=cutoff)
+    # exact; the caller truncates the whole once (`cutoff` is accepted and unused)
+    return _dsum(prepend_layer_hopping(V_fwd, layer_s, l, k),
+                 prepend_layer_hopping(V_bwd, layer_s, k, l))
 end
 
 
 """
     interlayer_mpo(lattice, stacking, Lx, Ly, sites;
-                   t_inter=1.0, cutoff=1e-8) -> MPO
+                   t_inter=1.0, cutoff=nothing) -> MPO
 
 Build the position-space interlayer coupling MPO for the given `stacking`.
 The returned operator V already carries `t_inter`; the layered builders add
@@ -155,8 +156,9 @@ For general (non-commensurate) interlayer functions, pass a function
 function interlayer_mpo(lattice::Symbol, stacking::Symbol,
                         Lx::Int, Ly::Int, sites;
                         t_inter::Number = 1.0,
-                        cutoff::Real    = 1e-8)
+                        cutoff::Union{Nothing,Real} = nothing)
     L = Lx + Ly
+    cutoff = something(cutoff, _sum_cutoff(2.0^L))   # the rule of the term sums (MPOTools §7)
 
     if stacking === :AA
         return _aa_interlayer_mpo(sites; t_inter=t_inter)
@@ -181,7 +183,7 @@ end
 """
     bilayer_hamiltonian(lattice, Lx, Ly;
         stacking=:AA, t_intra=1.0, t_inter=0.3, sublattice=false,
-        cutoff=1e-8, maxdim=200) -> TBHamiltonian
+        cutoff=nothing, maxdim=200, layout=:auto) -> TBHamiltonian
 
 Build a bilayer tight-binding Hamiltonian as a `TBHamiltonian`.
 
@@ -202,6 +204,9 @@ Build a bilayer tight-binding Hamiltonian as a `TBHamiltonian`.
                  (`honeycomb_sublattice_hamiltonian`); `:honeycomb` only
 - `cutoff`     : MPO truncation cutoff
 - `maxdim`     : maximum bond dimension of the final MPO
+- `layout`     : the site layout of the result, `:auto` (the default since 0.3), `:binary`,
+                 `:antimirror` or `:chain`, converted with [`to_layout`](@ref) at `cutoff` and
+                 `maxdim`
 
 The assembled Hamiltonian is
 
@@ -210,11 +215,12 @@ The assembled Hamiltonian is
 where V is the exact interlayer MPO for the chosen stacking (Hermitian for :Bernal,
 `t_inter · Id` for :AA, so that a complex `t_inter` gives `conj(t_inter)` back).
 
-Returns a `TBHamiltonian` with `H.sites = [layer_s; pos_sites]`, the layer index in
-`H.layer_s` (`H.aux_side = :pre`), `H.Lx = Lx` and `H.scale = 0.0`, so the spectral
-bounds are estimated on first use; no geometry is set. With `sublattice=true`,
-`H.sites = [layer_s; pos_sites; sub_s]`, `H.sublattice_s = sub_s`, and `H.geometry`
-and `H.geometry_uc` follow `honeycomb_sublattice_positions`.
+Returns a `TBHamiltonian` with `H.Lx = Lx` and `H.scale = 0.0`, so the spectral bounds are
+estimated on first use; no geometry is set, except with `sublattice=true`, where `H.geometry`
+and `H.geometry_uc` follow `honeycomb_sublattice_positions`. In the binary layout
+`H.sites = [layer_s; pos_sites]`, the layer factor first (`aux_index(H, :layer)`,
+`H.aux_side = :pre`), and with `sublattice=true` `H.sites = [layer_s; pos_sites; sub_s]`,
+the sublattice factor last.
 """
 function bilayer_hamiltonian(
     lattice::Symbol, Lx::Int, Ly::Int;
@@ -222,10 +228,15 @@ function bilayer_hamiltonian(
     t_intra::Number  = 1.0,
     t_inter::Number  = 0.3,
     sublattice::Bool = false,
-    cutoff::Real     = 1e-8,
+    cutoff::Union{Nothing,Real} = nothing,
     maxdim::Int      = 200,
+    layout           = _default_layout(),
 )
+    _builder_layout_target(layout, "the layered lattice builder")   # fails before the build
     L = Lx + Ly
+    # the rule of the term sums on the stacked site space (core/MPOTools.jl §7), or a given
+    # cutoff (used as given; it also truncates the monolayer and the conversion to a layout)
+    cut = _term_cutoff(cutoff, (sublattice ? 4.0 : 2.0) * 2.0^L, "bilayer_hamiltonian"; keyword = "cutoff")
 
     if sublattice
         layer_s   = siteinds("Qubit", 1)[1]
@@ -235,20 +246,20 @@ function bilayer_hamiltonian(
 
         H_mono, geom, geom_uc =
             _explicit_sublattice_monolayer(lattice, Lx, Ly, pos_sites, sub_s;
-                                           t=t_intra, cutoff=cutoff, maxdim=maxdim)
-        H_intra = +(prepend_layer_projector(H_mono, layer_s, 1),
-                    prepend_layer_projector(H_mono, layer_s, 2); cutoff=cutoff)
+                                           t=t_intra, cutoff=cut, maxdim=maxdim)
+        H_intra = _dsum(prepend_layer_projector(H_mono, layer_s, 1),
+                        prepend_layer_projector(H_mono, layer_s, 2))
 
         H_inter = _explicit_sublattice_interlayer_pair(lattice, stacking,
                                                        pos_sites, sub_s, layer_s,
                                                        1, 2;
                                                        t_inter=t_inter,
-                                                       cutoff=cutoff)
+                                                       cutoff=cut)
 
-        H_total = +(H_intra, H_inter; cutoff=cutoff)
-        ITensorMPS.truncate!(H_total; maxdim=maxdim, cutoff=cutoff)
-        return TBHamiltonian(; L, N=2^L, sites=ext_sites, mpo=H_total, geometry=geom,
-                             geometry_uc=geom_uc, layer_s, sublattice_s=sub_s, Lx)
+        H_total = _sum_terms(H_intra, H_inter; cutoff = cut, maxdim)
+        H = TBHamiltonian(; L, N=2^L, sites=ext_sites, mpo=H_total, geometry=geom,
+                          geometry_uc=geom_uc, layer_s, sublattice_s=sub_s, Lx)
+        return _builder_layout(H, layout, "the layered lattice builder"; cutoff = cut, maxdim)
     end
 
     # Layer encoded as a Qubit site (dim=2) so the full ext_sites vector
@@ -259,21 +270,21 @@ function bilayer_hamiltonian(
 
     # Intralayer: P₁ ⊗ H_mono + P₂ ⊗ H_mono
     H_mono  = monolayer_hamiltonian(lattice, Lx, Ly, pos_sites;
-                                    t=t_intra, cutoff=cutoff)
-    H_intra = +(prepend_layer_projector(H_mono, layer_s, 1),
-                prepend_layer_projector(H_mono, layer_s, 2); cutoff=cutoff)
+                                    t=t_intra, cutoff=cut)
+    H_intra = _dsum(prepend_layer_projector(H_mono, layer_s, 1),
+                    prepend_layer_projector(H_mono, layer_s, 2))
 
     # Interlayer: |1⟩⟨2| ⊗ V + |2⟩⟨1| ⊗ V†  (V built exactly, no TCI)
     V = interlayer_mpo(lattice, stacking, Lx, Ly, pos_sites;
-                       t_inter=t_inter, cutoff=cutoff)
+                       t_inter=t_inter, cutoff=cut)
     V_dag   = _interlayer_adjoint(V, stacking, t_inter, pos_sites)
-    H_inter = +(prepend_layer_hopping(V,     layer_s, 1, 2),
-                prepend_layer_hopping(V_dag, layer_s, 2, 1); cutoff=cutoff)
+    H_inter = _dsum(prepend_layer_hopping(V,     layer_s, 1, 2),
+                    prepend_layer_hopping(V_dag, layer_s, 2, 1))
 
-    H_total = +(H_intra, H_inter; cutoff=cutoff)
-    ITensorMPS.truncate!(H_total; maxdim=maxdim, cutoff=cutoff)
+    H_total = _sum_terms(H_intra, H_inter; cutoff = cut, maxdim)
     # scale left at 0.0 → lazy DMRG estimation on first KPM_Tn call
-    return TBHamiltonian(; L, N=2^L, sites=ext_sites, mpo=H_total, layer_s, Lx)
+    H = TBHamiltonian(; L, N=2^L, sites=ext_sites, mpo=H_total, layer_s, Lx)
+    return _builder_layout(H, layout, "the layered lattice builder"; cutoff = cut, maxdim)
 end
 
 
@@ -284,7 +295,7 @@ end
 """
     multilayer_hamiltonian(lattice, Lx, Ly, n_layers;
         stacking=:AA, t_intra=1.0, t_inter=0.3, sublattice=false,
-        cutoff=1e-8, maxdim=200) -> TBHamiltonian
+        cutoff=nothing, maxdim=200, layout=:auto) -> TBHamiltonian
 
 Generalisation of `bilayer_hamiltonian` to `n_layers` layers.
 The same `stacking` and `t_inter` are used for every adjacent pair.
@@ -299,11 +310,16 @@ function multilayer_hamiltonian(
     t_intra::Number  = 1.0,
     t_inter::Number  = 0.3,
     sublattice::Bool = false,
-    cutoff::Real     = 1e-8,
+    cutoff::Union{Nothing,Real} = nothing,
     maxdim::Int      = 200,
+    layout           = _default_layout(),
 )
+    _builder_layout_target(layout, "the layered lattice builder")   # fails before the build
     n_layers ≥ 2 || error("Need at least 2 layers; got $n_layers.")
     L = Lx + Ly
+    # the rule of the term sums on the stacked site space (core/MPOTools.jl §7), or a given
+    # cutoff (used as given; it also truncates the monolayer and the conversion to a layout)
+    cut = _term_cutoff(cutoff, (sublattice ? 2.0 : 1.0) * n_layers * 2.0^L, "multilayer_hamiltonian"; keyword = "cutoff")
 
     if sublattice
         layer_s   = Index(n_layers, "Layer")
@@ -313,21 +329,20 @@ function multilayer_hamiltonian(
 
         H_mono, geom, geom_uc =
             _explicit_sublattice_monolayer(lattice, Lx, Ly, pos_sites, sub_s;
-                                           t=t_intra, cutoff=cutoff, maxdim=maxdim)
-        H_intra = sum_mpos((prepend_layer_projector(H_mono, layer_s, k) for k in 1:n_layers);
-                           cutoff=cutoff)
+                                           t=t_intra, cutoff=cut, maxdim=maxdim)
+        H_intra = _dsum((prepend_layer_projector(H_mono, layer_s, k) for k in 1:n_layers)...)
 
-        H_inter = sum_mpos((_explicit_sublattice_interlayer_pair(lattice, stacking,
+        H_inter = _dsum((_explicit_sublattice_interlayer_pair(lattice, stacking,
                                                                  pos_sites, sub_s, layer_s,
                                                                  k, k + 1;
                                                                  t_inter=t_inter,
-                                                                 cutoff=cutoff)
-                            for k in 1:(n_layers - 1)); cutoff=cutoff)
+                                                                 cutoff=cut)
+                            for k in 1:(n_layers - 1))...)
 
-        H_total = +(H_intra, H_inter; cutoff=cutoff)
-        ITensorMPS.truncate!(H_total; maxdim=maxdim, cutoff=cutoff)
-        return TBHamiltonian(; L, N=2^L, sites=ext_sites, mpo=H_total, geometry=geom,
-                             geometry_uc=geom_uc, layer_s, sublattice_s=sub_s, Lx)
+        H_total = _sum_terms(H_intra, H_inter; cutoff = cut, maxdim)
+        H = TBHamiltonian(; L, N=2^L, sites=ext_sites, mpo=H_total, geometry=geom,
+                          geometry_uc=geom_uc, layer_s, sublattice_s=sub_s, Lx)
+        return _builder_layout(H, layout, "the layered lattice builder"; cutoff = cut, maxdim)
     end
 
     layer_s   = Index(n_layers, "Layer")
@@ -336,20 +351,19 @@ function multilayer_hamiltonian(
 
     # Intralayer
     H_mono  = monolayer_hamiltonian(lattice, Lx, Ly, pos_sites;
-                                    t=t_intra, cutoff=cutoff)
-    H_intra = sum_mpos((prepend_layer_projector(H_mono, layer_s, k) for k in 1:n_layers);
-                       cutoff=cutoff)
+                                    t=t_intra, cutoff=cut)
+    H_intra = _dsum((prepend_layer_projector(H_mono, layer_s, k) for k in 1:n_layers)...)
 
     # Interlayer: only adjacent layers k ↔ k+1
     V = interlayer_mpo(lattice, stacking, Lx, Ly, pos_sites;
-                       t_inter=t_inter, cutoff=cutoff)
+                       t_inter=t_inter, cutoff=cut)
     V_dag = _interlayer_adjoint(V, stacking, t_inter, pos_sites)
-    H_inter = sum_mpos((+(prepend_layer_hopping(V,     layer_s, k,   k+1),
-                          prepend_layer_hopping(V_dag, layer_s, k+1, k  ); cutoff=cutoff)
-                        for k in 1:(n_layers - 1)); cutoff=cutoff)
+    H_inter = _dsum((_dsum(prepend_layer_hopping(V,     layer_s, k,   k+1),
+                          prepend_layer_hopping(V_dag, layer_s, k+1, k  ))
+                        for k in 1:(n_layers - 1))...)
 
-    H_total = +(H_intra, H_inter; cutoff=cutoff)
-    ITensorMPS.truncate!(H_total; maxdim=maxdim, cutoff=cutoff)
+    H_total = _sum_terms(H_intra, H_inter; cutoff = cut, maxdim)
     # scale left at 0.0 → lazy DMRG estimation on first KPM_Tn call
-    return TBHamiltonian(; L, N=2^L, sites=ext_sites, mpo=H_total, layer_s, Lx)
+    H = TBHamiltonian(; L, N=2^L, sites=ext_sites, mpo=H_total, layer_s, Lx)
+    return _builder_layout(H, layout, "the layered lattice builder"; cutoff = cut, maxdim)
 end

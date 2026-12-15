@@ -209,12 +209,12 @@ end
 
 function _nh_random_probes_gpu_seed(sites::Vector{<:Index}, block_s::Index,
                                     ket_block::Int, bra_block::Int, rng,
-                                    dtype::Type{<:Complex}=ComplexF64)
+                                    dtype::Type{<:Complex}=ComplexF64; draw_order = sites)
     # The local states come from `rng` (real parts, then imaginary parts); the
     # probes are the CPU _nh_product_probe (physics/nh/kpm.jl) in `dtype`, uploaded.
     pos_rand = Dict(s => normalize(dtype.(randn(rng, Float64, dim(s)) .+
                                            1im .* randn(rng, Float64, dim(s))))
-                    for s in sites if s != block_s)
+                    for s in draw_order if s != block_s)
     return _to_gpu(_nh_product_probe(sites, block_s, pos_rand, ket_block, dtype), dtype),
            _to_gpu(_nh_product_probe(sites, block_s, pos_rand, bra_block, dtype), dtype)
 end
@@ -253,7 +253,8 @@ function _nh_stochastic_online_gpu(NH::NonHermitianHamiltonian, n::Int;
     for ir in 1:n_random
         ket_probe, bra_probe = _nh_random_probes_gpu_seed(Hh.sites, NH.block_s,
                                                           source_col, block_row, rng,
-                                                          dtype)
+                                                          dtype;
+                                                          draw_order = _nh_draw_order(Hh, NH.block_s))
         # |t_k⟩ from chebyshev_foreach (one-based k = n + 1); |p_k⟩ follows each
         # |t_k⟩, in this function's own form of the step: the A product first, the
         # S product only at even k, no subtraction at k = 3 (P_0 = 0).

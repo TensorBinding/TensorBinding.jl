@@ -2,7 +2,6 @@
 #SBATCH -J APSOS-bands-gpu
 #SBATCH -o logs/bands_gpu_%j.out
 #SBATCH -e logs/bands_gpu_%j.err
-#SBATCH --partition=gpu-h200-141g-short,gpu-h200-18g-ia,gpu-h200-141g-ellis,gpu-h200-35g-ia-ellis,gpu-h200-35g-ia
 #SBATCH --gres=gpu:1
 #SBATCH --mem=30G
 #SBATCH --time=08:00:00
@@ -34,11 +33,8 @@ OUTDIR="outputs_bands_gpu"
 SCRIPT_DIR="${SLURM_SUBMIT_DIR:-$(pwd)}"
 
 # ── environment ───────────────────────────────────────────────────────────────
-module load triton/2024.1-gcc
-module load cuda/12.2.1
-module load julia/1.10.3
-
-export JULIA_DEPOT_PATH=/scratch/work/moustaa1/julia_depot
+# Load CUDA and Julia as your cluster provides them (module load ...), and choose a GPU
+# partition (#SBATCH --partition=...) if the default one has no GPUs.
 export JULIA_NUM_THREADS=1      # GPU jobs: single Julia thread is sufficient
 export CUDA_VISIBLE_DEVICES=0
 

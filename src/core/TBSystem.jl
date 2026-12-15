@@ -71,12 +71,20 @@ Fields
                (`add_superconductivity!` then sets a bound scale again).
 - `center`   : spectral centre; `0.0` for particle-hole symmetric Hamiltonians.
 
-**Auxiliary DOF indices** (`nothing` until the corresponding `add_*!` is called)
-- `spin_s`       : dim-2 spin index (prepended by `add_spin!`)
-- `nambu_s`      : dim-2 Nambu index (prepended by `add_superconductivity!`)
-- `layer_s`      : dim-k layer index (set by bilayer/multilayer constructors)
-- `sublattice_s` : dim-k sublattice index (set by kagomé/Lieb/honeycomb/dice constructors)
+**Auxiliary factors** (none until the corresponding `add_*!` is called)
+- `aux`          : the `AuxRegister` of the auxiliary factors: Nambu (`add_superconductivity!`),
+                   spin (`add_spin!`), layer (bilayer/multilayer constructors), sublattice
+                   (kagomé/Lieb/honeycomb/dice constructors), each on a site of its own or
+                   in a slot of one fused site. Query it with `has_aux(H, :spin)` and
+                   `aux_dim(H, :spin)`, and `aux_index(H, :spin)` for the `Index` of a
+                   factor's own site. The v0.2 fields `spin_s`, `nambu_s`, `layer_s` and
+                   `sublattice_s` remain as deprecated properties (a warning once per
+                   field) with the value of `aux_index` (an error for a fused factor).
 - `aux_side`     : `:pre` or `:post` — position of the outermost aux index in `sites`
+
+**Site layout**
+- `layout`       : the order of the sites (`site_layout(H)`): `BinaryLayout()`, the order of
+                   v0.2, unless the Hamiltonian was built or converted in another one
 
 **Lazy caches** (emptied by the `add_*!` mutators through `_invalidate_cache!`, and when
 `mpo`, `sites`, `position_space`, or a different `scale` or `center` is assigned; editing
@@ -106,11 +114,8 @@ mutable struct TBHamiltonian
     geometry_uc :: Union{Nothing, Function}   # i -> Bravais pos; same for all sublattice atoms in a UC
     scale    :: Float64    # energy half-bandwidth; 0.0 = not yet determined (triggers lazy DMRG)
     center   :: Float64    # spectral center; 0.0 for symmetric spectra
-    # ---- auxiliary indices (nothing until add_spin!/add_superconductivity!) ----
-    spin_s        :: Union{Nothing, Index}
-    nambu_s       :: Union{Nothing, Index}
-    layer_s       :: Union{Nothing, Index}    # set by bilayer/multilayer constructors
-    sublattice_s  :: Union{Nothing, Index}    # set by the multi-atom lattice constructors
+    # ---- auxiliary factors (none until add_spin!/add_superconductivity!/a lattice builder) ----
+    aux      :: AuxRegister                   # replaces the v0.2 fields spin_s … sublattice_s
     aux_side :: Symbol                        # :pre (aux at front) or :post (aux at back)
     # ---- lazy caches (see "Lazy caches" above) ----
     _tn_cache      :: Union{Nothing, Vector{MPO}}   # MPO Chebyshev list (mode=:mpo)
@@ -122,20 +127,27 @@ mutable struct TBHamiltonian
     fock_mpo        :: Union{Nothing, MPO}
     Lx             :: Union{Nothing, Int}           # x-qubit count for 2D (Ly = L - Lx); nothing for 1D
     position_space :: AbstractPositionSpace
+    layout         :: AbstractSiteLayout            # the site order (core/Register.jl)
 end
 
 """
     TBHamiltonian(; L, N, sites, mpo, geometry=nothing, geometry_uc=nothing,
                   scale=0.0, center=0.0, spin_s=nothing, nambu_s=nothing,
-                  layer_s=nothing, sublattice_s=nothing, aux_side=:pre, Lx=nothing,
-                  position_space=BinaryPositionSpace(), interaction_mpo=nothing,
-                  fock_mpo=nothing) -> TBHamiltonian
+                  layer_s=nothing, sublattice_s=nothing, aux=nothing, aux_side=:pre,
+                  Lx=nothing, position_space=BinaryPositionSpace(),
+                  interaction_mpo=nothing, fock_mpo=nothing,
+                  layout=BinaryLayout()) -> TBHamiltonian
 
 Build a `TBHamiltonian` from its fields, by name. `L`, `N`, `sites` and `mpo` are
 required. Every other field defaults to "not set": no geometry, `scale = 0.0` (the KPM
-scale is then estimated by DMRG on first use), no auxiliary index, `aux_side = :pre`, no
-`Lx` (1D), the binary position space and no stored interaction. The lazy caches start
-empty. Values are converted to the field types, so `scale = 3` stores `3.0`.
+scale is then estimated by DMRG on first use), no auxiliary factor, `aux_side = :pre`, no
+`Lx` (1D), the binary position space, no stored interaction and the binary site layout.
+The lazy caches start empty. Values are converted to the field types, so `scale = 3`
+stores `3.0`.
+
+The auxiliary factors are given either as an `AuxRegister` (`aux`) or, as in v0.2, by the
+`Index` of each factor's own site (`spin_s`, `nambu_s`, `layer_s`, `sublattice_s`), which
+are registered as given; the two forms add up, a keyword index replacing that factor.
 
 The builders behind `get_Hamiltonian`, `lattice/` and `position_spaces/` construct their
 Hamiltonians this way. To change some fields of an existing Hamiltonian, use the copy
@@ -148,23 +160,32 @@ H = TBHamiltonian(; L=3, N=8, sites=s, mpo=kinetic_1d_nn(3, s), scale=2.5)
 """
 function TBHamiltonian(; L, N, sites, mpo, geometry=nothing, geometry_uc=nothing,
                        scale=0.0, center=0.0, spin_s=nothing, nambu_s=nothing,
-                       layer_s=nothing, sublattice_s=nothing, aux_side=:pre, Lx=nothing,
-                       position_space=BinaryPositionSpace(), interaction_mpo=nothing,
-                       fock_mpo=nothing)
+                       layer_s=nothing, sublattice_s=nothing, aux=nothing, aux_side=:pre,
+                       Lx=nothing, position_space=BinaryPositionSpace(),
+                       interaction_mpo=nothing, fock_mpo=nothing,
+                       layout=BinaryLayout())
+    reg = something(aux, AuxRegister())
+    for (f, s) in ((:spin, spin_s), (:nambu, nambu_s), (:layer, layer_s),
+                   (:sublattice, sublattice_s))
+        s === nothing || (reg = _reg_set_own(reg, f, s))
+    end
+    _check_site_tags(sites, layout, position_space)
     return TBHamiltonian(L, N, sites, mpo, geometry, geometry_uc, scale, center,
-                         spin_s, nambu_s, layer_s, sublattice_s, aux_side,
+                         reg, aux_side,
                          nothing, nothing, 0, nothing,    # empty lazy caches
-                         interaction_mpo, fock_mpo, Lx, position_space)
+                         interaction_mpo, fock_mpo, Lx, position_space, layout)
 end
 
 """
     TBHamiltonian(H::TBHamiltonian; field=value, ...) -> TBHamiltonian
 
 Copy `H` field by field, replacing the fields named as keywords. Every other field,
-including `Lx`, `interaction_mpo`, `fock_mpo` and `position_space`, keeps the value
-from `H`; MPOs and index vectors are shared, not deep-copied. The lazy caches
+including `Lx`, `interaction_mpo`, `fock_mpo`, `position_space` and `layout`, keeps the
+value from `H`; MPOs and index vectors are shared, not deep-copied. The lazy caches
 (`_tn_cache`, `_tn_mps_cache`, `_tn_Ncheb`, `_density_cache`) start empty unless
-passed explicitly, since a copy usually carries a different operator.
+passed explicitly, since a copy usually carries a different operator. The v0.2 names
+`spin_s`, `nambu_s`, `layer_s` and `sublattice_s` set (or, with `nothing`, remove) the own
+site of that factor in the register, after `aux` if both are given.
 
 ```julia
 Hbdg = TBHamiltonian(H; sites=[nambu_s; spin_s; H.sites], mpo=bdg_mpo,
@@ -174,7 +195,16 @@ Hbdg = TBHamiltonian(H; sites=[nambu_s; spin_s; H.sites], mpo=bdg_mpo,
 function TBHamiltonian(H::TBHamiltonian; kwargs...)
     names = fieldnames(TBHamiltonian)
     for k in keys(kwargs)
-        k in names || throw(ArgumentError("TBHamiltonian has no field `$k`"))
+        (k in names || _is_aux_field(k)) ||
+            throw(ArgumentError("TBHamiltonian has no field `$k`"))
+    end
+    # New sites under a non-binary layout: the layout and the register describe the old ones,
+    # so the caller must say what the new sites are.
+    if haskey(kwargs, :sites) && !_binary_order_layout(getfield(H, :layout)) &&
+       !haskey(kwargs, :layout) && !haskey(kwargs, :aux)
+        throw(ArgumentError("TBHamiltonian(H; sites=…) on a Hamiltonian in the " *
+                            "$(_layout_name(getfield(H, :layout))) layout: pass `aux` (the " *
+                            "register of the new sites) or `layout` as well"))
     end
     empty_caches = (_tn_cache=nothing, _tn_mps_cache=nothing, _tn_Ncheb=0,
                     _density_cache=nothing)
@@ -182,8 +212,151 @@ function TBHamiltonian(H::TBHamiltonian; kwargs...)
         haskey(kwargs, f)       ? kwargs[f] :
         haskey(empty_caches, f) ? empty_caches[f] : getfield(H, f)
     end
+    reg = vals[findfirst(==(:aux), names)]
+    for (k, f) in pairs(_AUX_FACTOR_OF_FIELD)
+        haskey(kwargs, k) && (reg = _reg_set_own(reg, f, kwargs[k]))
+    end
+    vals = map((f, v) -> f === :aux ? reg : v, names, vals)
+    field(f) = vals[findfirst(==(f), names)]
+    _check_site_tags(field(:sites), field(:layout), field(:position_space))
     return TBHamiltonian(vals...)
 end
+
+# The sites of a Hamiltonian in the anti-mirror layout carry the layout tag (core/Utils.jl):
+# under the binary or chain layout they would be read as label bits, so a Hamiltonian is
+# not built on them there (a position space that reorders its sites keeps its own
+# sites).
+function _check_site_tags(sites, layout, position_space)
+    (_binary_order_layout(layout) && !_reorders_sites(position_space)) || return nothing
+    any(s -> s isa Index && _is_layout_site(s), sites) &&
+        throw(ArgumentError("a Hamiltonian in the binary (or chain) order cannot be built on " *
+                            "sites that carry the layout tag (the sites of a Hamiltonian in " *
+                            "the anti-mirror layout): use position_sites(H), the binary " *
+                            "frame, or to_layout(H, :binary)"))
+    return nothing
+end
+
+# ------------------------------------------------------------
+# The auxiliary register and the site layout of a Hamiltonian
+# ------------------------------------------------------------
+
+"""
+    has_aux(H, factor) -> Bool
+
+Whether `H` carries the auxiliary factor `factor` (`:nambu`, `:spin`, `:layer` or
+`:sublattice`), on a site of its own or fused with others. Replaces the v0.2 idiom
+`H.spin_s !== nothing`, which cannot see a fused factor.
+"""
+has_aux(H::TBHamiltonian, f::Symbol) = _reg_has(getfield(H, :aux), f)
+
+"""
+    aux_dim(H, factor) -> Int
+
+The dimension of the auxiliary factor `factor` of `H` (2 for spin and Nambu, the number
+of layers or sublattices). Replaces `dim(H.spin_s)`, which needs the factor's own `Index`.
+An error when `H` does not carry the factor.
+"""
+aux_dim(H::TBHamiltonian, f::Symbol) = _reg_dim(getfield(H, :aux), f)
+
+"""
+    site_layout(H) -> AbstractSiteLayout
+
+The site layout of `H`: `BinaryLayout()` for the order of v0.2.
+"""
+site_layout(H::TBHamiltonian) = getfield(H, :layout)
+
+# A layout other than the binary and chain ones: the model mutators then take the layout
+# versions of core/LayoutMutators.jl (the v0.2 code reads labels off the binary order).
+_in_layout(H::TBHamiltonian) = !_binary_order_layout(getfield(H, :layout))
+
+# The own site (Index) of factor f, or nothing when H does not carry it: the internal
+# replacement of the v0.2 field reads, with their semantics. A fused factor has no Index of
+# its own, so asking for one is an error, never a silent `nothing`.
+function _aux_index(H::TBHamiltonian, f::Symbol)
+    reg = getfield(H, :aux)
+    s = _reg_own(reg, f)
+    s === nothing && _reg_slot(reg, f) !== nothing && _fused_factor_error(H, f)
+    return s
+end
+
+"""
+    aux_index(H, factor) -> Union{Index, Nothing}
+
+The site (`Index`) of the auxiliary `factor` of `H` (`:nambu`, `:spin`, `:layer` or
+`:sublattice`), or `nothing` when `H` does not carry it: what the v0.2 fields `H.nambu_s`,
+`H.spin_s`, `H.layer_s` and `H.sublattice_s` returned, which are deprecated in its favour.
+It works in every layout where the factor has a site of its own (the binary and chain
+layouts, and the anti-mirror layout, whose factors sit on separate sites at the centre by
+default). A factor fused with others into one site (a layout built with `fuse = true`) has
+no `Index` of its own: asking for one is an error that names the replacements ([`has_aux`](@ref),
+[`aux_dim`](@ref), the register primitives).
+"""
+function aux_index(H::TBHamiltonian, factor::Symbol)
+    factor in (:nambu, :spin, :layer, :sublattice) ||
+        throw(ArgumentError("aux_index: unknown factor :$factor (use :nambu, :spin, :layer or :sublattice)"))
+    return _aux_index(H, factor)
+end
+
+@noinline function _fused_factor_error(H::TBHamiltonian, f::Symbol)
+    reg = getfield(H, :aux)
+    others = [":" * string(g) for g in _reg_fused_factors(reg) if g !== f]
+    throw(ArgumentError("the :$f factor of this Hamiltonian is fused with " *
+                        "$(join(others, ", ")) into one site (layout " *
+                        "$(_layout_name(getfield(H, :layout)))) and has no Index of its own " *
+                        "(the v0.2 field `$(_AUX_FIELD[f])`). Use has_aux(H, :$f) and " *
+                        "aux_dim(H, :$f), the register primitives (aux_block, aux_trace, " *
+                        "aux_embed, aux_operator, aux_state, layout_diagonal), or " *
+                        "to_layout(H, :binary) for the separate sites of v0.2."))
+end
+
+# Replace the own site of factor f (an Index or nothing): the internal replacement of the
+# v0.2 field assignments `H.spin_s = s`.
+function _set_aux_index!(H::TBHamiltonian, f::Symbol, s)
+    setfield!(H, :aux, _reg_set_own(getfield(H, :aux), f, s))
+    return H
+end
+
+# The layout and the fused factors, for messages and show: "anti-mirror, fused nambu×spin".
+function _layout_label(H::TBHamiltonian)
+    reg = getfield(H, :aux)
+    name = _layout_name(getfield(H, :layout))
+    reg.fused === nothing && return name
+    return name * ", fused " * join(string.(_reg_fused_factors(reg)), "×")
+end
+
+# The v0.2 fields spin_s, nambu_s, layer_s, sublattice_s, emulated on the register. The
+# switch _AUX_FIELD_READS (core/Register.jl) decides what a read does besides.
+@inline function Base.getproperty(H::TBHamiltonian, name::Symbol)
+    _is_aux_field(name) && return _aux_field_read(H, name)
+    return getfield(H, name)
+end
+
+@noinline function _aux_field_read(H::TBHamiltonian, name::Symbol)
+    mode = _AUX_FIELD_READS[]
+    mode === :allow || _aux_field_access(name, mode)
+    return _aux_index(H, _AUX_FACTOR_OF_FIELD[name])
+end
+
+# (`write` is positional: a keyword would add a frame, the keyword body `#_aux_field_access#…`,
+# that _check_internal_aux_read does not know as read machinery.)
+function _aux_field_access(name::Symbol, mode::Symbol, write::Bool = false)
+    if mode === :throw_internal
+        _check_internal_aux_read(name)
+    elseif mode === :warn && write
+        _depwarn_once("`H.$name = s` is deprecated: build a copy with " *
+                      "TBHamiltonian(H; $name = s), or add the factor with its add_*! " *
+                      "function", Symbol(name, :_write))
+    elseif mode === :warn
+        f = _AUX_FACTOR_OF_FIELD[name]
+        _depwarn_once("`H.$name` is deprecated: use aux_index(H, :$f) for its Index, " *
+                      "has_aux(H, :$f) and aux_dim(H, :$f), or the register primitives " *
+                      "for an operator on the factor", name)
+    end
+    return nothing
+end
+
+Base.propertynames(H::TBHamiltonian, private::Bool = false) =
+    (fieldnames(TBHamiltonian)..., :spin_s, :nambu_s, :layer_s, :sublattice_s)
 
 # ============================================================
 # 3. Position-space interface
@@ -222,6 +395,9 @@ function physical_site_state(::BinaryPositionSpace, H::TBHamiltonian, x::Integer
     1 <= x <= H.N || throw(BoundsError(1:H.N, x))
     length(H.sites) == H.L ||
         error("physical_site_state currently requires a position-only TBHamiltonian.")
+    # another site layout: the label's bits sit elsewhere on the chain (the probes of the
+    # LDOS, the online LDOS and the stochastic DOS are built here)
+    _binary_order_layout(getfield(H, :layout)) || return layout_state(H, x - 1)
     return binary_to_MPS(x - 1, H.L, H.sites)
 end
 
@@ -263,7 +439,53 @@ end
 _is_binary_position_space(H::TBHamiltonian) = H.position_space isa BinaryPositionSpace
 
 function _require_binary_position_space(H::TBHamiltonian, api::AbstractString)
+    _is_binary_position_space(H) && _binary_order_layout(H.layout) && return nothing
+    _binary_order_layout(H.layout) || _layout_order_error(H, api)
+    _reorders_sites(H.position_space) &&
+        throw(ArgumentError("$api is not supported for $(nameof(typeof(H.position_space))), " *
+                            "whose sites are permuted; bring the Hamiltonian back with " *
+                            "from_antimirror, or use the layout tools of " *
+                            "position_spaces/BitOrder.jl."))
+    throw(ArgumentError("$api is not yet supported for $(typeof(H.position_space)); " *
+                        "the first projected-space release supports CPU KPM DOS/LDOS only."))
+end
+
+# Position spaces that keep every cell but permute the sites (position_spaces/BitOrder.jl)
+# pass the projected-space paths above, but not the code that reads cell labels off the
+# binary site order (label-based builders, probes with auxiliary values, block readouts,
+# QFT, mean-field loops). Those call _require_binary_site_order, which only such spaces trip.
+_reorders_sites(::AbstractPositionSpace) = false
+
+# The guard predicate: the sites are in the binary order (position bits most significant
+# first, auxiliary sites at the ends), so labels can be read off it. Both guards test it: a
+# position space that permutes the sites fails it, and so does a site layout other than
+# the binary and chain ones.
+_is_binary_order(H::TBHamiltonian) =
+    !_reorders_sites(H.position_space) && _binary_order_layout(H.layout)
+
+function _require_binary_site_order(H::TBHamiltonian, api::AbstractString)
+    _is_binary_order(H) && return nothing
+    _binary_order_layout(H.layout) || _layout_order_error(H, api)
+    throw(ArgumentError("$api reads cell labels off the binary site order, which " *
+                        "$(nameof(typeof(H.position_space))) permutes; bring the operator " *
+                        "back with from_antimirror, or use the layout tools of " *
+                        "position_spaces/BitOrder.jl."))
+end
+
+@noinline function _layout_order_error(H::TBHamiltonian, api::AbstractString)
+    throw(ArgumentError("$api reads cell labels off the binary site order, and this " *
+                        "Hamiltonian is in the $(_layout_name(H.layout)) layout; bring it " *
+                        "back with to_layout(H, :binary), or use the layout tools " *
+                        "(layout_state, layout_element, layout_diagonal)."))
+end
+
+# APIs that need every cell of the register but not its site order (the purifications on
+# MPO(H.sites, "Id")): the binary space and the spaces that only permute the sites pass,
+# in any site layout.
+function _require_all_cells(H::TBHamiltonian, api::AbstractString)
+    _reorders_sites(H.position_space) && return nothing
     _is_binary_position_space(H) && return nothing
+    # a projected space, in any layout: the message of _require_binary_position_space
     throw(ArgumentError("$api is not yet supported for $(typeof(H.position_space)); " *
                         "the first projected-space release supports CPU KPM DOS/LDOS only."))
 end
@@ -306,12 +528,23 @@ end
 # place is not seen. Up to v0.1.1 an assignment kept every cache, so later calls answered
 # for the old operator or window.
 function Base.setproperty!(H::TBHamiltonian, name::Symbol, x)
+    _is_aux_field(name) && return _aux_field_write(H, name, x)
     v = convert(fieldtype(TBHamiltonian, name), x)
     if name === :mpo || name === :sites || name === :position_space ||
        ((name === :scale || name === :center) && !isequal(getfield(H, name), v))
         _drop_caches!(H)
     end
     return setfield!(H, name, v)
+end
+
+# `H.spin_s = s` and the other three v0.2 fields: the own site of the factor in the
+# register (as in v0.2, the caches are kept).
+@noinline function _aux_field_write(H::TBHamiltonian, name::Symbol, x)
+    mode = _AUX_FIELD_READS[]
+    mode === :allow || _aux_field_access(name, mode, true)
+    s = x === nothing ? nothing : convert(Index, x)
+    _set_aux_index!(H, _AUX_FACTOR_OF_FIELD[name], s)
+    return s
 end
 
 # The order N of a cached Chebyshev list T_0 … T_N (`_tn_cache` or `_tn_mps_cache`):
@@ -346,7 +579,7 @@ end
 # ============================================================
 
 """
-    get_Hamiltonian(geometry, params; L, scale=nothing, tol=nothing, maxdim=15,
+    get_Hamiltonian(geometry, params; L, scale=nothing, tol=nothing, maxdim=nothing,
                     ref_sites=nothing, kwargs...) -> TBHamiltonian
 
 Build a `TBHamiltonian` from a named geometry and model parameters.
@@ -373,20 +606,22 @@ Projected position spaces (quasicrystals; `H.N` counts the admissible sites only
 | `"kbonacci"`      | `(A, B, C, …[, t, onsite])` or `(values=(a_1, …, a_k)[, t, onsite])` | `k` (required; `k=3` Tribonacci), `model`, `boundary`, `padding` |
 
 These call [`fibonacci_hamiltonian`](@ref), [`metallic_mean_hamiltonian`](@ref) and
-[`kbonacci_hamiltonian`](@ref) with `cutoff=tol` (`1e-8` by default, as up to v0.2.0) and
-`maxdim=maxdim`; they reject `ref_sites`.
+[`kbonacci_hamiltonian`](@ref) with `cutoff=tol` and `maxdim=maxdim`, by default their own
+(the rule of the term sums on the ambient site space, and 200; `1e-8` and 15 up to 0.2);
+they reject `ref_sites`.
 
 Preset models (routed through [`build_hamiltonian`](@ref) and `MODEL_REGISTRY`)
 -------------------------------------------------------------------------------
 `params` is a `Number` (taken as the first required parameter), a NamedTuple or a
 Dict; entries beyond the required ones are passed to the builder as keywords, over
-the `MODEL_REGISTRY` defaults (which also set `tol_quantics`, `maxbonddim_quantics`
-and, in 2D, `cutoff`). Extra kwargs: `Lx`, `Ly` (2D only), `mparams` (a
+the `MODEL_REGISTRY` defaults. Every preset is an exact carry automaton; the keywords
+`tol_quantics` and `maxbonddim_quantics` of the former QTCI builds are accepted and
+ignored (with a warning). Extra kwargs: `Lx`, `Ly` (2D only), `mparams` (a
 `"key=value, …"` string that `params` overrides) and `ref_sites`.
 
 | `geometry`             | builder                 | dim | required `params` | optional `params` (default) |
 |------------------------|-------------------------|-----|-------------------|-----------------------------|
-| `"uniform"`            | `HUniform`              | 1D  | `t`               | `v=1e-6`, `nn=1`            |
+| `"uniform"`            | `HUniform`              | 1D  | `t`               | `v=0`, `nn=1`               |
 | `"ssh"`                | `HSSH`                  | 1D  | `t`, `d`          | `nn=1`                      |
 | `"aah"`                | `HAAH`                  | 1D  | `V`, `phi`, `t`   | `b=(1+√5)/2`                |
 | `"square_2d"`          | `HUniform2Dsquare`      | 2D  | `t`               |                             |
@@ -414,7 +649,8 @@ whose sites are not on the `honeycomb_positions` lattice.
 
 For the multi-atom lattices `L` (`= Lx + Ly` in 2D) counts only the position
 qubits; the total atom count is `n_sub × 2^L` with `n_sub` the atoms per cell.
-The sublattice index is stored in `H.sublattice_s` with `H.aux_side = :post`.
+In the binary layout the sublattice factor (`aux_index(H, :sublattice)`) is the last site,
+`H.aux_side = :post`.
 `H.geometry` returns the full real-space position of each atom (1-indexed over
 all `n_sub × 2^L` atoms) and `H.geometry_uc` the Bravais position of its cell.
 
@@ -428,17 +664,37 @@ Common keyword arguments
                 (dense spectrum of the model at a small size), `:geometry`
                 (row-sum bound) or `:dmrg` (DMRG spectral bounds of `H`, which also
                 set `center`)
-- `tol`       : relative truncation cutoff of the built MPO; by default
-                `min(1e-8, 0.1/D)`, D the dimension of the site space, which is `1e-8`
-                (as up to v0.2.0) up to D = 2^23 (see "Large systems" below); the
-                projected spaces keep `1e-8`. For `"custom"` and `"haldane"` a given `tol`
-                is also the QTCI tolerance (default `1e-8`). The preset models take their
-                QTCI tolerance from `MODEL_REGISTRY` (`tol_quantics`: `1e-8`, `1e-9`
-                for `"qc2dsquare"`), which `params`/`mparams` override
-- `maxdim`    : maximum MPO bond dimension after construction (default `15`). It can
-                bind: `"qc2dsquare"` needs bond dimension 16 at `L = 8` and 17 at
-                `L = 10`, where the default truncates its MPO (relative error 1.4e-3
-                and 1.1e-2); pass a larger `maxdim` for such models
+- `tol`       : relative truncation cutoff of the built MPO. `"chain_1d"`, the preset
+                models, the multi-atom lattices and `"ssh_sublattice"` are exact carry
+                automata (every matrix element kept at any size, bond dimensions
+                minimal): `tol = nothing` (the default) keeps them exact, except `"chern8"`
+                and `"qc2dsquare"`, which their builders compress at the rule of the term
+                sums, `max(1e-12/2^(Lx+Ly), 1e-26)` (their automata reach χ 57 and ~100, their
+                ranks 13 and 20; elements kept to ~1e-11); a given
+                `tol` truncates them, the value used as given (capped only by a given
+                `maxdim`). For `"custom"` and `"haldane"` the default is
+                `min(1e-8, 0.1/D)`, D the dimension of the site space (see "Large systems"
+                below), and a given `tol` is also the QTCI tolerance (default `1e-8`); the
+                projected spaces take the rule of the term sums on their ambient site space
+                (`2^L`, `(m+1)^L` for the metallic means; `1e-8` up to 0.2, which cut their
+                deep bonds from L ≈ 24–27)
+- `maxdim`    : maximum MPO bond dimension of a truncated MPO. By default (`nothing`)
+                15 for `"custom"` and `"haldane"`, the projected spaces' builders' own 200
+                (15 up to 0.2, which cut the k-bonacci builds from k = 5); the exact automata are
+                truncated only when `tol` (the cutoff, no cap) or `maxdim` (the cap) is
+                given
+- `layout`    : the site layout to build in: `:auto` (the default since 0.3: the chain
+                layout in 1D, the auxiliary sites after the position bits; in 2D the
+                anti-mirror layout, y bits coarse to fine, the auxiliary factors on their own
+                sites at the centre, x bits fine to coarse), `:binary` (the order of v0.2),
+                `:chain` or `:antimirror` (the default is read from the internal switch
+                `TensorBinding._DEFAULT_LAYOUT[]`, which a 0.2 script can set to `:binary`). The
+                multi-atom lattices are built in the anti-mirror layout directly (per-axis
+                shifts, no row-break masks, so no loss of the row breaks at large L); the other
+                geometries are converted from their binary build ([`to_layout`](@ref)).
+                `:auto` falls back where a model has no other layout: the projected spaces
+                stay binary, and a 2D model built without `Lx` (`"haldane"`) gets the chain
+                layout; an explicit `:chain` or `:antimirror` errors there instead
 - `ref_sites` : the `L` position qubits to build on (default `nothing`): they replace the
                 MPO's position site indices, so that Hamiltonians built with the
                 same `ref_sites` share `Index` objects; the multi-atom lattices keep
@@ -464,6 +720,13 @@ spaces. The centre is 0 except for the projected spaces.
 
 Large systems
 -------------
+`"chain_1d"`, the preset models, the multi-atom lattices and `"ssh_sublattice"` are exact
+carry automata and keep every matrix element at any size unless a `tol` is given. What
+follows concerns the models built with a truncation (`"custom"`, `"haldane"`, the
+projected spaces), the term adders (`add_onsite!`, `add_hopping!`, …) and any explicit
+`tol`. The projected spaces and the term adders follow the stricter rule of the term sums
+(below) since 0.3, `"custom"` and `"haldane"` the size-aware default described next.
+
 `tol` is relative to the squared norm of the MPO, `‖H‖² = D⟨h²⟩` with D the dimension of
 the site space and `⟨h²⟩` the mean squared norm of a row, so a fixed cutoff drops a term
 carried by a single matrix element once the system is large enough: an element `a`
@@ -480,12 +743,23 @@ It does not keep a bond that is weak next to the rest of its rows: beside on-sit
 beyond about 4t (`"aah"` with V ≳ 4t, a large `add_onsite!` potential) or beside a much
 stronger bond (`"ssh_sublattice"` with `|t − d| < |t + d|/3`). There pass a `tol` below
 `|t|²/‖H‖²`; the fixed `1e-8` lost those bonds as well. An explicit `tol` above `0.3/D` is
-used as given and warns once. In 2D a long carry repeats along a whole row or column, so D
-is taken along the longer side: 2D models keep `1e-8` until that side has 2^23 sites.
+used as given and warns once, D the dimension of the whole site space (in 2D too: an
+element that is not repeated along the other axis, an impurity, weighs 1/D of it; a uniform
+2D model loses nothing there, but the warning cannot tell).
 
-[`add_hopping!`](@ref), [`add_onsite!`](@ref), [`add_spin!`](@ref), [`add_zeeman!`](@ref),
-[`add_soc!`](@ref), [`add_superconductivity!`](@ref) and the non-Hermitian adders have the
-same default; with `1e-8` each of them cut the chain again. The 1D kinetic MPOs
+The term adders ([`add_hopping!`](@ref), [`add_onsite!`](@ref), [`add_spin!`](@ref),
+[`add_zeeman!`](@ref), [`add_soc!`](@ref), [`add_superconductivity!`](@ref), `add_tjunction!`
+and the non-Hermitian adders, in every site layout) follow a stricter rule since 0.3: the
+term is summed into `H` exactly (a direct sum of the bonds) and the result truncated once,
+at `max(1e-12/D, 1e-26)` with D the dimension of the whole site space, which moves no matrix element
+by more than 1e-6 of the mean row norm. Up to 0.2 they summed with ITensorMPS's
+density-matrix `+` at `min(1e-8, 0.1/D)` (D along the longer side in 2D), which weighs the
+new term on its own: a term weak next to `H`, or one with another spin or diagonal
+structure, lost its long carries. A single impurity V = 0.2 vanished from a 2^22-site chain;
+the bond across the y mid-line came out 4–27 % off at large 2D sizes, sometimes leaving `H`
+non-Hermitian; the Rashba wrap of a chain with the spin appended was scrambled from L = 21.
+An explicit `tol` is used as given and warns above `0.3/D`, D the whole site space. (With
+the fixed `1e-8` of v0.2.0 each adder also cut the chain again.) The 1D kinetic MPOs
 ([`kinetic_1d_nn`](@ref), `kineticNNN`) summed with a fixed `1e-12`, which cut the bond at
 L = 39 (one direction) and 40; that sum is size-aware too.
 
@@ -513,25 +787,84 @@ function get_Hamiltonian(geometry::String, params;
                          L::Int,
                          scale=nothing,
                          tol=nothing,
-                         maxdim=15,
+                         maxdim=nothing,
                          ref_sites::Union{Nothing,Vector{<:Index}}=nothing,
+                         layout=_default_layout(),
                          kwargs...)
     entry  = _model_entry(geometry)   # the registry entry (core/ModelRegistry.jl)
+    target = _build_layout_target(entry, layout)          # lattice/LayoutLattices.jl
+    native = _builds_natively(entry, target, L, kwargs)
     method = scale isa Symbol ? _check_scale_method(entry, scale, L, kwargs) : nothing
     # Every builder but the projected spaces' receives Qubit sites; the presets and the
     # multi-atom lattices make their own and ignore them (drawn all the same, so the
     # index-id RNG stream is what it always was).
     projected = entry.kind === :projected
     sites = projected ? nothing : siteinds("Qubit", L)
+    # The exact automata see `maxdim` only when it is given (a cap on the exact MPO), the
+    # projected spaces too (their builders' own default, 200: up to 0.2 the implicit 15 cut the
+    # k-bonacci intermediates from k = 5, a wrong, non-Hermitian H); every other builder, and
+    # the scale maker, get the former default 15.
+    md = (maxdim === nothing && !_is_exact_automaton(entry) && !projected) ? 15 : maxdim
+    ms = something(maxdim, 15)
+    # The presets compressed by default, for another layout: built exact here, converted
+    # exactly and compressed in the layout below (a conversion of the compressed binary
+    # build keeps its truncation noise, about twice the bonds).
+    exact = target !== :binary && !native && entry.name in _COMPRESSED_PRESETS
     # With a scale method the builder gets a provisional scale, replaced below.
-    H = entry.build(params, L, projected ? nothing : 2^L, sites;
-                    scale = method === nothing ? scale : 1.0, tol, maxdim, ref_sites, kwargs...)
+    H = native ?
+        _build_sublattice_native(entry, params, L; scale = method === nothing ? scale : 1.0,
+                                 tol, maxdim = md, ref_sites, kwargs...) :
+        entry.build(params, L, projected ? nothing : 2^L, sites;
+                    scale = method === nothing ? scale : 1.0, tol, maxdim = exact ? nothing : md,
+                    ref_sites, (exact ? (; _exact = true) : (;))..., kwargs...)
     if method !== nothing
-        _apply_scale_method!(H, entry, method, params, L; tol, maxdim, kwargs...)
+        _apply_scale_method!(H, entry, method, params, L; tol, maxdim = ms, kwargs...)
     elseif scale === nothing
-        H.scale = _default_scale(entry, H, params, L; tol, maxdim, kwargs...)
+        H.scale = _default_scale(entry, H, params, L; tol, maxdim = ms, kwargs...)
     end
-    return H
+    # Another layout: the multi-atom lattices are built in it (above), the others converted
+    # from their binary build (exact up to the swap cutoff), capped at a `maxdim` given
+    # explicitly (not the implicit 15 of the builders: the bonds of the anti-mirror order
+    # differ from the binary ones, and an implicit cap would truncate the conversion).
+    (target === :binary || native) && return H
+    # a 2D model whose builder records no Lx ("haldane") has no anti-mirror layout (`:auto`
+    # gives it the chain layout, as to_layout does without Lx)
+    (target === :antimirror && entry.dim == 2 && H.Lx === nothing) &&
+        throw(ArgumentError("get_Hamiltonian(\"$(entry.name)\"; layout = :$target): the builder " *
+                            "records no Lx, so the axes are unknown; build with layout = :binary"))
+    exact || return to_layout(H, target; maxdim)
+    # one compression of the exact operator, at the cutoff the binary build ends at: the
+    # builder's `cutoff` (a value in `params` or `mparams` as given, `nothing` exact; else
+    # the size-aware rule on the whole site space, core/MPOTools.jl §7), or a looser `tol`
+    # (the binary build truncates at both in turn)
+    D = 2.0^L
+    pp = _preset_params(entry.name, params, kwargs)
+    cut = haskey(pp, :cutoff) ? pp[:cutoff] : _sum_cutoff(D)
+    tol === nothing ||
+        (cut = max(something(cut, 0.0), _term_cutoff(tol, D, "get_Hamiltonian")))
+    Hl = to_layout(H, target)
+    trunc = (cut === nothing ? (;) : (; cutoff = cut), maxdim === nothing ? (;) : (; maxdim))
+    isempty(merge(trunc...)) || ITensorMPS.truncate!(Hl.mpo; merge(trunc...)...)
+    return Hl
+end
+
+# The presets whose builders compress the exact automaton by default (the plane-wave fields
+# of HChern8 and HQC2Dsquare, lattice/presets.jl).
+const _COMPRESSED_PRESETS = ("chern8", "qc2dsquare")
+
+# The models built as exact carry automata (lattice/automata.jl): "chain_1d", the presets
+# and the multi-atom lattices (with "ssh_sublattice").
+_is_exact_automaton(entry) = entry.name == "chain_1d" || entry.kind in (:preset, :sublattice)
+
+# get_Hamiltonian's truncation of an exact automaton: none by default; a given `tol` is the
+# cutoff (no cap on the bond dimension: the former cap of 15 put "qc2dsquare" 5e-2 off at
+# 2^8 × 2^8 cells), a given `maxdim` the cap. `D` is the dimension of the whole site space
+# (the warning threshold of a given `tol`, core/MPOTools.jl §7).
+function _truncate_exact!(mpo::MPO, tol, maxdim, D::Real)
+    kw = tol === nothing ? (;) : (; cutoff = _term_cutoff(tol, D, "get_Hamiltonian"))
+    maxdim === nothing || (kw = (; kw..., maxdim))
+    isempty(kw) || ITensorMPS.truncate!(mpo; kw...)
+    return mpo
 end
 
 # ============================================================
@@ -541,12 +874,13 @@ end
 function _build_chain_1d(t, L, N, sites;
                          scale=nothing,
                          tol=nothing,
-                         maxdim=15,
+                         maxdim=nothing,
                          boundary::Symbol=:open,
                          bc=nothing)
     bc === nothing || (boundary = Symbol(bc))
     mpo = t * kinetic_1d_nn(L, sites; boundary=boundary)
-    ITensorMPS.truncate!(mpo; maxdim=maxdim, cutoff=_mpo_cutoff(tol, 2.0^L, "get_Hamiltonian"))
+    # exact (a carry automaton); an explicit tol or maxdim truncates it
+    _truncate_exact!(mpo, tol, maxdim, 2.0^L)
     sc  = something(scale, _estimate_scale("chain_1d", t))   # 2.5|t|
     return TBHamiltonian(; L, N, sites, mpo, geometry=_chain_geometry(), scale=sc)
 end
@@ -775,7 +1109,7 @@ end
 # ============================================================
 
 """
-    add_hopping!(H, f; nn=1, boundary=:open, bc=nothing, maxdim=15, tol=nothing,
+    add_hopping!(H, f; nn=1, boundary=:open, bc=nothing, maxdim=nothing, tol=nothing,
                  type=ComplexF64, apply_kwargs=NamedTuple(), sublat=nothing,
                  sublat_from=nothing, sublat_to=nothing, check=true) -> H
 
@@ -787,7 +1121,7 @@ Add a hopping term to `H`.
 - `f(i)`, 1-arg `Function` — spatially varying amplitude per site, QTCI-compressed.
 - `f(i,j)`, 2-arg `Function` — full N×N matrix, QTCI-compressed (`nn` ignored).
 
-**Sublattice keywords** (`H.sublattice_s` must be set; call before `add_spin!` etc.)
+**Sublattice keywords** (`H` must have a sublattice factor; call before `add_spin!` etc.)
 
 - `sublat=k` — **intra-sublattice**: restrict the full kinetic term to sublattice `k`
   by postpending the projector `|k⟩⟨k|`.  Works with all three `f` modes.
@@ -811,15 +1145,19 @@ Add a hopping term to `H`.
 
 - `boundary=:open` or `:periodic` (`bc` overrides it): boundary of the position
   shift for scalar and 1-arg `f` and for the inter-sublattice hops.
-- `maxdim`, `tol`: truncation of the summed MPO; `tol` defaults to `min(1e-8, 0.1/D)`, D
-  the dimension of the site space (`1e-8` up to D = 2^23; see "Large systems" in
-  [`get_Hamiltonian`](@ref)). A given `tol` is also the QTCI tolerance of a 2-arg `f`
-  (default `1e-8`).
+- `tol`: the cutoff of the sum (an exact sum, truncated once), by default `max(1e-12/D, 1e-26)`, D
+  the dimension of the site space (see "Large systems" in [`get_Hamiltonian`](@ref)). A given
+  `tol` is also the QTCI tolerance of a 2-arg `f` (default `1e-8`).
+- `maxdim`: a cap on the bond dimension of the sum, none by default (`nothing`). Until 0.3
+  the default was 15, which cut a Hamiltonian of larger bond dimension (the exact
+  `"qc2dsquare"` and `"chern8"`, or any H with several terms added) at every call.
 - `type`: element type of the QTCI compression of a 2-arg `f`.
 - `check=true`: the sampled self-check of [`hopping2MPO`](@ref) for a 2-arg `f` (the
   default QTCI pivots miss bond classes of a sparse `f`; a build that passes it is kept).
-- `apply_kwargs`: keywords for the `apply` calls inside [`kineticNNN`](@ref)
-  (scalar and 1-arg `f`).
+- `apply_kwargs`: keywords for the `apply` calls inside [`kineticNNN`](@ref) (1-arg `f`).
+
+A uniform hop (scalar `f`) and the inter-sublattice hops are built as exact carry automata
+(lattice/automata.jl), as the lattice builders are.
 
 On a 2D Hamiltonian (`H.Lx` set) the call is forwarded to
 [`add_hopping_2D!`](@ref) with `Lx = H.Lx`, `Ly = H.L - H.Lx`, `nn`, `maxdim` and
@@ -832,7 +1170,7 @@ function add_hopping!(H::TBHamiltonian, f;
                       nn::Integer      = 1,
                       boundary::Symbol = :open,
                       bc               = nothing,
-                      maxdim           = 15,
+                      maxdim           = nothing,
                       tol              = nothing,
                       type             = ComplexF64,
                       apply_kwargs     = NamedTuple(),
@@ -840,13 +1178,32 @@ function add_hopping!(H::TBHamiltonian, f;
                       sublat_from      = nothing,
                       sublat_to        = nothing,
                       check::Bool      = true)
+    if _in_layout(H)
+        # a 2D lattice in a layout: the hop by axis shifts (no row-end bonds); the sublattice
+        # keywords belong to add_hopping_2D!'s f(dx, dy, from, to)
+        (isnothing(sublat) && isnothing(sublat_from) && isnothing(sublat_to)) ||
+            error("add_hopping! sublat keywords are not supported for 2D Hamiltonians; use add_hopping_2D! directly.")
+        # as in the binary order below: add_hopping_2D! would ask for lattice=/geometry=
+        # keywords that add_hopping! lacks
+        (has_aux(H, :layer) && H.geometry === nothing &&
+         !has_aux(H, :spin) && !has_aux(H, :nambu)) &&
+            error("add_hopping! cannot be used on a layered Hamiltonian without a geometry " *
+                  "(the plain and twisted layered builders leave H.geometry unset). Call " *
+                  "add_hopping_2D!(H, f; Lx=H.Lx, Ly=H.L - H.Lx, nn, layer, " *
+                  "lattice=:square/:triangular/:honeycomb or geometry=...) instead.")
+        bnd = something(bc === nothing ? nothing : Symbol(bc), boundary)
+        bnd = bnd in (:periodic, :pbc, :torus) ? :torus : bnd in (:open, :obc) ? :open :
+              throw(ArgumentError("boundary must be :open or :periodic, got :$bnd"))
+        return add_hopping_2D!(H, f; Lx = H.Lx, Ly = H.L - H.Lx, nn = Int(nn), maxdim, tol,
+                               boundary = bnd)
+    end
     _require_binary_position_space(H, "add_hopping!")
     if !isnothing(H.Lx)
         (!isnothing(sublat) || !isnothing(sublat_from) || !isnothing(sublat_to)) &&
             error("add_hopping! sublat keywords are not supported for 2D Hamiltonians; use add_hopping_2D! directly.")
         # add_hopping_2D! would ask for lattice=/geometry= keywords that add_hopping! lacks
-        (H.layer_s !== nothing && H.geometry === nothing &&
-         H.spin_s === nothing && H.nambu_s === nothing) &&
+        (has_aux(H, :layer) && H.geometry === nothing &&
+         !has_aux(H, :spin) && !has_aux(H, :nambu)) &&
             error("add_hopping! cannot be used on a layered Hamiltonian without a geometry " *
                   "(the plain and twisted layered builders leave H.geometry unset). Call " *
                   "add_hopping_2D!(H, f; Lx=H.Lx, Ly=H.L - H.Lx, nn, layer, " *
@@ -857,29 +1214,31 @@ function add_hopping!(H::TBHamiltonian, f;
     any_sublat_kw = !isnothing(sublat) || !isnothing(sublat_from)
 
     if any_sublat_kw
-        isnothing(H.sublattice_s) &&
+        !has_aux(H, :sublattice) &&
             error("add_hopping! with sublat/sublat_from requires H.sublattice_s to be set.")
-        (H.spin_s !== nothing || H.nambu_s !== nothing || H.layer_s !== nothing) &&
+        (has_aux(H, :spin) || has_aux(H, :nambu) || has_aux(H, :layer)) &&
             error("add_hopping! with sublattice keywords must be called before add_spin!/add_superconductivity!.")
     else
-        H.spin_s === nothing && H.nambu_s === nothing &&
-            H.layer_s === nothing && H.sublattice_s === nothing ||
+        !has_aux(H, :spin) && !has_aux(H, :nambu) &&
+            !has_aux(H, :layer) && !has_aux(H, :sublattice) ||
             error("add_hopping! must be called before add_spin!/add_superconductivity! " *
                   "and cannot be used on layered or sublattice Hamiltonians. " *
                   "Use sublat= or sublat_from/sublat_to= for sublattice-specific hoppings.")
     end
 
     pos_s = _pos_sites(H)
-    sl_s  = H.sublattice_s
-    cut   = _mpo_cutoff(tol, _cutoff_dim(H), "add_hopping!")
-    apkw  = isempty(apply_kwargs) ? (; cutoff=cut, maxdim=maxdim) : apply_kwargs
+    sl_s  = _aux_index(H, :sublattice)
+    cut   = _term_cutoff(tol, _site_space_dim(H.sites), "add_hopping!")
     bc === nothing || (boundary = Symbol(bc))
+    periodic = _tb_periodic_boundary(boundary)
+    nn >= 0 || throw(ArgumentError("add_hopping!: nn must be ≥ 0, got $nn"))
 
     # ── Build position-space hopping MPO (shared for all cases) ───────────────
     function pos_hop()
         if f isa Number
-            kineticNNN(H.L, pos_s, f * MPO(pos_s, "Id"), nn;
-                       apply_kwargs=apply_kwargs, boundary=boundary)
+            # a uniform hop of reach nn: an exact carry automaton (lattice/automata.jl)
+            nn >= 1 || throw(ArgumentError("add_hopping!: nn must be ≥ 1 for a hop, got $nn"))
+            _automaton_mpo(pos_s, _chain_layout(H.L), [H.L], _aut_chain_terms(f; nn); periodic)
         elseif f isa Function && applicable(f, 1)
             kineticNNN(H.L, pos_s, get_diagonal_mpo(H.L, pos_s, f), nn;
                        apply_kwargs=apply_kwargs, boundary=boundary)
@@ -920,14 +1279,22 @@ function add_hopping!(H::TBHamiltonian, f;
             # Intra-cell (zero position shift): Id_pos ⊗ (|to⟩⟨from| + |from⟩⟨to|)
             extend_with_sublat(MPO(pos_s, "Id"), mat_fwd + mat_bwd)
         else
-            ku_nn, kd_nn = shift_pair_mpos(pos_s, nn; cyclic=_tb_periodic_boundary(boundary))
-            +(extend_with_sublat(ku_nn, mat_fwd),
-              extend_with_sublat(kd_nn, mat_bwd); cutoff=cut)
+            # t K_nn ⊗ |to⟩⟨from| + h.c. as one exact carry automaton, the sublattice digit
+            # where H has it (after or before the position bits)
+            sub_last = sl_pos == length(H.sites)
+            digits = sub_last ? _chain_layout(H.L; nsub = n) :
+                                Tuple{Int,Int}[(0, 0); _chain_layout(H.L)]
+            term_sites = sub_last ? Index[pos_s; sl_s] : Index[sl_s; pos_s]
+            _automaton_mpo(term_sites, digits, [H.L],
+                           [_aut_hop([nn], f; op = (sublat_to, sublat_from), nsub = n)];
+                           periodic, real = false)
         end
     end
 
-    H.mpo = +(H.mpo, new_term; maxdim=maxdim, cutoff=cut)
-    ITensorMPS.truncate!(H.mpo; maxdim=maxdim, cutoff=cut)
+    # the exact sum, truncated once at the cutoff and capped only by a maxdim the caller
+    # gives (until 0.3 the default cap of 15 cut an exact Hamiltonian of larger bond
+    # dimension; core/MPOTools.jl §7 for the sum)
+    H.mpo = _sum_terms(H.mpo, new_term; cutoff = cut, maxdim)
     _invalidate_cache!(H)
     return H
 end
@@ -955,7 +1322,7 @@ almost everywhere (see [`get_mps`](@ref)). Pass the values as a vector, or
 `check=true` to check the QTCI build against `f` and replace it when it is wrong
 (`false` by default, the build of v0.2.0).
 
-**`sublat` keyword** (`H.sublattice_s` must be set)
+**`sublat` keyword** (`H` must have a sublattice factor)
 
 - `sublat=nothing` (default) — applies `f` equally to all sublattices.
 - `sublat=k` — restricts the potential to sublattice `k` only via `|k⟩⟨k|`.
@@ -969,7 +1336,7 @@ almost everywhere (see [`get_mps`](@ref)). Pass the values as a vector, or
   Works for any sublattice-carrying `TBHamiltonian` (kagome, Lieb, dice, …)
   and for spatially-varying `f` as well.
 
-**`layer` keyword** (`H.layer_s` must be set)
+**`layer` keyword** (`H` must have a layer factor)
 
 - `layer=nothing` — apply the same onsite term to every layer.
 - `layer=k` — apply only to layer `k`.
@@ -986,44 +1353,42 @@ must be real there. Up to v0.2.0 `add_onsite!` threw on a Hamiltonian with a spi
 Nambu index; it had to come before [`add_spin!`](@ref) and
 [`add_superconductivity!`](@ref), which give the same result.
 
-`tol` is the relative cutoff of the sum, by default `min(1e-8, 0.1/D)`, D the dimension
-of the site space (`1e-8` up to D = 2^23; see "Large systems" in [`get_Hamiltonian`](@ref)).
+`tol` is the relative cutoff of the sum (an exact sum, truncated once), by default
+`max(1e-12/D, 1e-26)`, D the dimension of the site space (see "Large systems" in [`get_Hamiltonian`](@ref)).
 
 Invalidates all caches.
 """
 function add_onsite!(H::TBHamiltonian, f; layer=nothing, sublat=nothing,
                      Lx=nothing, tol=nothing, maxdim=nothing, check::Bool=false)
+    _in_layout(H) && return _layout_add_onsite!(H, f; layer, sublat, Lx, tol, maxdim, check)
     _require_binary_position_space(H, "add_onsite!")
-    cut = _mpo_cutoff(tol, _cutoff_dim(H), "add_onsite!")
-    if H.layer_s !== nothing
-        (H.spin_s === nothing && H.nambu_s === nothing) ||
+    cut = _term_cutoff(tol, _site_space_dim(H.sites), "add_onsite!")
+    if has_aux(H, :layer)
+        (!has_aux(H, :spin) && !has_aux(H, :nambu)) ||
             error("Layered add_onsite! currently supports layer/position/sublattice Hamiltonians only.")
 
         pos_s = _pos_sites(H)
-        term_sites = H.sublattice_s === nothing ? pos_s : [pos_s; H.sublattice_s]
-        zero_mpo = H.sublattice_s === nothing ?
+        term_sites = !has_aux(H, :sublattice) ? pos_s : [pos_s; _aux_index(H, :sublattice)]
+        zero_mpo = !has_aux(H, :sublattice) ?
             0.0 * MPO(pos_s, "Id") :
-            0.0 * postpend_op(MPO(pos_s, "Id"), H.sublattice_s,
-                               Matrix{Float64}(I, dim(H.sublattice_s), dim(H.sublattice_s)))
+            0.0 * postpend_op(MPO(pos_s, "Id"), _aux_index(H, :sublattice),
+                               Matrix{Float64}(I, aux_dim(H, :sublattice), aux_dim(H, :sublattice)))
 
-        layers = _resolve_layer_selection(H.layer_s, layer)
+        layers = _resolve_layer_selection(_aux_index(H, :layer), layer)
         f isa Number && iszero(f) && return _add_zero_onsite!(H, sublat)
         H_layered_term = nothing
         for ell in layers
             H_pos = TBHamiltonian(H; sites=term_sites, mpo=copy(zero_mpo),
                                   scale=0.0, center=0.0,
                                   spin_s=nothing, nambu_s=nothing, layer_s=nothing,
-                                  sublattice_s=H.sublattice_s, aux_side=:post)
+                                  sublattice_s=_aux_index(H, :sublattice), aux_side=:post)
             add_onsite!(H_pos, f; layer=nothing, sublat=sublat,
                         Lx=Lx, tol=tol, maxdim=maxdim, check=check)
-            term = prepend_layer_projector(H_pos.mpo, H.layer_s, ell)
-            H_layered_term = H_layered_term === nothing ? term :
-                +(H_layered_term, term; cutoff=cut)
+            term = prepend_layer_projector(H_pos.mpo, _aux_index(H, :layer), ell)
+            H_layered_term = H_layered_term === nothing ? term : _dsum(H_layered_term, term)
         end
 
-        H.mpo = isnothing(maxdim) ?
-            +(H.mpo, H_layered_term; cutoff=cut) :
-            +(H.mpo, H_layered_term; cutoff=cut, maxdim=maxdim)
+        H.mpo = _sum_terms(H.mpo, H_layered_term; cutoff = cut, maxdim)
         _invalidate_cache!(H)
         return H
     end
@@ -1059,7 +1424,7 @@ function add_onsite!(H::TBHamiltonian, f; layer=nothing, sublat=nothing,
 
     # On a BdG Hamiltonian a complex value is rejected with the error of a complex vector
     # (below), before the real-valued QTCI build would stop on it with an InexactError.
-    bdg = H.nambu_s !== nothing
+    bdg = has_aux(H, :nambu)
     bdg && fkind === :scalar && !isreal(f) && error(_BDG_COMPLEX_ONSITE_MSG)
     val = bdg ? (v -> isreal(v) ? v : error(_BDG_COMPLEX_ONSITE_MSG)) : identity
 
@@ -1073,23 +1438,23 @@ function add_onsite!(H::TBHamiltonian, f; layer=nothing, sublat=nothing,
         get_diagonal_mpo(L, pos_s, i -> (n = round(Int, i) - 1; val(f(n % Nx, n ÷ Nx))); check=check)
     end
 
-    if H.spin_s !== nothing || H.nambu_s !== nothing
+    if has_aux(H, :spin) || has_aux(H, :nambu)
         # Spinful or BdG: the identity on the spin, τ_z ⊗ V on the Nambu index (the hole
         # block −V* of _nambu_normal_block, −V for a real V), the sublattice matrix below on
         # a sublattice index, each on the side H.sites puts it. Up to v0.2.0 the term was
         # added on the position (and sublattice) sites only, which threw.
         ops = Dict{Index,Any}()
-        if H.sublattice_s !== nothing
-            n = dim(H.sublattice_s)
-            ops[H.sublattice_s] = isnothing(sublat) ? Matrix{Float64}(I, n, n) :
+        if has_aux(H, :sublattice)
+            n = aux_dim(H, :sublattice)
+            ops[_aux_index(H, :sublattice)] = isnothing(sublat) ? Matrix{Float64}(I, n, n) :
                 (proj = zeros(Float64, n, n); proj[sublat, sublat] = 1.0; proj)
         elseif !isnothing(sublat)
             error("add_onsite! with sublat=$sublat requires H.sublattice_s to be set.")
         end
-        (H.nambu_s === nothing || _mpo_is_real(diag_mpo)) || error(_BDG_COMPLEX_ONSITE_MSG)
+        (!has_aux(H, :nambu) || _mpo_is_real(diag_mpo)) || error(_BDG_COMPLEX_ONSITE_MSG)
         new_term = _lift_normal_term(H, diag_mpo, ops; cutoff=cut)
-    elseif H.sublattice_s !== nothing
-        sl_s  = H.sublattice_s
+    elseif has_aux(H, :sublattice)
+        sl_s  = _aux_index(H, :sublattice)
         n     = dim(sl_s)
         sl_pos = findfirst(==(sl_s), H.sites)
 
@@ -1103,15 +1468,13 @@ function add_onsite!(H::TBHamiltonian, f; layer=nothing, sublat=nothing,
                    postpend_op(diag_mpo, sl_s, mat) :
                    prepend_op(diag_mpo, sl_s, mat)
     elseif !isnothing(sublat)
-        isnothing(H.sublattice_s) &&
+        !has_aux(H, :sublattice) &&
             error("add_onsite! with sublat=$sublat requires H.sublattice_s to be set.")
     else
         new_term = diag_mpo
     end
 
-    H.mpo = isnothing(maxdim) ?
-        +(H.mpo, new_term; cutoff=cut) :
-        +(H.mpo, new_term; cutoff=cut, maxdim=maxdim)
+    H.mpo = _sum_terms(H.mpo, new_term; cutoff = cut, maxdim)
     _invalidate_cache!(H)
     return H
 end
@@ -1124,7 +1487,7 @@ const _BDG_COMPLEX_ONSITE_MSG =
 # "maxsamplevalue is zero!"), so H.mpo is left as it is; the `sublat` check and the cache
 # invalidation are those of any other add_onsite! call.
 function _add_zero_onsite!(H::TBHamiltonian, sublat)
-    (isnothing(sublat) || H.sublattice_s !== nothing) ||
+    (isnothing(sublat) || has_aux(H, :sublattice)) ||
         error("add_onsite! with sublat=$sublat requires H.sublattice_s to be set.")
     _invalidate_cache!(H)
     return H
@@ -1142,34 +1505,40 @@ Return the L position-qubit indices, filtering out any auxiliary (spin, Nambu,
 layer) indices regardless of whether they sit at the front or back of `H.sites`.
 """
 function _pos_sites(H::TBHamiltonian)
+    # every caller builds or reads label-based terms in the binary order
+    _require_binary_site_order(H, "an operator built from cell labels")
     aux = Index[]
-    isnothing(H.spin_s)       || push!(aux, H.spin_s)
-    isnothing(H.nambu_s)      || push!(aux, H.nambu_s)
-    isnothing(H.layer_s)      || push!(aux, H.layer_s)
-    isnothing(H.sublattice_s) || push!(aux, H.sublattice_s)
+    !has_aux(H, :spin)       || push!(aux, _aux_index(H, :spin))
+    !has_aux(H, :nambu)      || push!(aux, _aux_index(H, :nambu))
+    !has_aux(H, :layer)      || push!(aux, _aux_index(H, :layer))
+    !has_aux(H, :sublattice) || push!(aux, _aux_index(H, :sublattice))
     aux_set = Set(aux)
     return filter(s -> s ∉ aux_set, H.sites)
 end
 
-# The dimension that the size-aware cutoff of a term added to H scales with
-# (_mpo_cutoff): the dimension of its site space in 1D; in 2D (H.Lx set, below H.L) that
-# divided by the number of sites along the shorter side, because a carry along x repeats
-# along every row and one along y along every column, so the weakest carry class weighs
-# 1/max(Nx, Ny) of what a 1D carry would. 2D results then keep 1e-8 until the longer side
-# reaches 2^23 sites, with no warning at the usual sizes.
-function _cutoff_dim(H)
-    D = _site_space_dim(H.sites)
-    (H.Lx === nothing || H.Lx >= H.L) && return D
-    return D / 2.0^min(H.Lx, H.L - H.Lx)
+# A term built by shifts of the linear position index n = ix + iy·2^Lx (a 1D construction)
+# on a 2D Hamiltonian (H.Lx set, below H.L): a shift by `d` bonds each row end to the
+# next row start unless d is a multiple of 2^Lx (whole rows, i.e. pure y bonds), and it
+# makes no y bonds. Warn there; the term itself is unchanged. add_soc!(:rashba) has its
+# own warning (69b6977). Hamiltonians from the direct sublattice builders leave Lx unset
+# and are not caught (issues note).
+function _warn_linear_index_2d(H::TBHamiltonian, what::AbstractString, d::Integer = 1)
+    (H.Lx === nothing || H.Lx >= H.L) && return nothing
+    mod(d, 2^H.Lx) == 0 && return nothing
+    @warn "$what couples sites along the linear position index n = ix + iy·2^Lx only: " *
+          "on this 2D Hamiltonian it bonds along x and across the row ends (the last " *
+          "site of a row to the first of the next), with no y bonds. A 2D version is " *
+          "not implemented yet."
+    return nothing
 end
 
 # An exciton Hamiltonian (exciton_hamiltonian): the interleaved 2L-site electron-hole
 # register, with no auxiliary index. Counting sites alone is not enough: auxiliary
 # indices can also bring a one-particle model to 2L sites (a spinful L = 1 chain).
 _is_exciton_register(H::TBHamiltonian) =
-    length(H.sites) == 2 * H.L &&
-    H.layer_s === nothing && H.sublattice_s === nothing &&
-    H.spin_s  === nothing && H.nambu_s      === nothing
+    !_reorders_sites(H.position_space) && length(H.sites) == 2 * H.L &&
+    !has_aux(H, :layer) && !has_aux(H, :sublattice) &&
+    !has_aux(H, :spin) && !has_aux(H, :nambu)
 
 
 # ============================================================
@@ -1193,23 +1562,19 @@ Store a pre-built interaction MPO in `H` for later use with `get_scf(H, channel)
 
 `type`, `tol` and `kwargs` are passed to [`get_mpo`](@ref) for a `Function` `V`
 (it forwards `kwargs` to the QTCI of a 2-arg kernel).
+
+In the anti-mirror layout the kernel is stored on the position sites of `H` in their chain
+order: a function is built in label order and converted, a number is `V · Id` there, and an
+`MPO` is taken on those sites or on `position_sites(H)` (label order) and converted.
 """
 function add_interaction!(H::TBHamiltonian, V;
                           channel::Symbol = :hartree,
                           type::Type = Float64,
                           tol::Real = 1e-8,
                           kwargs...)
-    _require_binary_position_space(H, "add_interaction!")
-    pos_s = _pos_sites(H)
-    mpo = if V isa MPO
-        V
-    elseif V isa Number
-        V * MPO(collect(pos_s), "Id")
-    elseif V isa Function
-        get_mpo(H.L, pos_s, V; type=type, tol=tol, kwargs...)
-    else
-        error("add_interaction!: unsupported V type $(typeof(V)). Use Number, Function, or MPO.")
-    end
+    _in_layout(H) || _require_binary_position_space(H, "add_interaction!")
+    mpo = _in_layout(H) ? _layout_interaction_mpo(H, V; type, tol, kwargs...) :
+          _binary_interaction_mpo(H, V; type, tol, kwargs...)
 
     ch = lowercase(String(channel))
     if ch in ("hartree", "default")
@@ -1220,6 +1585,40 @@ function add_interaction!(H::TBHamiltonian, V;
         error("add_interaction!: unknown channel :$channel. Use :hartree or :fock.")
     end
     return H
+end
+
+function _binary_interaction_mpo(H::TBHamiltonian, V; type, tol, kwargs...)
+    pos_s = _pos_sites(H)
+    return if V isa MPO
+        V
+    elseif V isa Number
+        V * MPO(collect(pos_s), "Id")
+    elseif V isa Function
+        get_mpo(H.L, pos_s, V; type=type, tol=tol, kwargs...)
+    else
+        error("add_interaction!: unsupported V type $(typeof(V)). Use Number, Function, or MPO.")
+    end
+end
+
+# In the anti-mirror layout the kernel lives on the position sites of H in their chain
+# order (as to_layout converts a stored kernel): a function is built in label order on the
+# binary frame and brought over; an MPO is taken on those sites, or on position_sites(H) in
+# label order and converted.
+function _layout_interaction_mpo(H::TBHamiltonian, V; type, tol, kwargs...)
+    chainpos = _chain_position_sites(H)
+    if V isa MPO
+        vs = _chain_sites(V)
+        vs == chainpos && return V
+        vs == position_sites(H) && return to_layout(V, H)
+        throw(ArgumentError("add_interaction!: in the anti-mirror layout an MPO kernel must be " *
+                            "on the position sites of H in their chain order, or on " *
+                            "position_sites(H) in label order"))
+    elseif V isa Number
+        return V * MPO(chainpos, "Id")
+    elseif V isa Function
+        return to_layout(get_mpo(H.L, position_sites(H), V; type, tol, kwargs...), H)
+    end
+    error("add_interaction!: unsupported V type $(typeof(V)). Use Number, Function, or MPO.")
 end
 
 
@@ -1233,10 +1632,10 @@ function Base.show(io::IO, H::TBHamiltonian)
     geom_str = isnothing(H.geometry) ? "no geometry" :
                "$(H.N) sites, $(length(H.geometry(1)))D"
     aux_str  = ""
-    H.layer_s       !== nothing && (aux_str *= " +$(ITensors.dim(H.layer_s))layers")
-    H.sublattice_s  !== nothing && (aux_str *= " +$(ITensors.dim(H.sublattice_s))sublattices")
-    H.spin_s  !== nothing && (aux_str *= " +spin")
-    H.nambu_s !== nothing && (aux_str *= " +BdG")
+    has_aux(H, :layer) && (aux_str *= " +$(aux_dim(H, :layer))layers")
+    has_aux(H, :sublattice) && (aux_str *= " +$(aux_dim(H, :sublattice))sublattices")
+    has_aux(H, :spin) && (aux_str *= " +spin")
+    has_aux(H, :nambu) && (aux_str *= " +BdG")
     is_exc = _is_exciton_register(H)
     N_str = is_exc ? "N=$(H.N) [exciton, D=$(H.N^2)]" : "N=$(H.N)$(aux_str)"
     sc_str = H.scale == 0.0 ? "scale=auto" :
@@ -1245,4 +1644,21 @@ function Base.show(io::IO, H::TBHamiltonian)
     print(io, "TBHamiltonian | L=$(H.L), $N_str, $sc_str, " *
               "maxlinkdim=$(ITensorMPS.maxlinkdim(H.mpo)) | " *
               "geometry: $geom_str | $tn_str")
+    # the layout only when it is not the default one (the binary display is pinned by the
+    # goldens)
+    _layout_is_default(H) || print(io, " | layout: $(_layout_label(H))")
+end
+
+# Whether H is in the layout a build at the default (_DEFAULT_LAYOUT, core/Register.jl)
+# gives it, so that `show` names the layout only otherwise. Under `:binary`: the binary
+# order. Under `:auto`: the binary order for a projected space or a two-particle register,
+# else what to_layout(H, :auto) gives, the chain layout in 1D and the anti-mirror one with
+# separate centre sites in 2D.
+function _layout_is_default(H::TBHamiltonian)
+    lay = getfield(H, :layout)
+    _default_layout() === :binary && return lay isa BinaryLayout
+    (!_is_binary_position_space(H) || _is_exciton_register(H)) && return lay isa BinaryLayout
+    getfield(H, :aux).fused === nothing || return false
+    twod = !(H.Lx === nothing || H.Lx < 1 || H.Lx >= H.L)
+    return twod ? lay isa AntiMirrorLayout : lay isa ChainLayout
 end

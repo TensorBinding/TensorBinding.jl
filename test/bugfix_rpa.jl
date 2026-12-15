@@ -29,7 +29,7 @@ using TensorBinding: get_Hamiltonian, add_spin!, add_interaction!, _project_spin
     add_spin!(H2)
     add_interaction!(H2, 2.0)
     Hup = _project_spin_sector(H2, 1)
-    @test Hup.spin_s === nothing && length(Hup.sites) == H2.L
+    @test aux_index(Hup, :spin) === nothing && length(Hup.sites) == H2.L
     @test Hup.Lx == H2.Lx
     @test Hup.interaction_mpo === H2.interaction_mpo
     @test Hup.position_space === H2.position_space

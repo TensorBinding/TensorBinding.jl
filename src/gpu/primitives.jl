@@ -17,12 +17,14 @@
 # 1. QFT sandwich
 # ============================================================
 
-# Apply the QFT sandwich U·W·U† on GPU using pre-built GPU QFT operators.
+# Apply the QFT sandwich Gᵀ·W·F on GPU with pre-built GPU operators: F is applied
+# first, G transposed from the left. get_bands_gpu passes the momentum basis
+# (F⁺, F⁻) of _bands_qft_mpos (physics/qft/conjugation.jl, section 4).
 # Returns a GPU MPO with the element type of its inputs.
-function _apply_qft_conj_gpu(W::MPO, FTirev_gpu::MPO, FTrev_gpu::MPO;
+function _apply_qft_conj_gpu(W::MPO, F_gpu::MPO, G_gpu::MPO;
                               tol::Real = 1e-9, maxdim::Int = 100)
-    Op1 = apply(W, FTirev_gpu; cutoff=tol, maxdim=maxdim)
-    Op2 = apply(swapprime(FTrev_gpu, 0 => 1), Op1; cutoff=tol, maxdim=maxdim)
+    Op1 = apply(W, F_gpu; cutoff=tol, maxdim=maxdim)
+    Op2 = apply(swapprime(G_gpu, 0 => 1), Op1; cutoff=tol, maxdim=maxdim)
     return ITensorMPS.truncate!(Op2; cutoff=tol, maxdim=maxdim)
 end
 
@@ -78,8 +80,8 @@ _cu_eltype(::Type{ComplexF64}) = ComplexF32
 _cu_eltype(::Type{T}) where {T} = T
 _to_gpu_vec(x, ::Type{T}) where {T} = _to_gpu(x, _cu_eltype(T))
 
-_eval_block_mps_gpu(A::MPS, ixp::Int, iyp::Int, a::Int, b::Int, Lx::Int, Ly::Int) =
-    _eval_block_mps(A, ixp, iyp, a, b, Lx, Ly; to_device=_to_gpu_vec)
+_eval_block_mps_gpu(A::MPS, ixp::Int, iyp::Int, a::Int, b::Int, Lx::Int, Ly::Int; bits = nothing) =
+    _eval_block_mps(A, ixp, iyp, a, b, Lx, Ly; to_device=_to_gpu_vec, bits)
 
 function _eval_block_mps_1d_gpu(A::MPS, ixp::Int, a::Int, L::Int)
     length(A) == L || error("_eval_block_mps_1d_gpu: MPS has $(length(A)) sites but L=$L.")

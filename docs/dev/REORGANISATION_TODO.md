@@ -425,7 +425,7 @@ the affected golden cases in the same commit.
 - [x] The manuscript scripts under `examples/manuscript_files/scripts` `include` and the
       `.sh` files run `APSOS_*.jl` names; the tracked files are called `manuscript_*`, so
       as tracked they do not run (predates the bug pass).
-      *Decision 2026-10-04: left as they are; they were written for the Triton runs and
+      *Decision 2026-10-04: left as they are; they were written for the cluster runs and
       use the old version of TensorBinding.*
 
 ### Found while fixing the density cache (2026-10-04)

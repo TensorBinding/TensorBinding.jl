@@ -458,8 +458,9 @@ function _nh_kpm_mps_ldos(NH::NonHermitianHamiltonian, n::Int, probe_site::Int;
     A  = Hh.mpo / scale
     S  = nh_block_source(NH)
 
-    ket_probe = _nh_kpm_probe_mps(Hh.sites, NH.block_s, 1, probe_site)
-    bra_probe = _nh_kpm_probe_mps(Hh.sites, NH.block_s, 2, probe_site)
+    probe(b) = _in_layout(Hh) ? _nh_layout_probe(Hh, NH.block_s, b, probe_site) :
+                                _nh_kpm_probe_mps(Hh.sites, NH.block_s, b, probe_site)
+    ket_probe, bra_probe = probe(1), probe(2)
 
     # |t_k⟩ from chebyshev_foreach (one-based k = n + 1); |p_k⟩ follows each |t_k⟩.
     partial_vals = zeros(ComplexF64, N)
@@ -632,10 +633,12 @@ end
 
 # Build a pair of product-state MPS (ket, bra) sharing the same random position
 # state. Used by the stochastic trace estimator.
+# `draw_order`: the order of the random draws, the chain order by default; in the anti-mirror
+# layout the binary order (_nh_draw_order), so that the probes are those of the binary path.
 function _nh_random_probes(sites::Vector{<:Index}, block_s::Index,
-                            ket_block::Int, bra_block::Int)
+                            ket_block::Int, bra_block::Int; draw_order = sites)
     pos_rand = Dict(s => normalize(randn(ComplexF64, dim(s)))
-                    for s in sites if s != block_s)
+                    for s in draw_order if s != block_s)
     return _nh_product_probe(sites, block_s, pos_rand, ket_block, ComplexF64),
            _nh_product_probe(sites, block_s, pos_rand, bra_block, ComplexF64)
 end
@@ -644,6 +647,32 @@ end
 # dimension 1: the block site in `block_state`, each position site `s` in its local
 # state `pos_rand[s]`. _nh_random_probes and the GPU _nh_random_probes_gpu_seed
 # (gpu/nh.jl) draw `pos_rand` differently and build their ket and bra here.
+# The NH probes in the anti-mirror layout (position-only parent): the basis probe
+# |block⟩ ⊗ |r⟩ on the layout sites, and the binary order of the random draws (the position
+# sites by label bit, most significant first, which is the chain order of the binary path).
+function _nh_layout_probe(Hh::TBHamiltonian, block_s::Index, block_state::Int, r::Int)
+    bits = _position_bits(Hh)
+    vecs = map(Hh.sites) do s
+        e = zeros(ComplexF64, dim(s))
+        if s == block_s
+            e[block_state] = 1
+        else
+            haskey(bits, s) ||
+                throw(ArgumentError("the non-Hermitian probes need a position-only Hamiltonian"))
+            e[((r >> bits[s]) & 1) + 1] = 1
+        end
+        e
+    end
+    return _product_mps(Hh.sites, vecs)
+end
+
+function _nh_draw_order(Hh::TBHamiltonian, block_s::Index)
+    _in_layout(Hh) || return Hh.sites
+    bits = _position_bits(Hh)
+    pos = sort([s for s in Hh.sites if haskey(bits, s)]; by = s -> -bits[s])
+    return Index[pos; Index[s for s in Hh.sites if !haskey(bits, s)]]
+end
+
 function _nh_product_probe(sites::Vector{<:Index}, block_s::Index, pos_rand,
                            block_state::Int, ::Type{T}) where {T<:Number}
     N = length(sites)
@@ -726,7 +755,8 @@ function _nh_stochastic_online(NH::NonHermitianHamiltonian, n::Int;
 
     for _ in 1:n_random
         ket_probe, bra_probe = _nh_random_probes(Hh.sites, NH.block_s,
-                                                  source_col, block_row)
+                                                  source_col, block_row;
+                                                  draw_order = _nh_draw_order(Hh, NH.block_s))
 
         # |t_k⟩ from chebyshev_foreach (one-based k = n + 1); |p_k⟩ follows each |t_k⟩.
         partial_vals = zeros(ComplexF64, N)
@@ -809,6 +839,9 @@ function nh_spectrum_grid(H::TBHamiltonian, xlims, nx::Int, ylims, ny::Int, n::I
                           verbose::Bool           = false)
     mode in (:scalar, :mps, :diag, :stochastic) ||
         error("Unknown mode :$mode for nh_spectrum_grid. Choose :scalar, :mps, :diag, or :stochastic.")
+    # the probes and the spatial readout of the layout assume a position-only parent
+    _in_layout(H) && mode !== :scalar &&
+        _layout_position_only(H, "nh_spectrum_grid(mode = :$mode)")
 
     xgrid = range(xlims[1], xlims[2]; length=nx)
     ygrid = range(ylims[1], ylims[2]; length=ny)
@@ -842,9 +875,15 @@ function nh_spectrum_grid(H::TBHamiltonian, xlims, nx::Int, ylims, ny::Int, n::I
                                               scale=nh_scale, maxdim=maxdim, cutoff=cutoff)
                 Z[iy, ix] = dos
                 # ⟨i|A⟩ with its imaginary part (eval_mps returns the real part only).
-                sA = siteinds(A_mps)
-                for i in 0:H.N-1
-                    Z_spatial[i+1, iy, ix] = inner(binary_to_MPS(i, length(sA), sA), A_mps)
+                if _in_layout(H)
+                    # the label order of the layout (position-only parent)
+                    Z_spatial[:, iy, ix] .= _label_vector(A_mps, getfield(H, :aux),
+                                                          _position_bits(H))
+                else
+                    sA = siteinds(A_mps)
+                    for i in 0:H.N-1
+                        Z_spatial[i+1, iy, ix] = inner(binary_to_MPS(i, length(sA), sA), A_mps)
+                    end
                 end
             elseif mode === :stochastic
                 Z[iy, ix] = _nh_stochastic_online(NH, n;

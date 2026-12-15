@@ -53,9 +53,8 @@
 # `cutoff` kwargs, which are threaded into every apply, add, and truncate! call.
 #
 # Entry points: chern_marker, winding_marker, valley_chern_marker, get_valley_operator,
-#   get_thouless_pump, thouless_pump, get_C_op_MPO_from_P. The 0.1 names get_C, get_W
-#   and get_valley_C are deprecated aliases (src/deprecated.jl); so are the keywords
-#   Nchebychev (→ Ncheb), Λ (→ Lambda) and the value method=:KPM (→ :kpm).
+#   get_thouless_pump, thouless_pump, get_C_op_MPO_from_P. The 0.1 names get_C, get_W and
+#   get_valley_C, the keywords Nchebychev and Λ and the value method=:KPM went in 0.3.
 # Depends on: core/Utils.jl, core/TBSystem.jl, lattice/NNNeighbor.jl,
 #   solvers/kpm/recursion.jl, physics/Purification.jl (the density dispatcher
 #   _density_matrix behind _get_projector, _cached_density, _density_key,
@@ -68,7 +67,7 @@
 
 """
     _get_projector(H; method=:kpm, fermi=0.0, Ncheb=300, maxdim=40,
-                   cutoff=1e-8, Nel=nothing) -> MPO
+                   cutoff=1e-8, Nel=nothing, product=:zipup) -> MPO
 
 Compute or retrieve the ground-state projector P for `H`.
 
@@ -81,13 +80,17 @@ Compute or retrieve the ground-state projector P for `H`.
 - `method=:sp2`: same (at the same `Nel`) but uses SP2 purification.  `Nel` sets the
   target electron count (default: half the number of states, `prod(dim, H.sites) ÷ 2`).
 - `maxdim`, `cutoff`: bond dimension and truncation threshold forwarded to the
-  underlying method.
+  underlying method (`cutoff = nothing`: the purification's default for `product`, 1e-8
+  for `:kpm`).
+- `product`: the MPO × MPO product of the purifications (0.3; see `mcweeny_purify`);
+  `:kpm` takes `:zipup` only. A cached projector answers a true-metric `product` only if
+  it was purified with it; `:zipup` and `:lean` take any cached projector of the method.
 
 The projector comes from `get_density`'s dispatcher (`_density_matrix`,
 physics/Purification.jl), with the rules above: `:kpm` here, unlike `get_density`'s,
 never touches the density cache; `:sp2` runs `sp2_purify`'s default 40 iterations.
-`method=:KPM`, the spelling up to v0.1.1, is a deprecated alias of `:kpm` (until v0.1.1
-`:kpm` was an error here). Up to v0.1.1 `:KPM` also expanded a cached Chebyshev list
+Up to v0.1.1 the value was spelled `:KPM` (`:kpm` was an error here; the old spelling went
+in 0.3), and it also expanded a cached Chebyshev list
 shorter than `Ncheb`, always with cutoff 1e-8, and `:mcweeny`/`:sp2` returned a
 density matrix cached by any method, at any Fermi level or filling.
 """
@@ -96,28 +99,50 @@ function _get_projector(H::TBHamiltonian;
                          fermi::Real      = 0.0,
                          Ncheb::Int       = 300,
                          maxdim::Int      = 40,
-                         cutoff::Float64  = 1e-8,
-                         Nel              = nothing)
-    method = _kpm_method(:_get_projector, :method, method)
+                         cutoff::Union{Nothing,Real} = 1e-8,
+                         Nel              = nothing,
+                         product::Symbol  = :zipup)
+    _check_purification_product(product, "_get_projector")
     if method == :kpm
+        product === :zipup ||
+            throw(ArgumentError("product applies to the purifications (method = :mcweeny " *
+                                "or :sp2), not to method = :kpm, got $(repr(product))"))
         # H._tn_cache when it has ≥ Ncheb moments, else a fresh KPM_Tn(H, Ncheb)
         return _density_matrix(H, :kpm; ϵF=fermi, Ncheb=Ncheb, maxdim=maxdim,
                                cutoff=cutoff, store=false)
     elseif method == :mcweeny
-        cached = _cached_density(H, _density_key(:mcweeny; ϵF=fermi))
+        cached = _cached_density(H, _density_key(:mcweeny; ϵF=fermi); product)
         cached === nothing || return cached
         return _density_matrix(H, :mcweeny; ϵF=fermi, maxiters=30, maxdim=maxdim,
-                               cutoff=cutoff, tol=1e-5, verbose=false)
+                               cutoff=cutoff, tol=1e-5, verbose=false, product=product)
     elseif method == :sp2
         Nel_val = Nel === nothing ? _half_filling(H) : Int(Nel)
-        cached = _cached_density(H, _density_key(:sp2; Nel=Nel_val))
+        cached = _cached_density(H, _density_key(:sp2; Nel=Nel_val); product)
         cached === nothing || return cached
         return _density_matrix(H, :sp2; Nel=Nel_val, maxiters=40, maxdim=maxdim,
-                               cutoff=cutoff, tol=1e-5, verbose=false)
+                               cutoff=cutoff, tol=1e-5, verbose=false, product=product)
     else
         error("Unknown method: :$method. Choose :kpm, :mcweeny, or :sp2")
     end
 end
+
+# The two cutoffs of a marker (`cutoff = nothing` by default, 0.3): the value you set for
+# both, else 1e-8 for its own MPO products and, for the projector, 1e-8 with the zip-up or
+# lean product (as up to 0.2) and `nothing`, the purification's size-aware default
+# min(1e-8, 1e-4/D), with a true-metric one.
+_marker_cutoffs(cutoff, product::Symbol) =
+    (Float64(something(cutoff, 1e-8)),
+     cutoff !== nothing ? cutoff : (_zipup_loop(product) ? 1e-8 : nothing))
+
+# The `product` text of the marker docstrings.
+const _MARKER_PRODUCT_DOC = """
+`product` (0.3) is the MPO × MPO product of the purification of `P` (`method = :mcweeny` or
+`:sp2`; `:kpm` takes `:zipup` only): `:zipup` (default, the 0.2 loop), `:lean`, or a
+true-metric `:densitymatrix`, `:exact` or `:wide`, which keep the boundary of `P` (the ends
+of a chain, edges, domain walls) that the zip-up loop loses (see `mcweeny_purify`), at
+10–30× the time. With a true-metric product `cutoff = nothing` purifies at the size-aware
+min(1e-8, 1e-4/D), D the dimension of the site space; the marker's own products keep the
+zip-up at 1e-8. A cached projector is reused only if it was purified with that product."""
 
 
 # ============================================================
@@ -127,8 +152,8 @@ end
 """
     winding_marker(H::TBHamiltonian, xfunc=nothing;
                    method=:kpm, fermi=0.0, Ncheb=300,
-                   maxdim=15, cutoff=1e-8, Nel=nothing,
-                   quenched=true, l=nothing, Lambda=10) -> Function
+                   maxdim=15, cutoff=nothing, Nel=nothing,
+                   quenched=true, l=nothing, Lambda=10, product=:zipup) -> Function
 
 Compute the real-space winding number and return a closure
 `calculate_winding(uc::Int) -> ComplexF64` that evaluates the local winding
@@ -141,7 +166,7 @@ The winding number operator is
 where `P` is the occupied-band projector, `Q = I − P`, `x̂` is the position
 operator, and `σ_z` is the sublattice chirality (A → +1, B → -1).
 
-`H` must have a 2-component sublattice index (`H.sublattice_s` with dim 2).
+`H` must have a 2-component sublattice index (a sublattice factor of dimension 2).
 `σ_z` is built automatically as the diagonal operator `diag(+1, −1)` on that
 index tensored with identity on the position qubits.
 
@@ -166,15 +191,18 @@ assigns the same x-coordinate to both A and B sites of each UC.
 - `fermi`     : Fermi level in physical energy units (`:kpm` and `:mcweeny`).
 - `Ncheb`     : Chebyshev order when `method=:kpm` and no cache is present.
 - `maxdim`    : MPO bond dimension during all multiplications.
-- `cutoff`    : truncation threshold during all multiplications.
+- `cutoff`    : truncation threshold during all multiplications (`nothing`: 1e-8; see
+                `product` for the projector's).
 - `Nel`       : target electron count for SP2 (default: half the number of states,
                 `prod(dim, H.sites) ÷ 2`).
 - `l`         : qubits per direction; inferred as `H.L ÷ 2` if `nothing`.
 - `Lambda`    : quenching period Λ (angle = xfunc/Λ); sets the Λ prefactor.
+- `product`   : see below.
 
-The keywords `Nchebychev` and `Λ` and the value `method=:KPM` (the spellings up to
-v0.1.1, when this function was `get_W`) are deprecated aliases of `Ncheb`, `Lambda`
-and `:kpm`; passing an old and a new spelling together is an `ArgumentError`.
+$(_MARKER_PRODUCT_DOC)
+
+Up to v0.1.1 this function was `get_W`, with the keywords `Nchebychev` and `Λ` and the
+value `method=:KPM`; those spellings went in 0.3.
 
 # Returns
 `calculate_winding(uc::Int) -> ComplexF64` where `uc` is a 1-indexed unit
@@ -186,20 +214,20 @@ function winding_marker(H::TBHamiltonian, xfunc=nothing;
                fermi::Real      = 0.0,
                Ncheb::Union{Nothing,Int}  = nothing,
                maxdim::Int      = 15,
-               cutoff::Float64  = 1e-8,
+               cutoff::Union{Nothing,Real} = nothing,
                Nel              = nothing,
                quenched::Bool   = true,
                l                = nothing,
                Lambda::Union{Nothing,Real} = nothing,
-               Nchebychev::Union{Nothing,Int} = nothing,   # deprecated: Ncheb
-               Λ::Union{Nothing,Real}  = nothing)          # deprecated: Lambda
-    Ncheb  = _renamed_kw(:winding_marker, :Ncheb, Ncheb, :Nchebychev, Nchebychev, 300)
-    Λ      = _renamed_kw(:winding_marker, :Lambda, Lambda, :Λ, Λ, 10)
-    method = _kpm_method(:winding_marker, :method, method)
+               product::Symbol  = :zipup)
+    Ncheb  = something(Ncheb, 300)
+    Λ      = something(Lambda, 10)
+    _check_purification_product(product, "winding_marker")
+    cutoff, cutoff_P = _marker_cutoffs(cutoff, product)
     _require_binary_position_space(H, "winding_marker")
-    H.sublattice_s === nothing || dim(H.sublattice_s) == 2 ||
-        error("winding_marker requires a 2-component sublattice index (dim=2); got dim=$(dim(H.sublattice_s)).")
-    H.sublattice_s !== nothing ||
+    !has_aux(H, :sublattice) || aux_dim(H, :sublattice) == 2 ||
+        error("winding_marker requires a 2-component sublattice index (dim=2); got dim=$(aux_dim(H, :sublattice)).")
+    has_aux(H, :sublattice) ||
         error("winding_marker requires H.sublattice_s to be set (n_sub=2 sublattice model).")
 
     if xfunc === nothing
@@ -210,7 +238,7 @@ function winding_marker(H::TBHamiltonian, xfunc=nothing;
     end
 
     pos_sites = _pos_sites(H)
-    sub_s     = H.sublattice_s
+    sub_s     = _aux_index(H, :sublattice)
     I_mat     = Matrix{Float64}(LinearAlgebra.I, 2, 2)
     σ_z_mat   = Float64[1 0; 0 -1]
 
@@ -221,7 +249,7 @@ function winding_marker(H::TBHamiltonian, xfunc=nothing;
     xfunc_pos = (i, Lc) -> xfunc(i * 2, Lc)
 
     P       = _get_projector(H; method=method, fermi=fermi, Ncheb=Ncheb,
-                              maxdim=maxdim, cutoff=cutoff, Nel=Nel)
+                              maxdim=maxdim, cutoff=cutoff_P, Nel=Nel, product=product)
     Q       = MPO(H.sites, "Id") - P
     l_bits  = l === nothing ? div(H.L, 2) : l
     L_chain = 2^l_bits
@@ -338,7 +366,8 @@ end
 """
     get_C_op_MPO_from_P(P, L, sites, xfunc, yfunc;
                         l=nothing, Lambda=10, maxdim=500, cutoff=1e-8,
-                        quenched=true, sequential=false, pk_mpo=nothing) -> Function
+                        quenched=true, sequential=false, evaluation=nothing,
+                        column_cutoff=nothing, pk_mpo=nothing) -> Function
 
 Build the real-space Chern marker and return a closure `calculate_chern_number(uc)`
 that evaluates it for unit cell `uc` (1-indexed; see Returns).
@@ -379,6 +408,48 @@ Position operators use xfunc/yfunc directly:
 
 Most accurate for OBC systems or bulk-averaged quantities (no per-site centring).
 
+# Evaluation (`evaluation`, 0.3)
+
+The quenched marker of an orbital α is evaluated in one of three ways:
+
+- `:operator` (the default): the C1–C4 MPOs above, built once, read on each orbital.
+- `:sequential` (`sequential = true`, as up to 0.2): `P` and the position operators are
+  applied to the basis state |α⟩ inside the closure, three MPO × MPS products with `P` per
+  orbital, each truncated at `maxdim` and `cutoff`. It assumes a Hermitian `P`.
+- `:columns`: the column and the row of `P` at the orbital, |p_R⟩ = P|α⟩ and
+  |p_L⟩ = P†|α⟩. With A = sin((x̂ − x_α)/Λ), B = sin((ŷ − y_α)/Λ) (diagonal,
+  A|α⟩ = a|α⟩, B|α⟩ = b|α⟩), |u⟩ = A|p_L⟩, |v⟩ = B|p_R⟩ and Q = 1 − P,
+
+      ⟨α|Q A P B Q − P A Q B P|α⟩ = 2⟨u|P|v⟩ − ⟨u|v⟩ + a b ⟨α|p_R⟩ − a ⟨p_L|v⟩ − b ⟨u|p_R⟩,
+
+  exactly, for any `P` (a truncated `P` is not Hermitian). The four vectors are MPSs
+  truncated in canonical form at `column_cutoff` (`nothing`: 1e-13), the discarded weight
+  per bond relative to the vector's squared norm, which does not grow with the system
+  (a column of an insulator's `P` is localised); `maxdim` does not cap them. ⟨u|P|v⟩ is an
+  exact MPS–MPO–MPS contraction. Two products of `P` with a basis state and one bracket
+  per orbital: the cheapest per evaluated cell, and the marker of the given `P` up to the
+  column truncation, whose bound grows with the number of bonds. From the exact `P` of a
+  Chern insulator at the default: 2e-10 over the 256 cells of a 16 × 16 lattice, 6e-11 at
+  six cells of a 32 × 32 one, where the columns had bonds of 23–27 and `P` 428. Quenched
+  mode only, without `pk_mpo`. Port of Tiago Antão's local marker.
+
+The cost of `:sequential` and `:columns` grows with the number of evaluated cells; the
+operator path pays its products once.
+
+# Accuracy
+
+The operator path (`evaluation = :operator`, and the flat mode) assembles the marker
+operator from up to 24 MPO × MPO products by ITensorMPS's zip-up (`apply`), which
+truncates in a non-orthonormal basis (core/MPOTools.jl §8): neither a smaller `cutoff` nor a
+larger `maxdim` brings it under control. On a 16 × 16 Chern insulator, from the exact P at
+`maxdim = 300`, the local marker was off by 3e-2 (quenched) and 0.2–0.3 (flat) at any cutoff; on
+a 32 × 32 lattice with a domain wall at `maxdim = 48` the bulk marker came out 0.26 (binary
+order) and 0.47 (anti-mirror) instead of 0.99. `sequential = true`
+evaluates the columns of P on each basis state instead (MPO × MPS products) and gave 1e-4 and
+0.991 on the same systems; `evaluation = :columns` reads the marker of the given P to the
+truncation of its columns. Use one of the two for local markers. The operator path warns
+once per session.
+
 In both modes the marker is divided by the unit-cell area `A_cell = |a₁ × a₂|`,
 with `a₁`, `a₂` the steps of `xfunc`/`yfunc` from unit cell 0 to unit cells 1 and
 `L_chain`.
@@ -394,16 +465,24 @@ traceless anti-Hermitian part gave the local markers imaginary parts of O(0.1)
 - `sites`   : full ITensor site index list (`length == L` or `L+1` for sublattice)
 - `xfunc`, `yfunc` : coordinate functions; `i` is 0-indexed over all physical sites
 - `l`       : qubits per spatial direction; inferred as `L ÷ 2` if `nothing`
-- `Lambda`  : quenching period Λ (quenching angle = coord / Λ); `Λ`, the spelling up
-  to v0.1.1, is a deprecated alias
+- `Lambda`  : quenching period Λ (quenching angle = coord / Λ)
 - `maxdim`  : MPO bond dimension during all multiplications
 - `cutoff`  : truncation threshold during all multiplications and subtractions
+  (not the columns of `evaluation = :columns`)
 - `quenched`: `true` = 4-term sin/cos decomposition; `false` = flat operators
-- `sequential`: quenched mode only; `true` skips the C1–C4 MPO×MPO products and
-  applies `P` and the position operators to each basis state inside the closure
-  (see `chern_marker`)
+- `sequential`: quenched mode only; `true` is `evaluation = :sequential`: it skips the
+  C1–C4 MPO×MPO products and applies `P` and the position operators to each basis state
+  inside the closure (see **Evaluation** and **Accuracy**)
+- `evaluation`: `:operator`, `:sequential` or `:columns` (see **Evaluation**); `nothing`
+  (default) follows `sequential`. `:sequential` and `:columns` need `quenched = true`
+  (`sequential = true` with `quenched = false` runs the flat operator path, as up to 0.2)
+- `column_cutoff`: the truncation of the columns of `:columns` (`nothing`: 1e-13); an
+  error with another evaluation
 - `pk_mpo`  : optional MPO `PK` (e.g. a valley projector, see `valley_chern_marker`);
-  when given, the marker is evaluated as `⟨α|PK C_op PK|α⟩`
+  when given, the marker is evaluated as `⟨α|PK C_op PK|α⟩` (not with `:columns`).
+  A `PK` inside the occupied space has `PK·Q = 0`, which removes the `Q X P Y Q` half
+  of `C_op`: the value is then half the Chern marker of the occupied bands restricted to
+  the states in `PK` (`valley_chern_marker` doubles it)
 
 # Returns
 `calculate_chern_number(uc::Int) -> ComplexF64` where `uc` is a 1-indexed
@@ -437,11 +516,12 @@ function get_C_op_MPO_from_P(P, L, sites, xfunc, yfunc;
                               cutoff::Float64 = 1e-8,
                               quenched::Bool  = true,
                               sequential::Bool = false,
-                              pk_mpo          = nothing,
-                              Λ::Union{Nothing,Real} = nothing)   # deprecated: Lambda
-    Λ = _renamed_kw(:get_C_op_MPO_from_P, :Lambda, Lambda, :Λ, Λ, 10)
+                              evaluation      = nothing,
+                              column_cutoff   = nothing,
+                              pk_mpo          = nothing)
+    Λ = something(Lambda, 10)
     return _chern_marker(P, L, sites, xfunc, yfunc; l, Λ, maxdim, cutoff, quenched,
-                         sequential, pk_mpo)
+                         sequential, evaluation, column_cutoff, pk_mpo)
 end
 
 """
@@ -463,11 +543,50 @@ it is up to 0.16i per unit cell. Up to v0.1.1 it was the imaginary part of every
 """
 _hermitian_diag(z::Number) = complex(real(z))
 
+# The once-per-session warning of the operator path (see **Accuracy** in
+# get_C_op_MPO_from_P): the quenched mode without `sequential`, and the flat mode.
+_warn_marker_operator_path() =
+    @warn "Chern marker: the marker operator is assembled from MPO × MPO zip-up products, " *
+          "whose truncation neither cutoff nor maxdim controls (local errors of 3e-2 to 0.3 " *
+          "on a 16 × 16 Chern insulator from the exact P); evaluation = :columns or " *
+          "sequential = true (quenched mode, on the CPU) evaluates the columns of P instead." maxlog=1 _id=:chern_marker_operator_path
+
+# The evaluation of a Chern marker (0.3): `evaluation` when given, else `sequential` (the 0.2
+# keyword) picks :sequential or :operator; the checks of the keywords that go with it.
+# `sequential = true` with `quenched = false` runs the flat operator path, as up to 0.2.
+function _marker_evaluation(evaluation, sequential::Bool; quenched::Bool = true,
+                            pk_mpo = nothing, column_cutoff = nothing)
+    mode = if evaluation === nothing
+        sequential ? :sequential : :operator
+    else
+        evaluation in (:operator, :sequential, :columns) ||
+            throw(ArgumentError("evaluation must be :operator, :sequential or :columns, " *
+                                "got $(repr(evaluation))"))
+        sequential && evaluation !== :sequential &&
+            throw(ArgumentError("sequential = true is evaluation = :sequential; got also " *
+                                "evaluation = $(repr(evaluation))"))
+        evaluation !== :operator && !quenched &&
+            throw(ArgumentError("evaluation = $(repr(evaluation)) needs quenched = true"))
+        evaluation
+    end
+    mode === :columns && pk_mpo !== nothing &&
+        throw(ArgumentError("evaluation = :columns does not take pk_mpo (valley_chern_marker)"))
+    column_cutoff === nothing || mode === :columns ||
+        throw(ArgumentError("column_cutoff applies to evaluation = :columns only"))
+    return mode
+end
+
+# The default truncation of the columns of P in `evaluation = :columns`: discarded weight
+# per bond relative to the column's squared norm (the column is localised, its norm does
+# not grow with the system).
+const _COLUMN_CUTOFF = 1e-13
+
 """
     _chern_marker(P, L, sites, xfunc, yfunc; l, Λ, maxdim, cutoff, quenched,
-                  sequential, pk_mpo, to_device=_on_host, device_type=ComplexF64,
+                  sequential, evaluation=nothing, column_cutoff=nothing, pk_mpo,
+                  to_device=_on_host, device_type=ComplexF64,
                   q_add=(), q_trunc=(), c_trunc=(), flat_trunc=(:maxdim, :cutoff),
-                  progress=nothing, after_step=nothing) -> Function
+                  progress=nothing, after_step=nothing, layout_H=nothing) -> Function
 
 The Chern-marker assembly of `get_C_op_MPO_from_P` (documented there), also run on
 GPU MPOs by `chern_marker_gpu`. The operators the kernel builds itself (the identity of
@@ -480,6 +599,8 @@ differs, with the CPU values as defaults: `q_add` for the sum `Q = +(I, −1.0·
 `progress(stage, M)` is called with `:positions` (quenched position operators
 built), `:products` (the eight P/Q products), `:C1` … `:C4` (with that operator)
 and `after_step()` after Q, the products, each of C1–C4 and the flat operator.
+`layout_H`, a Hamiltonian in another site layout on the sites of `P`, gives the
+sublattice, the position sites and the probes of that layout (`chern_marker`).
 """
 function _chern_marker(P, L, sites, xfunc, yfunc;
                        l               = nothing,
@@ -488,6 +609,8 @@ function _chern_marker(P, L, sites, xfunc, yfunc;
                        cutoff::Real    = 1e-8,
                        quenched::Bool  = true,
                        sequential::Bool = false,
+                       evaluation      = nothing,
+                       column_cutoff   = nothing,
                        pk_mpo          = nothing,
                        to_device       = _on_host,
                        device_type::Type = ComplexF64,
@@ -496,19 +619,31 @@ function _chern_marker(P, L, sites, xfunc, yfunc;
                        c_trunc::Tuple  = (),
                        flat_trunc::Tuple = (:maxdim, :cutoff),
                        progress        = nothing,
-                       after_step      = nothing)
+                       after_step      = nothing,
+                       layout_H        = nothing)
     step!() = after_step === nothing || after_step()
+    mode = _marker_evaluation(evaluation, sequential; quenched, pk_mpo, column_cutoff)
+    (quenched && mode !== :operator) || _warn_marker_operator_path()
     l_bits  = l === nothing ? div(L, 2) : l
     L_chain = 2^l_bits
 
     # Detect sublattice: when sites has L+1 entries the last one is the aux index.
     # n_sub > 1 means pos MPOs are built on pos_sites only, then extended via
     # postpend_op(⋅, sub_s, I) so their site indices match H.sites throughout.
-    n_sub     = length(sites) > L ? dim(sites[L+1]) : 1
+    # A Hamiltonian in another site layout (`layout_H`, the anti-mirror one) gives the
+    # sublattice through its register, the position sites in label order, and the lift and
+    # probes of the layout (to_layout, aux_embed, layout_state).
+    n_sub     = layout_H !== nothing ?
+                (has_aux(layout_H, :sublattice) ? aux_dim(layout_H, :sublattice) : 1) :
+                length(sites) > L ? dim(sites[L+1]) : 1
     has_sub   = n_sub > 1
-    pos_sites = has_sub ? collect(sites[1:L]) : collect(sites)
-    sub_s     = has_sub ? sites[L+1] : nothing
+    pos_sites = layout_H !== nothing ? position_sites(layout_H) :
+                has_sub ? collect(sites[1:L]) : collect(sites)
+    sub_s     = layout_H !== nothing ? nothing : has_sub ? sites[L+1] : nothing
     I_mat     = has_sub ? Matrix{Float64}(LinearAlgebra.I, n_sub, n_sub) : nothing
+    # a position operator (built on pos_sites) on all the sites
+    lift_pos(op) = layout_H !== nothing ? aux_embed(to_layout(op, layout_H), layout_H) :
+                   has_sub ? postpend_op(op, sub_s, I_mat) : op
 
     # For building position MPOs over 2^L unit cells, adapt xfunc/yfunc:
     # xfunc_pos(i_uc, Lc) maps 0-indexed UC number to x-coordinate.
@@ -532,7 +667,14 @@ function _chern_marker(P, L, sites, xfunc, yfunc;
 
     # Closure that builds the basis MPS for physical site alpha (1-indexed).
     # For sublattice: big-endian position bits + sublattice index via _product_state_mps.
-    make_alpha_mps = if has_sub
+    make_alpha_mps = if layout_H !== nothing
+        alpha -> begin
+            n_cell = (alpha - 1) ÷ n_sub
+            sub    = (alpha - 1) % n_sub + 1
+            to_device(layout_state(layout_H, n_cell;
+                                   aux = has_sub ? (sublattice = sub,) : (;)), device_type)
+        end
+    elseif has_sub
         all_sites = collect(sites)
         alpha -> begin
             n_cell   = (alpha - 1) ÷ n_sub
@@ -552,13 +694,13 @@ function _chern_marker(P, L, sites, xfunc, yfunc;
         sinY_op_p = get_siny_op(L, pos_sites, L_chain, Λ, yfunc_pos)
         cosY_op_p = get_cosy_op(L, pos_sites, L_chain, Λ, yfunc_pos)
 
-        sinX_op = to_device(has_sub ? postpend_op(sinX_op_p, sub_s, I_mat) : sinX_op_p, device_type)
-        cosX_op = to_device(has_sub ? postpend_op(cosX_op_p, sub_s, I_mat) : cosX_op_p, device_type)
-        sinY_op = to_device(has_sub ? postpend_op(sinY_op_p, sub_s, I_mat) : sinY_op_p, device_type)
-        cosY_op = to_device(has_sub ? postpend_op(cosY_op_p, sub_s, I_mat) : cosY_op_p, device_type)
+        sinX_op = to_device(lift_pos(sinX_op_p), device_type)
+        cosX_op = to_device(lift_pos(cosX_op_p), device_type)
+        sinY_op = to_device(lift_pos(sinY_op_p), device_type)
+        cosY_op = to_device(lift_pos(cosY_op_p), device_type)
         progress === nothing || progress(:positions, nothing)
 
-        if sequential
+        if mode === :sequential
             # Sequential mode: skip C1–C4 MPO construction; instead apply MPOs to
             # the basis MPS |α⟩ inside the closure.  Avoids expensive MPO×MPO products
             # at the cost of more MPS-MPO applies per site.
@@ -602,6 +744,44 @@ function _chern_marker(P, L, sites, xfunc, yfunc;
                          sin_x * inner(Pα', cosX_op, Q_sinΔY_Pα)
 
                     (cq - cp) * 2im * π * Λ^2
+                end, 1:n_sub) / A_cell |> _hermitian_diag
+            end
+
+        elseif mode === :columns
+            # The column and the row of P at each orbital (0.3; port of Tiago Antão's
+            # local marker). With A = sin((x̂ − x_α)/Λ) and
+            # B = sin((ŷ − y_α)/Λ) (diagonal: A|α⟩ = a|α⟩, B|α⟩ = b|α⟩),
+            # |p_R⟩ = P|α⟩, |p_L⟩ = P†|α⟩, |u⟩ = A|p_L⟩, |v⟩ = B|p_R⟩, Q = 1 − P:
+            #   ⟨α|Q A P B Q − P A Q B P|α⟩
+            #     = 2⟨u|P|v⟩ − ⟨u|v⟩ + a b ⟨α|p_R⟩ − a ⟨p_L|v⟩ − b ⟨u|p_R⟩,
+            # exactly, for any P (a truncated P is not Hermitian). The columns are MPSs,
+            # truncated in canonical form at `column_cutoff` only: a `maxdim` cap would
+            # truncate u and v (bond up to 4χ(p)) whatever the cutoff. ⟨u|P|v⟩ is an exact
+            # MPS–MPO–MPS contraction.
+            Pd   = swapprime(dag(P), 0 => 1)
+            ccut = Float64(something(column_cutoff, _COLUMN_CUTOFF))
+            col(O, ψ) = apply(O, ψ; alg = "naive", truncate = true, cutoff = ccut)
+            calculate_chern_number = uc -> begin
+                xc = xfunc_pos(uc - 1, L_chain)    # the position operators' value on the cell
+                yc = yfunc_pos(uc - 1, L_chain)
+                sum(sub -> begin
+                    alpha = (uc - 1) * n_sub + sub
+                    α     = make_alpha_mps(alpha)
+                    x     = xfunc(alpha - 1, L_chain)
+                    y     = yfunc(alpha - 1, L_chain)
+                    cos_x, sin_x = cos(x / Λ), sin(x / Λ)
+                    cos_y, sin_y = cos(y / Λ), sin(y / Λ)
+                    a = sin((xc - x) / Λ)          # 0 unless x_α is not the cell's position
+                    b = sin((yc - y) / Λ)
+                    A = _dsum(cos_x * sinX_op, -sin_x * cosX_op)
+                    B = _dsum(cos_y * sinY_op, -sin_y * cosY_op)
+                    pR = col(P, α)
+                    pL = col(Pd, α)
+                    u  = col(A, pL)
+                    v  = col(B, pR)
+                    ch = 2 * inner(u', P, v) - inner(u, v) + a * b * inner(α, pR) -
+                         a * inner(pL, v) - b * inner(u, pR)
+                    ch * 2im * π * Λ^2
                 end, 1:n_sub) / A_cell |> _hermitian_diag
             end
 
@@ -698,8 +878,8 @@ function _chern_marker(P, L, sites, xfunc, yfunc;
         # Flat mode: build global position MPOs directly from xfunc/yfunc
         x_op_p = get_diagonal_mpo(L, pos_sites, i -> xfunc_pos(i - 1, L_chain))
         y_op_p = get_diagonal_mpo(L, pos_sites, i -> yfunc_pos(i - 1, L_chain))
-        x_op   = to_device(has_sub ? postpend_op(x_op_p, sub_s, I_mat) : x_op_p, device_type)
-        y_op   = to_device(has_sub ? postpend_op(y_op_p, sub_s, I_mat) : y_op_p, device_type)
+        x_op   = to_device(lift_pos(x_op_p), device_type)
+        y_op   = to_device(lift_pos(y_op_p), device_type)
 
         T1   = apply(Q, apply(x_op, apply(P, apply(y_op, Q;
                      maxdim=maxdim, cutoff=cutoff); maxdim=maxdim, cutoff=cutoff);
@@ -734,8 +914,9 @@ end
 """
     chern_marker(H::TBHamiltonian, xfunc=nothing, yfunc=nothing;
                  method=:kpm, fermi=0.0, l=nothing, Lambda=10,
-                 Ncheb=300, maxdim=500, cutoff=1e-8,
-                 Nel=nothing, quenched=true, sequential=false) -> Function
+                 Ncheb=300, maxdim=500, cutoff=nothing,
+                 Nel=nothing, quenched=true, sequential=false, evaluation=nothing,
+                 column_cutoff=nothing, product=:zipup) -> Function
 
 High-level wrapper: compute the ground-state projector via `method` and
 return the Chern marker closure from `get_C_op_MPO_from_P`.
@@ -754,18 +935,27 @@ For a sublattice model the functions still receive the physical site number
 `uc ∈ 1 … 2^L` and sums over the `n_sub` atoms of that cell (see Returns).
 
 Reuses `H._tn_cache` or `H._density_cache` when available.  `maxdim` and
-`cutoff` are forwarded uniformly to the projector computation and to all
-MPO multiplications in the Chern marker assembly.
+`cutoff` (`nothing`: 1e-8) are forwarded to the projector computation and to all
+MPO multiplications in the Chern marker assembly; the columns of
+`evaluation = :columns` are truncated at `column_cutoff` (`nothing`: 1e-13) instead.
+The projector assumes a Hermitian `H`: a purification or KPM density of an `H` with
+‖H − H†‖/‖H‖ above 1e-6 warns, once per session (see `get_density`).
 
-`Lambda` is the quenching period Λ (see `get_C_op_MPO_from_P`). The keywords `Λ` and
-`Nchebychev` and the value `method=:KPM` (the spellings up to v0.1.1, when this
-function was `get_C`) are deprecated aliases of `Lambda`, `Ncheb` and `:kpm`; passing
-an old and a new spelling together is an `ArgumentError` (up to v0.1.1 `Lambda`
-silently won over `Λ`).
+$(_MARKER_PRODUCT_DOC) The column evaluations (`evaluation = :columns`, `sequential = true`)
+read the boundary of whatever `P` they are given: for edges and domain walls combine them
+with a true-metric `product`.
 
-`sequential=true` (quenched mode only) skips the C1–C4 MPO×MPO products and
-instead applies `P` and the position operators to each basis state inside the
-closure: cheaper setup, more MPO–MPS applies per evaluated unit cell.
+`Lambda` is the quenching period Λ (see `get_C_op_MPO_from_P`). Up to v0.1.1 this function
+was `get_C`; its keywords `Λ` and `Nchebychev` and the value `method=:KPM` went in 0.3.
+
+`evaluation` (0.3; quenched mode, CPU) chooses how the marker is read from `P` (see
+**Evaluation** in `get_C_op_MPO_from_P`): `:operator` (the default, the C1–C4 MPOs),
+`:sequential` (`sequential = true`: `P` and the position operators applied to each basis
+state, three truncated products with `P` per orbital) or `:columns` (the column and the row
+of `P` at each orbital and one exact bracket: the marker of the given `P` to the truncation
+of its columns, the cheapest per evaluated cell). Use `:columns` or `:sequential` for local
+markers: the operator path is not controlled by `cutoff` or `maxdim` (see **Accuracy** in
+`get_C_op_MPO_from_P`) and warns once per session.
 
 See `get_C_op_MPO_from_P` for full documentation of the remaining arguments.
 
@@ -782,16 +972,28 @@ function chern_marker(H::TBHamiltonian, xfunc=nothing, yfunc=nothing;
                Lambda::Union{Nothing,Real} = nothing,
                Ncheb::Union{Nothing,Int}   = nothing,
                maxdim::Int      = 500,
-               cutoff::Float64  = 1e-8,
+               cutoff::Union{Nothing,Real} = nothing,
                Nel              = nothing,
                quenched::Bool   = true,
                sequential::Bool = false,
-               Λ::Union{Nothing,Real}         = nothing,   # deprecated: Lambda
-               Nchebychev::Union{Nothing,Int} = nothing)   # deprecated: Ncheb
-    Λ_val = Float64(_renamed_kw(:chern_marker, :Lambda, Lambda, :Λ, Λ, 10))
-    Ncheb  = _renamed_kw(:chern_marker, :Ncheb, Ncheb, :Nchebychev, Nchebychev, 300)
-    method = _kpm_method(:chern_marker, :method, method)
-    _require_binary_position_space(H, "chern_marker")
+               evaluation       = nothing,
+               column_cutoff    = nothing,
+               product::Symbol  = :zipup)
+    Λ_val = Float64(something(Lambda, 10))
+    Ncheb  = something(Ncheb, 300)
+    _check_purification_product(product, "chern_marker")
+    _marker_evaluation(evaluation, sequential; quenched, column_cutoff)   # before the projector
+    cutoff, cutoff_P = _marker_cutoffs(cutoff, product)
+    if _in_layout(H)
+        # another layout: the same assembly, with the position operators and probes of the
+        # layout (_chern_marker's `layout_H`); a sublattice factor at most, as below
+        (has_aux(H, :spin) || has_aux(H, :nambu) || has_aux(H, :layer)) &&
+            throw(ArgumentError("chern_marker takes a sublattice factor at most"))
+        _is_binary_position_space(H) ||
+            throw(ArgumentError("chern_marker needs every cell of the register"))
+    else
+        _require_binary_position_space(H, "chern_marker")
+    end
     if xfunc === nothing || yfunc === nothing
         geom = H.geometry_uc !== nothing ? H.geometry_uc :
                H.geometry   !== nothing ? H.geometry   :
@@ -800,10 +1002,12 @@ function chern_marker(H::TBHamiltonian, xfunc=nothing, yfunc=nothing;
         yfunc === nothing && (yfunc = (i, _) -> geom(i + 1)[2])
     end
     P = _get_projector(H; method=method, fermi=fermi, Ncheb=Ncheb,
-                       maxdim=maxdim, cutoff=cutoff, Nel=Nel)
-    return get_C_op_MPO_from_P(P, H.L, H.sites, xfunc, yfunc;
-                                l=l, Lambda=Λ_val, maxdim=maxdim, cutoff=cutoff,
-                                quenched=quenched, sequential=sequential)
+                       maxdim=maxdim, cutoff=cutoff_P, Nel=Nel, product=product)
+    _in_layout(H) &&
+        return _chern_marker(P, H.L, H.sites, xfunc, yfunc; l, Λ = Λ_val, maxdim, cutoff,
+                             quenched, sequential, evaluation, column_cutoff, layout_H = H)
+    return _chern_marker(P, H.L, H.sites, xfunc, yfunc; l, Λ = Λ_val, maxdim, cutoff,
+                         quenched, sequential, evaluation, column_cutoff)
 end
 
 
@@ -830,13 +1034,14 @@ index.  The returned MPO shares the same site indices as `H.mpo`.
 function get_valley_operator(H::TBHamiltonian;
                              maxdim::Int     = 500,
                              cutoff::Float64 = 1e-8)
-    _require_binary_position_space(H, "get_valley_operator")
+    # in the anti-mirror layout add_hopping_2D! builds on the layout
+    _in_layout(H) || _require_binary_position_space(H, "get_valley_operator")
     H.Lx !== nothing ||
         error("get_valley_operator requires a 2D Hamiltonian (H.Lx must be set).")
-    H.sublattice_s !== nothing ||
+    has_aux(H, :sublattice) ||
         error("get_valley_operator requires a sublattice Hamiltonian.")
-    dim(H.sublattice_s) == 2 ||
-        error("get_valley_operator requires 2 sublattices (honeycomb); got $(dim(H.sublattice_s)).")
+    aux_dim(H, :sublattice) == 2 ||
+        error("get_valley_operator requires 2 sublattices (honeycomb); got $(aux_dim(H, :sublattice)).")
 
     Lx = H.Lx
     Ly = H.L - Lx
@@ -886,34 +1091,61 @@ end
 """
     valley_chern_marker(H, xfunc=nothing, yfunc=nothing;
                         valley=:K, use_sign=true, method=:mcweeny, fermi=0.0, l=nothing,
-                        Lambda=10, Ncheb=300, maxdim=500, cutoff=1e-8,
-                        Nel=nothing, quenched=true, sequential=false) -> Function
+                        Lambda=10, Ncheb=300, maxdim=500, cutoff=nothing,
+                        Nel=nothing, quenched=true, sequential=false,
+                        product=:zipup) -> Function
 
-Compute the valley-resolved Chern marker and return a closure
-`calculate_valley_chern(uc::Int) -> ComplexF64`.
+The valley-resolved Chern marker of a honeycomb Hamiltonian, as a closure
+`calculate_valley_chern(uc::Int) -> ComplexF64` (summed over the atoms of the unit cell
+`uc`, as `chern_marker`).
 
-The valley operator V is built automatically via `get_valley_operator(H)`.
-Its sign S = sign(V) is computed via `sign_mpo` (McWeeny purification),
-giving eigenvalues in {−1, +1}.  The occupied K-valley projector is then
+The valley operator V = `get_valley_operator(H)` is a Haldane-type next-nearest-neighbour
+operator, V(k) = v(k)·1 on the two sublattices, with v(K) = +1, v(K′) = −1 and v = 0 on
+the Γ–M lines. With `use_sign = true`, S = sign(V) (`sign_mpo`) is the indicator of the half
+of the Brillouin zone around each valley (+1 around K, −1 around K′, 0 on the lines where
+v = 0), and the occupied states of one valley are
 
-    PK = P · (I ± S) / 2 · P
+    PK = P · (I ± S) / 2 · P        (`valley = :K` → +, `:K_prime` → −)
 
-where `P` is the ground-state projector and the sign is chosen by `valley`
-(`:K` → +, `:K_prime` → −).  The PK is symmetrized and passed as `pk_mpo`
-to `get_C_op_MPO_from_P`, which evaluates the Chern marker as
-`⟨α|PK C_op PK|α⟩`.
+with `P` the ground-state projector. The value is the Chern marker of the occupied bands
+restricted to the states in PK, 4π Im⟨α|PK X Q Y PK|α⟩ per cell area: PK (symmetrised) is
+passed as `pk_mpo` to `get_C_op_MPO_from_P`, and the result doubled, since PK·Q = 0 removes
+one of the two halves of the marker operator. (The marker of PK as a projector, with
+1 − PK in place of Q, is a different and non-local quantity.)
+
+V has exact zero modes on the Γ–M lines (16 at 8 × 8 cells). The exact sign keeps them at
+0, but `sign_mpo` cannot: they sit at an unstable fixed point of its iteration, and
+truncation decides where they end up. That moves single bulk cells, by up to 1e-2 on gapped
+graphene at 8 × 8 cells and up to 0.15 on the Haldane model (0.1 at 16 × 16).
+
+# What it measures
+In the bulk of a gapped system, the Berry flux of the occupied bands through the half of the
+Brillouin zone around the valley, divided by 2π. It is **not quantised**: for graphene with
+on-site energies +M and −M on sublattices 1 and 2 (hopping t), C_K = +0.317 at M = 0.5t
+(+0.316 from a 16 × 16 dense calculation, +0.303 at 8 × 8), tending to +1/2 as M → 0 and
+smaller for larger M. C_K′ = −C_K for a real H. C_K + C_K′ tends to the Chern marker deep
+in the bulk of large systems, slowly: for the Haldane model (t₂ = 0.1t, φ = π/2) it is
+−0.84 against −0.97 at 8 × 8 cells and −0.91 against −1.00 at 16 × 16. It needs a bulk gap
+at `fermi`; without one the value means nothing. S decays only as 1/distance along the
+lattice lines, so the marker is quasi-local: cells must sit farther from the edges than for
+`chern_marker`.
+
+Up to 0.2.2 the value was half of this (the factor 2 above was missing).
 
 # Arguments
 - `valley`   : `:K` or `:K_prime`.
-- `use_sign` : if `true` (default), sharpen V to eigenvalues {−1,+1} via
-               `sign_mpo` before forming the valley projector.  Set to
-               `false` to use V directly (cheaper but less accurate when
-               the valley operator spectrum is not already close to ±1).
+- `use_sign` : `true` (default): the projector above. `false`: V in place of S, so that a
+               bulk state at k is weighted by ((1 ± v(k))/2)²: strictly local, but a
+               different quantity from the half-zone flux (also doubled).
 
 All remaining arguments are forwarded to `_get_projector` and
-`get_C_op_MPO_from_P`; see those functions for documentation. The keywords `Λ` and
-`Nchebychev` and the value `method=:KPM` (the spellings up to v0.1.1, when this
-function was `get_valley_C`) are deprecated aliases of `Lambda`, `Ncheb` and `:kpm`.
+`get_C_op_MPO_from_P`; see those functions for documentation (up to v0.1.1 this function
+was `get_valley_C`). As for `chern_marker`, `sequential = true` is the evaluation to use for
+local values (see **Accuracy** in `get_C_op_MPO_from_P`); PK itself is still formed by
+MPO × MPO products. `cutoff = nothing` is 1e-8.
+
+$(_MARKER_PRODUCT_DOC) With `use_sign` the sign of V is purified with
+`product` too (`sign_mpo`).
 """
 function valley_chern_marker(H::TBHamiltonian,
                       xfunc=nothing, yfunc=nothing;
@@ -925,16 +1157,18 @@ function valley_chern_marker(H::TBHamiltonian,
                       Lambda::Union{Nothing,Real} = nothing,
                       Ncheb::Union{Nothing,Int}   = nothing,
                       maxdim::Int     = 500,
-                      cutoff::Float64 = 1e-8,
+                      cutoff::Union{Nothing,Real} = nothing,
                       Nel             = nothing,
                       quenched::Bool  = true,
                       sequential::Bool = false,
-                      Λ::Union{Nothing,Real}         = nothing,   # deprecated: Lambda
-                      Nchebychev::Union{Nothing,Int} = nothing)   # deprecated: Ncheb
-    Λ     = _renamed_kw(:valley_chern_marker, :Lambda, Lambda, :Λ, Λ, 10)
-    Ncheb  = _renamed_kw(:valley_chern_marker, :Ncheb, Ncheb, :Nchebychev, Nchebychev, 300)
-    method = _kpm_method(:valley_chern_marker, :method, method)
-    _require_binary_position_space(H, "valley_chern_marker")
+                      product::Symbol = :zipup)
+    Λ     = something(Lambda, 10)
+    Ncheb  = something(Ncheb, 300)
+    _check_purification_product(product, "valley_chern_marker")
+    cutoff, cutoff_P = _marker_cutoffs(cutoff, product)
+    _in_layout(H) || _require_binary_position_space(H, "valley_chern_marker")
+    _in_layout(H) && (has_aux(H, :spin) || has_aux(H, :nambu) || has_aux(H, :layer)) &&
+        throw(ArgumentError("valley_chern_marker takes a sublattice factor only"))
     valley in (:K, :K_prime) ||
         error("valley must be :K or :K_prime, got :$valley")
 
@@ -947,19 +1181,27 @@ function valley_chern_marker(H::TBHamiltonian,
     end
 
     V_mpo = get_valley_operator(H; maxdim=maxdim, cutoff=cutoff)
-    S     = use_sign ? sign_mpo(V_mpo, collect(H.sites); maxdim=maxdim, cutoff=cutoff) : V_mpo
+    S     = use_sign ? sign_mpo(V_mpo, collect(H.sites); maxdim=maxdim, cutoff=cutoff_P,
+                                product=product) : V_mpo
     P     = _get_projector(H; method=method, fermi=fermi, Ncheb=Ncheb,
-                           maxdim=maxdim, cutoff=cutoff, Nel=Nel)
+                           maxdim=maxdim, cutoff=cutoff_P, Nel=Nel, product=product)
     vsign = valley == :K ? 1.0 : -1.0
     I_mpo = MPO(H.sites, "Id")
     PK_v  = 0.5 * +(I_mpo, vsign * S; maxdim=maxdim, cutoff=cutoff)
     PK    = apply(P, apply(PK_v, P; maxdim=maxdim, cutoff=cutoff); maxdim=maxdim, cutoff=cutoff)
     PK    = 0.5 * +(PK, dag(swapprime(PK, 0, 1)); maxdim=maxdim, cutoff=cutoff)
 
-    return get_C_op_MPO_from_P(P, H.L, H.sites, xfunc, yfunc;
-                                l=l, Lambda=Λ, maxdim=maxdim, cutoff=cutoff,
-                                quenched=quenched, sequential=sequential,
-                                pk_mpo=PK)
+    # the position operators and probes of the layout, as in chern_marker
+    C_half = _in_layout(H) ?
+        _chern_marker(P, H.L, H.sites, xfunc, yfunc; l, Λ = Λ, maxdim, cutoff, quenched,
+                      sequential, pk_mpo = PK, layout_H = H) :
+        get_C_op_MPO_from_P(P, H.L, H.sites, xfunc, yfunc;
+                            l=l, Lambda=Λ, maxdim=maxdim, cutoff=cutoff,
+                            quenched=quenched, sequential=sequential,
+                            pk_mpo=PK)
+    # PK·Q = 0 keeps only the P X Q Y P half of the marker operator (see the docstring)
+    calculate_valley_chern(uc) = 2 * C_half(uc)
+    return calculate_valley_chern
 end
 
 
@@ -967,9 +1209,11 @@ end
 # 7. Thouless charge pump — 1D adiabatic invariant
 # ============================================================
 #
-# Computes the pumped charge per cycle (= Chern number) from the local marker
+# Computes the local marker of the pumped charge per cycle
 #
 #   M1Q(r, t) = ⟨r| P(t) U†(t) x̂ U(t) P(t) |r⟩,   C = M1Q(r, T) − M1Q(r, 0)
+#
+# (summed over one bulk unit cell and divided by its length: the particles pumped per cycle)
 #
 # where U(t) is the adiabatic evolution generated by h(t) = [Ṗ(t), P(t)] and
 # propagated with a second-order Taylor step.  P(t) is supplied as an array of
@@ -992,18 +1236,21 @@ length `N = 2^L`, and returns the raw coordinate.  For a 1-indexed chain:
 `xfunc(i, N) = Float64(i + 1)`.
 
 - `quenched=false` (default): diagonal entries are `xfunc(i, N)` directly.
-- `quenched=true`: entries are `Λ * sin(xfunc(i, N) / Λ)` with Λ = `Lambda`, which
-  smooths the discontinuity at PBC at the cost of a `Λ` prefactor.  A negative
-  `Lambda` (the default `-1.0`) means `Λ = N` (one full period), giving
-  `sin(x/N) * N ≈ x` for `x ≪ N`.
-
-`Λ`, the spelling up to v0.1.1, is a deprecated alias of `Lambda`.
+- `quenched=true`: entries are `Λ * sin(xfunc(i, N) / Λ)` with Λ = `Lambda`; a negative
+  `Lambda` (the default, `-1.0`) means `Λ = N`. This is not periodic over the chain: at
+  `Λ = N` the last site sits at `N sin(1) ≈ 0.84N`, so the jump at the periodic boundary
+  stays. The pump marker read at a site `r` is then about the flat one times the local slope
+  `cos(x_r/Λ)` (about 0.9 in the middle of the chain at `Λ = N`). A periodic coordinate needs
+  `Λ = N/(2π)`, where the slope `cos(2πx_r/N)` runs from +1 at `x = 0` to −1 in the middle
+  of the chain. The marker follows the slope only where it changes little across a unit cell
+  and the localisation length: in the middle of the 32-site Aubry–André pump of the topology
+  example (see `thouless_pump`), the cell sum is −0.88 times the flat one, and near `x = N/4`,
+  where the slope vanishes, dividing by it fails.
 """
 function get_pump_xop(L::Int, sites::Vector{<:Index}, xfunc;
                       quenched::Bool = false,
-                      Lambda::Union{Nothing,Real} = nothing,
-                      Λ::Union{Nothing,Real}      = nothing)   # deprecated: Lambda
-    Λ     = _renamed_kw(:get_pump_xop, :Lambda, Lambda, :Λ, Λ, -1.0)
+                      Lambda::Union{Nothing,Real} = nothing)
+    Λ     = something(Lambda, -1.0)
     N     = 2^L
     Λ_val = Λ < 0 ? Float64(N) : Λ
     if quenched
@@ -1019,26 +1266,47 @@ end
                   verbose=false, return_trajectory=false)
         -> Float64, or (; C, trajectory) with return_trajectory=true
 
-Compute the Thouless pump invariant (Chern number) using the local M1Q marker:
+The local M1Q marker of a Thouless pump over one cycle, at the site `r_center`:
 
-    M1Q(r, t) = ⟨r| P(t) U†(t) x̂ U(t) P(t) |r⟩
+    M1Q(r, t) = ⟨r| P(t) U†(t) x̂ U(t) P(t) |r⟩,   C = M1Q(r, T) − M1Q(r, 0)
 
 where U(t) is the adiabatic evolution operator generated by h(t) = [∂P/∂t, P(t)],
 propagated with a second-order Taylor step:
 
     U(k) = (I + h(k−1) dt + h(k−1)² dt²/2) U(k−1),  U(0) = I
 
-The invariant is C = M1Q(r, T) − M1Q(r, 0), evaluated at site `r_center`.
-Finite differences for ∂P/∂t use central differences (one-sided at endpoints).
+`P_array[k]` is P((k−1)·dt), k = 1…Nt, over one period T = Nt·dt, and the cycle closes
+with P(T) = P(0) = `P_array[1]`. M1Q(k·dt) is read with P(k·dt): `P_array[k+1]`, and
+`P_array[1]` at T. Finite differences for ∂P/∂t use central differences (one-sided at
+the endpoints).
+
+**What C measures.** At one site, C is weighted by the filled bands' weight on that site
+and is not quantised. The sum of C over the sites of one bulk unit cell, divided by the
+length a of the cell (in the units of a flat `x_op`), is the number of particles pumped
+per cycle, positive towards +x. On the Aubry–André pump of the topology example (32
+sites, b = 1/3, so a = 3 sites, the lowest band filled: one particle per cycle towards
+−x), in the limit of small `dt`, single bulk sites give C between −0.10 and −1.45 and the
+central cell, summed and divided by a, −0.999.
+
+**Accuracy.** The step is first order in `dt`, and truncation adds up over the steps: on
+that example, with exact projectors, the central cell gives −0.993 at Nt = 200 and
+`cutoff = 1e-12`, but −0.928 at the default `1e-8` (−0.972 and −0.956 at Nt = 60). Use
+`cutoff ≤ 1e-12` for converged values. The Taylor step is not exactly unitary, and its
+error enters C multiplied by x at `r_center`: measure x from `r_center` on long chains.
+
+Up to 0.2.2 M1Q(k·dt) was read with P((k−1)·dt), and M1Q(T) with P(T − dt). At a single
+site that added x·(ρ(T − dt) − ρ(0)) at `r_center`, of order dt·x (−0.34 at x = 16 with
+Nt = 200 on the example); the cell sum, whose charge does not change, was right to order
+dt.
 
 **Arguments**
-- `P_array`           : `Vector{MPO}` of length `Nt`, one instantaneous projector per step.
+- `P_array`           : `Vector{MPO}` of length `Nt`, P(t) at t = 0, dt, …, T − dt.
 - `dt`                : time step (`T / Nt`).
 - `x_op`              : position operator MPO from `get_pump_xop`.
 - `sites`             : physical site indices (for identity MPO and `matrix_checker`).
 - `r_center`          : 0-indexed bulk site at which to evaluate M1Q (required).
 - `maxdim`            : max bond dimension for all MPO operations.
-- `cutoff`            : SVD truncation threshold.
+- `cutoff`            : SVD truncation threshold (see **Accuracy**).
 - `verbose`           : print M1Q(0), M1Q(T), and bond dimension at each step.
 - `return_trajectory` : if `true`, return `(; C, trajectory)` where `trajectory` is
                         a `Vector{Float64}` of length `Nt+1` with M1Q at each step
@@ -1055,6 +1323,8 @@ function thouless_pump(P_array::Vector{<:MPO}, dt::Real, x_op::MPO,
                        return_trajectory::Bool = false)
     Nt    = length(P_array)
     I_mpo = MPO(sites, "Id")
+    # P at t = k·dt, k = 0…Nt: P_array[k+1], and P(T) = P(0) closes the cycle
+    P_at(k) = k < Nt ? P_array[k+1] : P_array[1]
 
     # M1Q at t = 0: U(0) = I  →  ⟨r|P(0) x̂ P(0)|r⟩
     PxP_0 = apply(apply(P_array[1], x_op; maxdim, cutoff), P_array[1]; maxdim, cutoff)
@@ -1089,20 +1359,23 @@ function thouless_pump(P_array::Vector{<:MPO}, dt::Real, x_op::MPO,
         verbose && println("  step $k/$Nt  maxlinkdim(U) = $(ITensorMPS.maxlinkdim(U))")
 
         if return_trajectory
+            # U is now at t = k·dt: read it with P(k·dt), not P((k−1)·dt) (up to 0.2.2)
+            Pk      = P_at(k)
             Ud_k    = dag(swapprime(U, 0, 1))
             UxU_k   = apply(apply(Ud_k, x_op; maxdim, cutoff), U; maxdim, cutoff)
-            PUxUP_k = apply(apply(P_array[k], UxU_k; maxdim, cutoff), P_array[k]; maxdim, cutoff)
+            PUxUP_k = apply(apply(Pk, UxU_k; maxdim, cutoff), Pk; maxdim, cutoff)
             push!(M1Q_traj, real(matrix_checker(PUxUP_k, sites, r_center, r_center)))
         end
     end
 
-    # M1Q at t = T
+    # M1Q at t = T, read with P(T) = P(0) (up to 0.2.2 with P(T − dt))
     if return_trajectory
         M1Q_T = M1Q_traj[end]
     else
+        PT    = P_at(Nt)
         Ud    = dag(swapprime(U, 0, 1))
         UxU   = apply(apply(Ud, x_op; maxdim, cutoff), U;    maxdim, cutoff)
-        PUxUP = apply(apply(P_array[end], UxU; maxdim, cutoff), P_array[end]; maxdim, cutoff)
+        PUxUP = apply(apply(PT, UxU; maxdim, cutoff), PT; maxdim, cutoff)
         M1Q_T = real(matrix_checker(PUxUP, sites, r_center, r_center))
     end
     verbose && println("M1Q(T) = $(round(M1Q_T; digits=6))")
@@ -1115,12 +1388,15 @@ end
 """
     get_thouless_pump(H_of_t, Nt, T, xfunc;
                       P_method=:mcweeny, fermi=0.0, Ncheb=200,
-                      maxdim=100, cutoff=1e-8,
+                      maxdim=100, cutoff=nothing,
                       quenched=false, Lambda=-1.0,
-                      Nel=nothing, r_center=nothing, verbose=false) -> Float64
+                      Nel=nothing, r_center=nothing, verbose=false,
+                      product=:zipup) -> Float64
 
 High-level Thouless pump: build `P(t_k)` for `k = 0…Nt-1` via `P_method`,
-then compute the M1Q invariant C = M1Q(T) − M1Q(0).
+then compute the M1Q marker C = M1Q(T) − M1Q(0) at `r_center` with `thouless_pump`
+(`H_of_t` must have period `T`). At one site C is not quantised; the sum over one bulk
+unit cell, divided by the cell length, is the charge pumped per cycle (see `thouless_pump`).
 
 **Arguments**
 - `H_of_t`   : `t -> TBHamiltonian` — all calls must share the same site indices
@@ -1131,31 +1407,38 @@ then compute the M1Q invariant C = M1Q(T) − M1Q(0).
 - `P_method` : `:mcweeny`, `:sp2`, or `:kpm`; `fermi`, `Ncheb` and `Nel` are
                passed to `_get_projector` with it.
 - `r_center` : 0-indexed bulk site for M1Q evaluation; defaults to `N ÷ 2`.
-- `quenched` : `false` = flat x̂; `true` = sin-quenched (removes PBC discontinuity).
-- `Lambda`   : quenching period of the sin-quenched x̂ (see `get_pump_xop`).
+- `quenched` : `false` = flat x̂; `true` = `Λ sin(x/Λ)`, which scales the marker at
+  `r_center` by about `cos(x_r/Λ)` and, at the default Λ, keeps the jump at the periodic
+  boundary (see `get_pump_xop`).
+- `Lambda`   : the scale Λ of the sin-quenched x̂ (negative or `nothing`: N; see
+  `get_pump_xop`).
 - `verbose`  : print progress.
+- `cutoff`   : truncation of the pump's MPO products (`nothing`: 1e-8; see the accuracy
+               note of `thouless_pump`) and of `P(t_k)`.
+- `product`  : the MPO × MPO product of the purifications of `P(t_k)` (`P_method =
+               :mcweeny` or `:sp2`; 0.3). As for the markers:
 
-The keywords `Nchebychev` and `Λ` and the value `P_method=:KPM` (the spellings up to
-v0.1.1) are deprecated aliases of `Ncheb`, `Lambda` and `:kpm`.
+$(_MARKER_PRODUCT_DOC)
 """
 function get_thouless_pump(H_of_t::Function, Nt::Int, T::Real, xfunc;
                            P_method::Symbol             = :mcweeny,
                            fermi::Real                  = 0.0,
                            Ncheb::Union{Nothing,Int}    = nothing,
                            maxdim::Int                  = 100,
-                           cutoff::Float64              = 1e-8,
+                           cutoff::Union{Nothing,Real}  = nothing,
                            quenched::Bool               = false,
                            Lambda::Union{Nothing,Real}  = nothing,
                            Nel                          = nothing,
                            r_center::Union{Nothing,Int} = nothing,
                            verbose::Bool                = false,
-                           Nchebychev::Union{Nothing,Int} = nothing,   # deprecated: Ncheb
-                           Λ::Union{Nothing,Real}       = nothing)     # deprecated: Lambda
-    Ncheb    = _renamed_kw(:get_thouless_pump, :Ncheb, Ncheb, :Nchebychev, Nchebychev, 200)
-    Λ        = _renamed_kw(:get_thouless_pump, :Lambda, Lambda, :Λ, Λ, -1.0)
-    P_method = _kpm_method(:get_thouless_pump, :P_method, P_method)
+                           product::Symbol              = :zipup)
+    Ncheb    = something(Ncheb, 200)
+    _check_purification_product(product, "get_thouless_pump")
+    cutoff, cutoff_P = _marker_cutoffs(cutoff, product)
+    Λ        = something(Lambda, -1.0)
     dt    = T / Nt
     H0    = H_of_t(0.0)
+    _require_binary_site_order(H0, "get_thouless_pump")
     sites = H0.sites
     x_op  = get_pump_xop(H0.L, H0.sites, xfunc; quenched=quenched, Lambda=Λ)
     rc    = isnothing(r_center) ? (2^H0.L) ÷ 2 : r_center
@@ -1167,7 +1450,7 @@ function get_thouless_pump(H_of_t::Function, Nt::Int, T::Real, xfunc;
         H_k = H_of_t(t_k)
         P_k = _get_projector(H_k; method=P_method, fermi=fermi,
                               Ncheb=Ncheb, maxdim=maxdim,
-                              cutoff=cutoff, Nel=Nel)
+                              cutoff=cutoff_P, Nel=Nel, product=product)
         push!(P_array, P_k)
     end
 

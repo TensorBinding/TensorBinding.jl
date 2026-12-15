@@ -361,7 +361,7 @@ case!("Utils", "utils_shift_hopping_mpo", 121) do
     hop = linpot(s, 0.25)
     (; default = dense(TB.shift_hopping_mpo(hop, s, 1)),
        cyclic  = dense(TB.shift_hopping_mpo(hop, s, 2; cyclic=true)),
-       maxdim  = dense(TB.shift_hopping_mpo(hop, s, 1; maxdim=2)),
+       maxdim  = dense(TB.shift_hopping_mpo(hop, s, 1; maxdim=3)),
        negative_q = dense(TB.shift_hopping_mpo(hop, s, -1)),
        apply_kwargs = dense(TB.shift_hopping_mpo(hop, s, 1; apply_kwargs=(; cutoff=1e-14))))
 end
@@ -986,13 +986,38 @@ end
 # Running and comparing
 # ═════════════════════════════════════════════════════════════════════════════
 
+# Every case runs at this runner's default layout LAYOUT[]: :binary for the stored data,
+# whatever the default of the run (TB_LAYOUT in the test harness, or the package's own);
+# a generator of the data of another layout sets it.
+const LAYOUT = Ref(:binary)
+
+# The data of the other layout: `dynamics_golden.jl` holds the :binary outputs,
+# `dynamics_auto_golden.jl` the :auto ones. set_layout! switches LAYOUT
+# (no fixture is cached across cases here); with_layout(f, v) runs f at v and returns to :binary.
+function set_layout!(v::Symbol)
+    (v === :binary || v === :auto) || throw(ArgumentError("layout :binary or :auto, got :$v"))
+    LAYOUT[] = v
+    return v
+end
+function with_layout(f, v::Symbol)
+    set_layout!(v)
+    try
+        return f()
+    finally
+        set_layout!(:binary)
+    end
+end
+
+
+run_case(args...; kw...) = TB._with_default_layout(() -> _run_case_body(args...; kw...), LAYOUT[])
+
 """
     run_case(case) -> (value, err)
 
 Seed the global RNG with `case.seed` and run the case with stdout silenced.
 Returns `(value, nothing)` or `(nothing, exception)`.
 """
-function run_case(case::Case)
+function _run_case_body(case::Case)
     Random.seed!(case.seed)
     try
         return (quiet(case.f), nothing)
@@ -1162,4 +1187,12 @@ end # module DynamicsGoldenRunner
 
 if !isdefined(@__MODULE__, :DYNAMICS_GOLDEN_GENERATOR)
     DynamicsGoldenRunner.run_tests(include(joinpath(@__DIR__, "data", "dynamics_golden.jl")))
+    # the data of the :auto layout, checked at that layout
+    let f = joinpath(@__DIR__, "data", "dynamics_auto_golden.jl")
+        isfile(f) && DynamicsGoldenRunner.with_layout(:auto) do
+            @testset ":auto layout" begin
+                DynamicsGoldenRunner.run_tests(include(f))
+            end
+        end
+    end
 end

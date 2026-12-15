@@ -87,6 +87,7 @@ Equivalent to projecting onto LSB(ix) == LSB(iy), i.e. both qubits agree:
   proj_{iy-LSB=0, ix-LSB=0}  +  proj_{iy-LSB=1, ix-LSB=1}
 """
 function _row_checker_mpo(Lx, Ly, sites)
+    _require_label_sites(sites, "_row_checker_mpo")
     os = OpSum()
     os += 1, "sigma_u", Ly, "sigma_u", Lx + Ly   # both LSBs = 0
     os += 1, "sigma_d", Ly, "sigma_d", Lx + Ly   # both LSBs = 1

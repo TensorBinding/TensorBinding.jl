@@ -156,7 +156,7 @@ Spatially-resolved LDOS, real-space analogue of `get_bands`.
 
 **Return shape (sublattice geometry-awareness)**
 
-For a multi-atom unit cell (`H.sublattice_s` set) the layout depends on the
+For a multi-atom unit cell (a sublattice factor) the layout depends on the
 *sampling scale*, decided by [`spatial_sampling_plan`](@ref) from the local
 stride (see `sublattice` below):
 
@@ -212,7 +212,13 @@ sample groups of the plan: `num_x` for the default 1D sweep, `num_x × num_y` fo
 
 - `kernel`, `lambda` : KPM kernel (`:jackson` default, `:lorentz` with `lambda`
   (default `4.0`), `:fejer`, `:dirichlet`).
-- `maxdim`, `cutoff` : truncation of each recursion step (defaults `100`, `1e-8`).
+- `maxdim`, `cutoff` : truncation of each recursion step. Default `maxdim = 100`;
+  `cutoff = nothing` is `min(1e-8, 1e-4/D)` in `:mpo` mode (D the dimension of the site
+  space), `1e-8` with `product = :zipup` and in `:mps` mode.
+- `product` (0.3, `:mpo` mode): the MPO × MPO product of the recursion (see
+  [`KPM_Tn`](@ref)). `:densitymatrix` (default since 0.3) keeps the boundary of a large
+  system and reads each diagonal out at the term-sum cutoff of the site space; `:zipup` is
+  the 0.2 step, which loses it (the edges of a 2^12 × 2^12 lattice).
 - `verbose` : print progress (every 15 steps in `:mpo` mode, every 15 positions in
   `:mps` mode). Default `false`.
 
@@ -284,7 +290,8 @@ function get_ldos_spatial(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
                            kernel::Symbol = :jackson,
                            lambda::Real   = 4.0,
                            maxdim::Int    = 100,
-                           cutoff::Real   = 1e-8,
+                           cutoff         = nothing,
+                           product::Symbol = :densitymatrix,
                            verbose::Bool  = false,
                            ordering::Symbol = :physical,
                            conumber_orientation::Symbol = :standard,
@@ -297,8 +304,12 @@ function get_ldos_spatial(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
                            proj_s            = nothing,
                            layer_proj::Bool  = false,
                            proj_layer        = nothing,
-                           sublat_proj::Bool = false,   # kept for backward compat; auto-on when H.sublattice_s is set
+                           sublat_proj::Bool = false,   # kept for backward compat; auto-on with a sublattice factor
                            proj_sl           = nothing)
+    # auxiliary sites are read in the binary order or through the register primitives of a
+    # layout (solvers/kpm/layout_kpm.jl); the block readout reads the label bits of either
+    !_in_layout(H) && (reduce === :block || length(H.sites) != H.L) &&
+        _require_binary_site_order(H, "get_ldos_spatial")
 
     ordering in (:physical, :conumber) ||
         throw(ArgumentError("ordering must be :physical or :conumber"))
@@ -307,8 +318,8 @@ function get_ldos_spatial(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
         full_resolution = num_x == H.N && num_y === nothing && num_avg == 1 &&
             x_start == 1 && x_end == H.N && x_groups === nothing && !grid &&
             xwin === nothing && ywin === nothing && box_half == 0 && reduce === :point &&
-            H.spin_s === nothing && H.nambu_s === nothing && H.layer_s === nothing &&
-            H.sublattice_s === nothing
+            !has_aux(H, :spin) && !has_aux(H, :nambu) && !has_aux(H, :layer) &&
+            !has_aux(H, :sublattice)
         full_resolution || throw(ArgumentError(
             "ordering=:conumber currently requires full-resolution 1D point sampling " *
             "without averaging, grids, blocks, custom groups, or auxiliary degrees of freedom"
@@ -337,7 +348,7 @@ function get_ldos_spatial(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
         error("get_ldos_spatial: reduce=:block is only supported in mode=:mpo.")
     Lx_uc   = something(H.Lx, H.L ÷ 2)
     Ly_uc   = H.L - Lx_uc
-    n_sub_H = isnothing(H.sublattice_s) ? 1 : dim(H.sublattice_s)
+    n_sub_H = !has_aux(H, :sublattice) ? 1 : aux_dim(H, :sublattice)
     plan = spatial_sampling_plan(H.L;
         Lx       = Lx_uc,
         grid     = grid,
@@ -353,6 +364,8 @@ function get_ldos_spatial(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
     block_a  = plan.a
     block_b  = plan.b
     nbx      = 2^block_a
+    # the label bit of each position site, in a layout (the binary order reads them by place)
+    block_bits = is_block && _in_layout(H) ? _layout_label_bits(H) : nothing
 
     _ensure_scale!(H)
     # Every aux DOF present on H is projected (the flags are switched on here).
@@ -375,7 +388,7 @@ function get_ldos_spatial(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
     end
 
     # ── Sublattice layout ─────────────────────────────────────────────────────
-    # When H.sublattice_s is set the geometry-aware plan decides the layout:
+    # With a sublattice factor the geometry-aware plan decides the layout:
     #   • resolve (atomic scale, or proj_sl=k): one column per atom,
     #       shape (Nω, ng × n_sub),  col = (ig-1)*n_sub + s   (matches the
     #       honeycomb/kagome/lieb positions-function atom ordering; proj_sl=k
@@ -392,7 +405,11 @@ function get_ldos_spatial(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
         (1:1)
 
     I_mpo = physical_projector(H)
-    Ham_n = _scaled_hamiltonian(H; cutoff=cutoff, identity=I_mpo)
+    Ham_n = _scaled_hamiltonian(H; identity=I_mpo)
+    D_sp  = _site_space_dim(H.sites)
+    cut   = mode === :mpo ? _kpm_cutoff(cutoff, product, D_sp, "get_ldos_spatial") :
+                            something(cutoff, 1e-8)
+    dcut  = _kpm_diag_cutoff(cut, product, D_sp)
 
     ω_vals, W, denom, valid = _kpm_energy_grid(H, Ncheb, ω_phys_vals;
                                                kernel=kernel, lambda=lambda)
@@ -417,7 +434,7 @@ function get_ldos_spatial(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
                     σ_sl = σ === nothing ? 1 : σ[4]   # the sublattice column
                     accum_loc = zeros(Float64, Nω)
                     _run_kpm_mps!(Ham_n, probe_state(H, x, σ), Ncheb, W, valid, accum_loc;
-                                  cutoff=cutoff, maxdim=maxdim)
+                                  cutoff=cut, maxdim=maxdim)
 
                     for iω in 1:Nω
                         valid[iω] || continue
@@ -450,7 +467,11 @@ function get_ldos_spatial(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
                                  if d.on && !isnothing(d.index))
         pos_sites = filter(s -> s ∉ aux_to_drop, H.sites)
 
-        psi_dict = if isempty(aux_to_drop)
+        psi_dict = if _in_layout(H) && !isempty(aux_to_drop)
+            # a layout: the factors are projected by aux_blocks, the probes live on the
+            # chain's position sites
+            Dict(x => _layout_position_state(H, x - 1) for x in all_xs)
+        elseif isempty(aux_to_drop)
             Dict(x => probe_state(H, x) for x in all_xs)
         else
             @assert length(pos_sites) == H.L "get_ldos_spatial: $(length(pos_sites)) position sites after dropping aux but expected H.L=$(H.L)."
@@ -466,7 +487,8 @@ function get_ldos_spatial(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
         function spatial_vals_cpu(diag_n)
             if is_block
                 return [(ixp + iyp * nbx + 1,
-                         _eval_block_mps(diag_n, ixp, iyp, block_a, block_b, Lx_uc, Ly_uc))
+                         _eval_block_mps(diag_n, ixp, iyp, block_a, block_b, Lx_uc, Ly_uc;
+                                         bits = block_bits))
                         for iyp in 0:(2^block_b - 1) for ixp in 0:(nbx - 1)]
             else
                 return [(ig, sum(real(inner(psi_dict[x], diag_n)) for x in grp) / length(grp))
@@ -481,8 +503,11 @@ function get_ldos_spatial(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
         # n_sub atoms). Without a sublattice (n_sub = s = 1, scale 1.0) the
         # column is the pixel u.
         function accumulate_Tn!(Tk, n)
-            for (Tp, s) in _project_aux_sectors(Tk, aux; sublattice=has_sublat)
-                diag_n = ITensorMPS.truncate!(extract_diagonal_to_mps(Tp); cutoff=cutoff)
+            Tsectors = _in_layout(H) ?
+                _layout_project_aux_sectors(Tk, H, aux; sublattice=has_sublat) :
+                _project_aux_sectors(Tk, aux; sublattice=has_sublat)
+            for (Tp, s) in Tsectors
+                diag_n = ITensorMPS.truncate!(extract_diagonal_to_mps(Tp); cutoff=dcut)
                 scale  = average_sl ? 1.0 / n_sub : 1.0
                 for (u, val) in spatial_vals_cpu(diag_n)
                     col = average_sl ? u : (u - 1) * n_sub + s
@@ -494,9 +519,9 @@ function get_ldos_spatial(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
             end
         end
 
-        chebyshev_foreach(Ham_n, I_mpo, Ncheb; T1=Ham_n, maxdim=maxdim, cutoff=cutoff,
+        chebyshev_foreach(Ham_n, I_mpo, Ncheb; T1=Ham_n, maxdim=maxdim, cutoff=cut,
                           apply_trunc=(:cutoff,), add_trunc=(:maxdim,),
-                          post_trunc=(:cutoff,)) do n, Tn
+                          post_trunc=(:cutoff,), product) do n, Tn
             k = n + 1
             accumulate_Tn!(Tn, k)
             verbose && k >= 3 && (k % 15 == 0 || k == Ncheb) &&

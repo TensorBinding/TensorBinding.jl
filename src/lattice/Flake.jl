@@ -202,7 +202,8 @@ function mask_hamiltonian(H::TBHamiltonian, sdf;
                           tol::Real    = 1e-8,
                           maxdim::Int  = 200,
                           cutoff::Real = 1e-8)
-    H.spin_s === nothing && H.nambu_s === nothing && H.layer_s === nothing ||
+    _in_layout(H) || _require_binary_site_order(H, "mask_hamiltonian")
+    !has_aux(H, :spin) && !has_aux(H, :nambu) && !has_aux(H, :layer) ||
         error("mask_hamiltonian: call before add_spin!, add_superconductivity!, " *
               "or bilayer construction (auxiliary indices not yet supported).")
     isnothing(H.geometry) &&
@@ -211,7 +212,8 @@ function mask_hamiltonian(H::TBHamiltonian, sdf;
 
     L     = H.L
     N     = H.N
-    sub   = H.sublattice_s
+    # (in the anti-mirror layout the sublattice may not have a site of its own to name)
+    sub   = _in_layout(H) ? nothing : _aux_index(H, :sublattice)
 
     # Logistic sigmoid with numerical clamp
     _sig(x) = 1 / (1 + exp(-clamp(x, -500.0, 500.0)))
@@ -219,7 +221,9 @@ function mask_hamiltonian(H::TBHamiltonian, sdf;
     # Mask value for 1-indexed atom i (geometry(i) splatted into sdf)
     mask_site(i) = _sig(sdf(H.geometry(i)...) / sigma)
 
-    mask_mpo = if sub === nothing
+    mask_mpo = if _in_layout(H)
+        _layout_mask_mpo(H, mask_site; tol)
+    elseif sub === nothing
         _diagonal_mask_mpo(mask_site, N, H.sites; tol)
     else
         # One mask per sublattice on the position qubits, M = Σ_s M_s ⊗ |s⟩⟨s|, with
@@ -245,9 +249,24 @@ function mask_hamiltonian(H::TBHamiltonian, sdf;
     return H_new
 end
 
+# The mask of mask_hamiltonian in the anti-mirror layout: the same diagonal masks, built in
+# label order on the binary frame and brought over; with a sublattice factor one per
+# sublattice, M = Σ_s M_s ⊗ |s⟩⟨s|, summed exactly.
+function _layout_mask_mpo(H::TBHamiltonian, mask_site; tol::Real)
+    pos = position_sites(H)
+    mask(m) = to_layout(_diagonal_mask_mpo(m, H.N, pos; tol), H)
+    has_aux(H, :sublattice) || return aux_embed(mask(mask_site), H)
+    q = aux_dim(H, :sublattice)
+    proj(s) = (P = zeros(q, q); P[s, s] = 1.0; P)
+    terms = [aux_embed(mask(i -> mask_site(q * (i - 1) + s)), H, :sublattice => proj(s))
+             for s in 1:q]
+    return foldl((a, b) -> +(a, b; alg="directsum"), terms)
+end
+
 # Diagonal MPO diag(m(1), …, m(N)) on the L qubit `sites` (N = 2^L, site 1 the most
 # significant bit), learned by QTCI at tolerance `tol` over x = 0, …, N-1 (x ↦ m(x + 1)).
 function _diagonal_mask_mpo(m, N, sites; tol)
+    _require_label_sites(sites, "_diagonal_mask_mpo")
     mask_raw(x) = m(round(Int, x) + 1)
     xvals       = range(0, N - 1; length=N)
     qtt, _, _   = quanticscrossinterpolate(Float64, mask_raw, xvals; tolerance=tol)

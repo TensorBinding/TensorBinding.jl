@@ -137,7 +137,32 @@ end
 
 case_seed(name) = 1000 + sum(Int, codeunits(name)) % 9000
 
-function run_gpu(c::Case)
+# Every case runs at this runner's default layout LAYOUT[]: :binary for the stored data,
+# whatever the default of the run (TB_LAYOUT in the test harness, or the package's own);
+# a generator of the data of another layout sets it.
+const LAYOUT = Ref(:binary)
+
+# The data of the other layout: `gpu_golden.jl` holds the :binary outputs,
+# `gpu_auto_golden.jl` the :auto ones. set_layout! switches LAYOUT
+# (no fixture is cached across cases here); with_layout(f, v) runs f at v and returns to :binary.
+function set_layout!(v::Symbol)
+    (v === :binary || v === :auto) || throw(ArgumentError("layout :binary or :auto, got :$v"))
+    LAYOUT[] = v
+    return v
+end
+function with_layout(f, v::Symbol)
+    set_layout!(v)
+    try
+        return f()
+    finally
+        set_layout!(:binary)
+    end
+end
+
+
+run_gpu(args...; kw...) = TB._with_default_layout(() -> _run_gpu_body(args...; kw...), LAYOUT[])
+
+function _run_gpu_body(c::Case)
     Random.seed!(case_seed(c.name))
     inp = c.setup()
     if c.throws
@@ -151,7 +176,9 @@ function run_gpu(c::Case)
     return c.gpu(inp)
 end
 
-function run_cpu(c::Case)
+run_cpu(args...; kw...) = TB._with_default_layout(() -> _run_cpu_body(args...; kw...), LAYOUT[])
+
+function _run_cpu_body(c::Case)
     c.cpu === nothing && return nothing
     Random.seed!(case_seed(c.name))
     return c.cpu(c.setup())
@@ -867,7 +894,7 @@ case!("scf_hubbard_local_U_pipeline_c64",
 case!("scf_hubbard_U_mpo_initial_up_c64",
     () -> begin
         H = scf_chain()
-        pos = filter(s -> s != H.spin_s, H.sites)
+        pos = filter(s -> s != aux_index(H, :spin), H.sites)
         (H = H, U = 1.5 * MPO(pos, "Id"), init = TB.constant_mps(pos, 0.45))
     end,
     inp -> _scf_core(TB.scf_magnetic_hubbard_gpu(inp.H, inp.U; initial_up = inp.init, SKW...,
@@ -991,5 +1018,12 @@ if !isdefined(@__MODULE__, :GPU_GOLDEN_GENERATOR)
         end
         entries = include(joinpath(@__DIR__, "data", "gpu_golden.jl"))
         Base.invokelatest(GPUGoldenRunner.run_tests, entries; cuda_functional = cuda_functional)
+        # the data of the :auto layout, checked at that layout
+        f_auto = joinpath(@__DIR__, "data", "gpu_auto_golden.jl")
+        isfile(f_auto) && GPUGoldenRunner.with_layout(:auto) do
+            @testset ":auto layout" begin
+                Base.invokelatest(GPUGoldenRunner.run_tests, include(f_auto); cuda_functional = cuda_functional)
+            end
+        end
     end
 end

@@ -555,8 +555,8 @@ case!("sample_diag_chain4p"; requires=[:sample_diag]) do
 end
 case!("project_spin_spin3"; requires=[:project_spin]) do
     H = fx(:spin3); ps = TB._pos_sites(H); W = mpo_from_dense(testmat(16), H.sites)
-    (; up = densemat(TB.project_spin(W, H.spin_s, 1), ps),
-       dn = densemat(TB.project_spin(W, H.spin_s, 2), ps))
+    (; up = densemat(TB.project_spin(W, aux_index(H, :spin), 1), ps),
+       dn = densemat(TB.project_spin(W, aux_index(H, :spin), 2), ps))
 end
 case!("project_spin_nothing"; throws=true, requires=[:project_spin]) do
     TB.project_spin(fx(:spin3).mpo, nothing, 1)
@@ -640,7 +640,7 @@ case!("bands_low_1d_k_groups_override") do
     lowbands(fx(:chain4p), 1; k_groups_override=[[0], [3, 4], [8], [15, 0]])
 end
 case!("bands_low_1d_tol_maxdim_cutoff") do
-    lowbands(fx(:chain4p), 1; num_x=6, tol=1e-4, maxdim=3, cutoff=1e-6)
+    lowbands(fx(:chain4p), 1; num_x=6, tol=1e-4, maxdim=3, cutoff=1e-6, product=:zipup)   # the 0.2 step, pinned
 end
 case!("bands_low_1d_sublattice_mask_both") do; lowbands(fx(:chain4p), 1; num_x=4, sublattice=true) end
 case!("bands_low_1d_sublattice_mask_A") do; lowbands(fx(:chain4p), 1; num_x=4, sublattice=true, proj_sl=1) end
@@ -659,33 +659,33 @@ case!("bands_low_2d_sublattice_mask_both") do; lowbands(fx(:square4), 2; num_x=4
 case!("bands_low_2d_sublattice_mask_B") do; lowbands(fx(:square4), 2; num_x=4, sublattice=true, proj_sl=2) end
 case!("bands_low_spin_proj_sites1_fallback") do; lowbands(fx(:spin3), 1; num_x=4, spin_proj=true) end
 case!("bands_low_spin_proj_down_explicit_index") do
-    H = fx(:spin3); lowbands(H, 1; num_x=4, spin_proj=true, proj_s=2, spin_s_aux=H.spin_s)
+    H = fx(:spin3); lowbands(H, 1; num_x=4, spin_proj=true, proj_s=2, spin_s_aux=aux_index(H, :spin))
 end
 case!("bands_low_nambu_proj_particle") do
-    H = fx(:bdg3); lowbands(H, 1; num_x=4, nambu_proj=true, proj_nambu=1, nambu_s=H.nambu_s)
+    H = fx(:bdg3); lowbands(H, 1; num_x=4, nambu_proj=true, proj_nambu=1, nambu_s=aux_index(H, :nambu))
 end
 case!("bands_low_layer_proj_both") do
-    H = fx(:layer3); lowbands(H, 1; num_x=4, layer_proj=true, layer_s=H.layer_s)
+    H = fx(:layer3); lowbands(H, 1; num_x=4, layer_proj=true, layer_s=aux_index(H, :layer))
 end
 case!("bands_low_sublat_proj_post") do
-    H = fx(:honeycomb4); lowbands(H, 2; num_x=4, sublat_proj=true, sublat_s=H.sublattice_s)
+    H = fx(:honeycomb4); lowbands(H, 2; num_x=4, sublat_proj=true, sublat_s=aux_index(H, :sublattice))
 end
 # sublat_side=:pre with the (postpended) honeycomb index: project_aux refuses a
 # site that is not on the first tensor (it used to contract a position tensor
 # with the aux projector, and the process died with a segfault).
 case!("bands_low_sublat_side_pre_on_post_index"; throws=true) do
     H = fx(:honeycomb4)
-    lowbands(H, 2; num_x=4, sublat_proj=true, sublat_s=H.sublattice_s, sublat_side=:pre)
+    lowbands(H, 2; num_x=4, sublat_proj=true, sublat_s=aux_index(H, :sublattice), sublat_side=:pre)
 end
 # sublat_s given with sublat_proj=false: L_pos drops the aux site, which the QFT
 # would take for a momentum bit; an ArgumentError since the fix (it used to
 # return the QFT of the full 5-site MPO).
 case!("bands_low_sublat_index_without_projection"; throws=true) do
-    H = fx(:honeycomb4); lowbands(H, 2; num_x=4, sublat_s=H.sublattice_s)
+    H = fx(:honeycomb4); lowbands(H, 2; num_x=4, sublat_s=aux_index(H, :sublattice))
 end
 case!("bands_low_spin_proj_post_side") do
     H = fx(:spinpost3)
-    lowbands(H, 1; num_x=4, spin_proj=true, spin_s_aux=H.spin_s, spin_side=:post)
+    lowbands(H, 1; num_x=4, spin_proj=true, spin_s_aux=aux_index(H, :spin), spin_side=:post)
 end
 case!("bands_low_printinfo") do; lowbands(fx(:chain4p), 1; num_x=3, printinfo=true) end
 case!("bands_low_hodc_kernel"; throws=true) do; lowbands(fx(:chain4p), 1; num_x=3, kernel=:hodc) end
@@ -708,7 +708,9 @@ case!("bandsH_square4_numx4") do; hbands(:square4, 2; num_x=4) end
 case!("bandsH_square4_kpath_square") do
     hbands_nt(:square4, 2; kpath=[:G, :X, :M, :G], kpath_lattice=:square, num_x=2)
 end
-case!("bandsH_square4_kpath_square_Lx1") do
+# kpath_Lx = 1 on an H with Lx = 2: since 0.3 an error (the labels and the transform
+# would use different grids; up to 0.3 the labels were read on the L ÷ 2 transform)
+case!("bandsH_square4_kpath_square_Lx1"; throws=true) do
     hbands_nt(:square4, 2; kpath=[:G, :X, :M], kpath_lattice=:square, kpath_Lx=1, num_x=2)
 end
 case!("bandsH_square4_kpath_triangular") do
@@ -820,26 +822,26 @@ end
 # ---- project_aux ------------------------------------------------------------------------
 case!("project_aux_spin3_pre") do
     H = fx(:spin3); ps = TB._pos_sites(H); W = mpo_from_dense(testmat(16), H.sites)
-    (; up = densemat(project_aux(W, H.spin_s, 1), ps), dn = densemat(project_aux(W, H.spin_s, 2; side=:pre), ps))
+    (; up = densemat(project_aux(W, aux_index(H, :spin), 1), ps), dn = densemat(project_aux(W, aux_index(H, :spin), 2; side=:pre), ps))
 end
 case!("project_aux_honeycomb4_post") do
     H = fx(:honeycomb4); ps = TB._pos_sites(H)
-    (; A = densemat(project_aux(H.mpo, H.sublattice_s, 1; side=:post), ps),
-       B = densemat(project_aux(H.mpo, H.sublattice_s, 2; side=:post), ps))
+    (; A = densemat(project_aux(H.mpo, aux_index(H, :sublattice), 1; side=:post), ps),
+       B = densemat(project_aux(H.mpo, aux_index(H, :sublattice), 2; side=:post), ps))
 end
 case!("project_aux_kagome4_post_sector3") do
     H = fx(:kagome4); ps = TB._pos_sites(H)
-    (; C = densemat(project_aux(H.mpo, H.sublattice_s, 3; side=:post), ps))
+    (; C = densemat(project_aux(H.mpo, aux_index(H, :sublattice), 3; side=:post), ps))
 end
 case!("project_aux_bdgspin3_nambu_then_spin") do
-    H = fx(:bdgspin3); W1 = project_aux(H.mpo, H.nambu_s, 2)
+    H = fx(:bdgspin3); W1 = project_aux(H.mpo, aux_index(H, :nambu), 2)
     (; after_nambu = densemat(W1, H.sites[2:end]),
-       after_spin = densemat(project_aux(W1, H.spin_s, 1), TB._pos_sites(H)))
+       after_spin = densemat(project_aux(W1, aux_index(H, :spin), 1), TB._pos_sites(H)))
 end
 case!("project_aux_nothing_index"; throws=true) do; project_aux(fx(:chain3).mpo, nothing, 1) end
 # A side the index is not at is an error (it used to return a corrupt MPO).
 case!("project_aux_spinpost3_wrong_side"; throws=true) do
-    H = fx(:spinpost3); project_aux(H.mpo, H.spin_s, 1)
+    H = fx(:spinpost3); project_aux(H.mpo, aux_index(H, :spin), 1)
 end
 
 # ---- aux_site -------------------------------------------------------------------------
@@ -876,13 +878,39 @@ end
 
 # ── Running and comparing ───────────────────────────────────────────────────────
 
+# Every case runs at this runner's default layout LAYOUT[]: :binary for the stored data,
+# whatever the default of the run (TB_LAYOUT in the test harness, or the package's own);
+# a generator of the data of another layout sets it.
+const LAYOUT = Ref(:binary)
+
+# The data of the other layout: `qft_golden.jl` holds the :binary outputs,
+# `qft_auto_golden.jl` the :auto ones. set_layout! switches LAYOUT and drops the fixtures
+# cached under the previous one; with_layout(f, v) runs f at v and returns to :binary.
+function set_layout!(v::Symbol)
+    (v === :binary || v === :auto) || throw(ArgumentError("layout :binary or :auto, got :$v"))
+    LAYOUT[] = v
+    empty!(FIXTURES)
+    return v
+end
+function with_layout(f, v::Symbol)
+    set_layout!(v)
+    try
+        return f()
+    finally
+        set_layout!(:binary)
+    end
+end
+
+
+run_case(args...; kw...) = TB._with_default_layout(() -> _run_case_body(args...; kw...), LAYOUT[])
+
 """
     run_case(case) -> NamedTuple
 
 Seed the global RNG, run the case with stdout captured, and return its fields
 plus `stdout` (everything it printed).
 """
-function run_case(case::Case)
+function _run_case_body(case::Case)
     Random.seed!(case.seed)
     value, out = capture_stdout(case.run)
     value isa NamedTuple || error("case $(case.name) returned a $(typeof(value)), not a NamedTuple")
@@ -999,4 +1027,12 @@ end # module QFTGoldenRunner
 
 if !isdefined(@__MODULE__, :QFT_GOLDEN_GENERATOR)
     QFTGoldenRunner.run_tests(include(joinpath(@__DIR__, "data", "qft_golden.jl")))
+    # the data of the :auto layout, checked at that layout
+    let f = joinpath(@__DIR__, "data", "qft_auto_golden.jl")
+        isfile(f) && QFTGoldenRunner.with_layout(:auto) do
+            @testset ":auto layout" begin
+                QFTGoldenRunner.run_tests(include(f))
+            end
+        end
+    end
 end

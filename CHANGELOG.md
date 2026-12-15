@@ -5,6 +5,628 @@ reading of semantic versioning: before 1.0, a change in the minor number (0.1 �
 is breaking, and a change in the last number (0.1.0 → 0.1.1) adds features or fixes
 bugs without breaking the API.
 
+## [0.3.0] — 2026-12-15
+
+Site layouts: the builders now return Hamiltonians in the site order that keeps the bonds of
+projectors and functions of H small (the chain layout in 1D, the anti-mirror layout in 2D),
+and the auxiliary factors (spin, Nambu, layer, sublattice) live in a register. Sums and
+products that lost single matrix elements of large systems are now exact, or truncated in
+the true metric at a cutoff that scales with the system. This is a breaking release: read
+**Upgrading from 0.2** first. The numbers that move are listed under **Changed results**.
+
+### Upgrading from 0.2
+
+- **The builders build in `layout = :auto`** (`get_Hamiltonian`, the lattice builders, the
+  stacked and twisted builders): the chain layout in 1D, the anti-mirror layout in 2D. One
+  line at the top of a 0.2 script restores the binary order of 0.2 for every build that
+  passes no `layout`:
+
+  ```julia
+  TensorBinding._DEFAULT_LAYOUT[] = :binary   # internal switch, read at each build
+  ```
+
+  A single build takes `layout = :binary`. The manuscript scripts in
+  `examples/manuscript_files/scripts/` set the switch. The projected position spaces
+  (`"fibonacci"`, `"metallic_mean"`, `"kbonacci"`) stay binary, `"haldane"` gets the chain
+  layout, and `exciton_hamiltonian(geometry, …)`, `tjunction_hamiltonian` and the
+  explicit-sublattice monolayer of the stacked builders build in the binary order whatever
+  the default.
+- **What stays:** the layout leaves a 1D chain without auxiliary factors untouched (the
+  chain layout is then the binary order); its build agrees with 0.2 to rounding (about
+  1e-14), and the results that truncation decides move as listed under **Changed
+  results**. Results read by cell label (spectra, LDOS maps,
+  densities, markers, SCF profiles, the `layout_*` readouts) agree with those of the binary
+  order up to truncation, except the paths under **Changed results**.
+- **The site order changes, with no error:**
+  - **2D:** the y bits coarse to fine, the auxiliary factors on their own sites at the
+    centre, the x bits fine to coarse. `H.sites[1]` is no longer the spin, nor
+    `H.sites[end]` the sublattice. The position sites carry the tag `"antimirror"`, and the
+    helpers that read a bare site list as label bits (`get_matrix`, `binary_to_MPS`,
+    `get_mps`, `get_diagonal_mpo`, `shift_mpo`, `hopping2MPO`, …) refuse them with an
+    `ArgumentError`. Use `layout_matrix(H)` for `get_matrix(H.mpo, H.sites)` and
+    `layout_state` for a basis state; build a term on `position_sites(H)` and bring it over
+    with `to_layout(W, H)`.
+  - **1D with factors:** `[Spin, pos…]` becomes `[pos…, Spin]` and `[Nambu, Spin, pos…]`
+    becomes `[pos…, Spin, Nambu]` (`aux_side = :post`). The chain layout carries no tag, so
+    `get_matrix(H.mpo, H.sites)` of a spinful chain returns the matrix in the new site order
+    without an error. Adding a spin or Nambu factor in the chain or anti-mirror layout warns
+    about this once per session.
+  - **`position`:** `add_spin!` appends the factor in the chain layout; `position = :pre`
+    there (any auxiliary mutator) is an error, and so is any `position` in 2D.
+- **1D constructions on a 2D Hamiltonian become 2D terms or errors** (in the binary order
+  they bond along the linear index, across the row ends, and warn):
+  - Rashba (`add_soc!`) is a 2D term with x and y bonds, open by default. It is refused on a
+    lattice with a sublattice factor or non-square Bravais vectors (`"chern8"`,
+    `"chernhex"`, `"qc2dsquare"`, `"hex_2d"`, the triangular and multi-atom lattices) and on
+    a Hamiltonian without a geometry.
+  - Spinless `add_superconductivity!` needs `pairing = :px`, `:py` or `:px_ipy`, and the
+    non-Hermitian directional hops need `axis = :x` or `:y`.
+  - `get_scf` with `interaction = :distance`, and the p-wave SCF, take a displacement
+    `distance = (dx, dy)`; an integer distance along the linear index is refused.
+- **Other errors at the 2D default** (build with `layout = :binary` to keep the 0.2
+  behaviour): `exciton_hamiltonian(H_c, H_v, U)` on sectors in the anti-mirror layout; a term
+  built on `ref_sites` added to `H.mpo`; `TBHamiltonian(H; sites = …)` without `aux` or
+  `layout`; `chern_marker` with a spin, Nambu or layer factor; the mask projection
+  `sublattice = true` of `get_bands`/`get_bands_gpu` on 2D models without a sublattice
+  factor (`"hex_2d"`, the stacked honeycomb builders without `sublattice = true`);
+  `Exciton_Hamiltonian` and `qtt_mpo` on the sites of such a Hamiltonian. The functions that
+  need a position-only Hamiltonian in the anti-mirror layout are listed on the Site Layouts
+  page.
+- **A momentum label `k` is the momentum `+k`** (the Bloch wave `e^{+2πi k·r}`) in every
+  function that reads momenta (`get_bands`, `conjugate_by_qft`, `get_spect_k`, the χ(q) of
+  the RPA drivers, the exciton bands); in 0.2 it was `−k`. A model symmetric under `k → −k`
+  (real `H`) gives the same numbers; otherwise a 0.2 result at `k` is the 0.3 result at
+  `−k`. `hsk_honeycomb` gives K and K' each other's 0.2 indices, so that `:K` and `:Kp` keep
+  naming the valleys of the valley operator.
+- **`show`** names the layout only where it is not the default one: a default build prints
+  as in 0.2, and a Hamiltonian in the binary order ends in `| layout: binary`.
+- **The operator Chebyshev recursions truncate in the true metric** (`KPM_Tn`,
+  `get_ldos_spatial(mode = :mpo)`, `get_bands`, `get_qpi`, `get_dos_trace` and the GPU
+  twins; see **Added**, `product`). `product = :zipup` restores the 0.2 step and its
+  cutoffs. An explicit `cutoff = 1e-8` is used as given; above about 2^20 states it warns
+  and can lose the boundary, so drop the keyword to get the size rule. The new product
+  needs more memory and warns above half the free memory.
+- **McWeeny purification stops at its truncation floor** and returns the iterate with the
+  smallest residual (see **Changed results**). Runs that reach `tol`, or whose residual falls
+  to the end, return their 0.2 result. The purifications and markers take
+  `cutoff = nothing`: `1e-8`, as before, with the default product.
+- **The 0.1 names are gone** (see **Removed**).
+
+### Added
+
+- **Site layouts and the auxiliary register** (a new docs page, Site Layouts, with migration
+  notes). A `TBHamiltonian` records its site order in a new field `layout`
+  (`site_layout(H)`) and its auxiliary factors in `aux`, which replaces the fields `spin_s`,
+  `nambu_s`, `layer_s` and `sublattice_s` (see **Deprecated**).
+  - **The layouts:** `BinaryLayout()` (the order of 0.2), `ChainLayout()` (1D, the factors
+    after the position bits) and `AntiMirrorLayout` (2D: the y bits coarse to fine, the
+    factors at the centre, each on its own site or fused with `fuse = true`, the x bits fine
+    to coarse). For projectors and functions of H the anti-mirror bonds are markedly smaller,
+    and the products cheaper, than in the binary order.
+  - **Building:** `get_Hamiltonian(…; layout)` and the lattice builders take `:auto` (the
+    default), `:chain`, `:antimirror` or `:binary`. The multi-atom lattices (honeycomb,
+    honeycomb NNN, kagome, Lieb, dice) are built natively, as exact carry automata in the
+    layout's digit order; the other models are converted exactly from their binary build;
+    the stacked and twisted lattices are converted at their own `cutoff` and `maxdim`.
+  - **Converting and reading:** `to_layout` converts a Hamiltonian, an operator or a state
+    between layouts, exact up to its cutoff; `to_layout(W, H)` brings a term built in label
+    order on `position_sites(H)` into the layout of `H`. `layout_state`, `layout_element`,
+    `layout_diagonal`, `layout_diagonal_mpo`, `layout_matrix` (the dense matrix in label
+    order, the same in every layout; `order = :geometry` puts the rows in the order of
+    `H.geometry(i)`, for bond plots), `layout_kspace_diagonal` and `layout_kspace_vector`
+    work in cell labels and factor values; the dense ones print no ITensors order warning on
+    a large read (test `test/bugfix_layout_dense_warn_order.jl`).
+  - **The register:** `has_aux`, `aux_dim` and `aux_index`, and the primitives
+    `aux_operator`, `aux_embed`, `aux_block`, `aux_blocks`, `aux_trace`, `aux_state`,
+    `aux_expectation` and `aux_unfuse`, work in every layout, fused or not;
+    `position_sites`, `auxiliary_sites`, and `axis_shift_mpo` (an exact per-axis shift).
+  - **The layout tag:** the position sites of the anti-mirror layout are the binary sites
+    with the tag `"antimirror"`, and the helpers that read a bare site list as label bits
+    refuse them with an `ArgumentError` naming the route. `to_layout(…, :binary)` gives the
+    binary indices back verbatim.
+  - **What runs in the anti-mirror layout:** the model mutators (`add_onsite!`,
+    `add_spin!`, `add_superconductivity!`, `add_zeeman!`, `add_soc!`, `add_hopping!`,
+    `add_hopping_2D!`, with `boundary = :open` or `:torus`); the spectral functions
+    (`get_ldos_spatial`, `get_ldos_online`, `get_dos_stochastic`, `get_dos_trace`,
+    `get_ldos_drho`, `get_dos_drho`, `mask_hamiltonian`); `get_bands` and `get_qpi` with the
+    per-axis transform `QFT_y ⊗ QFT_x` at the true `(k_x, k_y)`; the purifications; the
+    mean-field and BdG SCF loops and their readouts; the RPA bubbles, susceptibilities and
+    Wynn drivers; `chern_marker`, `get_valley_operator` and `valley_chern_marker`; the
+    non-Hermitian terms, `hermitized_hamiltonian` and `nh_spectrum_grid`; the GPU twins
+    `get_ldos_spatial_gpu`, `get_dos_stochastic_gpu`, `get_bands_gpu`, `chern_marker_gpu`,
+    `scf_magnetic_hubbard_gpu` and the stochastic NH DOS. Results agree with the binary
+    order up to truncation. In the binary layout every result is unchanged.
+  - **Tests:** `test/layout_*.jl`. `TB_LAYOUT=binary` or `auto` sets the default of a test
+    run. The golden data of the `:auto` layout sit beside the binary data
+    (`test/data/*_auto_golden.jl`), and every golden suite checks both.
+- **A `product` keyword: MPO products truncated in the true metric.** ITensorMPS's zip-up
+  `apply(A, B)` truncates in a non-orthonormal basis, so its cutoff acts relative to about
+  N·‖AB‖², and the boundary of a large system is lost at any practical cutoff or bond
+  dimension: `KPM_Tn(H, 6; cutoff = 1e-8)` on an open 2^20 chain was off by 0.41 at the end
+  sites, and the 0.2 McWeeny loop lost the ends of a gapped 2^12-site chain (6e-2).
+  `product` takes `:densitymatrix` (the true metric, at about the zip-up's time per step),
+  `:exact` (multiply exactly, truncate once), `:wide` (a zip-up loosened to
+  `min(cutoff/D, 1e-12)` and `4·maxdim`, then one `truncate!`, for the GPU) or `:zipup`
+  (the 0.2 step, bit for bit). With a true-metric product, `cutoff = nothing` is
+  `min(1e-8, 1e-4/D)` (`1e-10` in place of `1e-8` for the bands), D the dimension of the site
+  space; a value you set is used as given and warns above `1e-2/D`.
+  - **The operator Chebyshev recursions** (`KPM_Tn`, `get_ldos_spatial(mode = :mpo)`,
+    `get_bands`, `get_qpi`, `get_dos_trace`; `KPM_Tn_gpu`, `get_ldos_spatial_gpu`,
+    `get_bands_gpu`): the default becomes `:densitymatrix` on the CPU and `:wide` on the GPU
+    (see **Changed results**). With `:densitymatrix` the 2^20 chain and a 2^12 × 2^12 square
+    lattice are exact to below 1e-6 over the first six orders. Its environments hold
+    χ_H²·χ² numbers per bond (0.8 GB at χ_H = 12, χ = 600); `:wide` needs about 4× the
+    zip-up's memory. Test `test/bugfix_kpm_product.jl`.
+  - **The purifications** (`mcweeny_purify`, `sp2_purify`, `get_density`, `sign_mpo`,
+    `get_ldos_drho`, `get_dos_drho`; default `:zipup`): the sums are exact and the residual is
+    read off the exact difference. With `:densitymatrix` the ends of the 2^12 chain are off
+    by 7e-6 and the chain is kept up to 2^24 sites, for 10–30× the time. Its environments
+    hold up to 4χ⁴ numbers per bond (1 GB at χ = 64): χ ≈ 50–64 in 2D. The `:kpm` density
+    takes `:zipup` only. Test `test/bugfix_purification_product.jl`.
+  - **The markers' projector** (`chern_marker`, `valley_chern_marker`, `winding_marker`,
+    `get_thouless_pump`; default `:zipup`) with `method = :mcweeny` or `:sp2`. The density
+    cache records the product: a true-metric request reuses only a projector purified with
+    that product. Test `test/bugfix_marker_product.jl`.
+  - **The SCF loops** (`scf_meanfield`, `scf_magnetic_hubbard`, `scf_swave_superconducting`,
+    `scf_swave_hubbard`, `scf_pwave_equalspin`, `get_scf`; default `:zipup`). The zip-up
+    purification at the loops' cutoff loses a feature carried by one site of the density
+    matrix as the system grows: a one-site impurity on a gapped chain was read 0.019 off at
+    2^12 sites and as the bulk value from 2^14 to 2^28 (zip-up at `1e-12`: still 0.04 off at
+    2^20). `product = :densitymatrix` kept it to 4e-5 up to 2^12 sites and to 2e-3 up to
+    2^28; fed back over eight iterations at 2^12 sites it stayed within 3e-3 of the dense
+    loop, with bonds of 11 at most. Several iterations at larger sizes were not measured.
+    The loops warn on the zip-up and lean paths from 2^12 states, once per session and
+    function. Test `test/bugfix_scf_loop_sums.jl`.
+- **`product = :lean`** (the purifications, the drho functions, `chern_marker_gpu`): the
+  zip-up with less memory, the same result to rounding. It accumulates the reduced density
+  matrix of the zip-up's intermediate (d²χ³ numbers, 8.6 GB at χ = 512) slice by slice,
+  within `TensorBinding._LEAN_MEM_BUDGET[]` (4 GB), so it saves memory above that budget:
+  for P·P in ComplexF64 from χ ≈ 400. It is not more accurate than `:zipup`. Port of Tiago
+  Antão's lean zip-up. Test `test/bugfix_lean_product.jl`.
+- **`evaluation = :columns` for the Chern marker** (`chern_marker`, `get_C_op_MPO_from_P`;
+  quenched mode, CPU): the marker of an orbital α from the column and row of P at α and one
+  exact MPS–MPO–MPS bracket, with no MPO × MPO product. It returns the marker of the given
+  P, Hermitian or not, to the truncation of its columns (`column_cutoff`, default 1e-13):
+  from the exact P of a 16 × 16 Chern insulator, within 2e-10 of the dense definition, all
+  256 cells in 4 s. `evaluation = :sequential` is `sequential = true`, which stays. Port of
+  Tiago Antão's local marker. Test `test/bugfix_marker_columns.jl`.
+- **`expand_basis` for two-site TDVP** (`evolve_with_tdvp`, `tdvp_evolve`; CPU): before
+  every `expand_every`-th step the bond bases of the state are enlarged with the Krylov
+  vectors H|ψ⟩, …, H^k|ψ⟩ (`ITensorMPS.expand(…; alg = "global_krylov")`). From a state of
+  low bond dimension, two-site TDVP at a finite cutoff never generates a hop that flips
+  three or more qubits (such as the middle bond of a chain), and nothing signals it: on a
+  1024-site AAH chain plain TDVP was off by 1.04, with `expand_basis` by 2.3e-4. The limits
+  are in the docstring. Keywords `expand_basis = false`, `expand_every = 4`,
+  `expand_krylovdim = 2`, `expand_cutoff = 1e-10`; the defaults change nothing. Port of
+  Tiago Antão's Krylov-enlarged TDVP. Test `test/bugfix_tdvp_expand.jl`.
+- **Correction vectors on the GPU:** `get_correction_vector_gpu`, `get_ldos_cv_gpu`,
+  `get_exciton_ldos_cv_gpu` and `refine_bound_state_gpu` (exported; they need CUDA.jl), with
+  the arguments, keywords and results of the CPU functions; the returned `x` is on the CPU.
+  ComplexF64 only: the residual check cannot certify a single-precision solve.
+  `get_correction_vector` itself now runs on inputs already on the device. Test
+  `test/correction_vector_gpu.jl` (skipped without CUDA).
+- **`hopping2MPO(…; cutoff)`**: the cutoff of the final truncation of the QTCI train
+  (default `nothing`, the size-aware `min(1e-8, 0.1/N)` as before), which usually limits a
+  dense `f` more than `tol` does. A value you set warns above `0.3/N`.
+- **`get_ldos_spatial_gpu` warns when a 32-bit `type` meets more than 2^12 states**, where
+  single precision does not resolve the boundary. The type is used as given.
+- **A Hermiticity warning for the purifications, the KPM density and the markers.** They
+  assume a Hermitian H, and a non-Hermitian one showed up only as a purification that
+  stalls, with nothing pointing at H. They now warn, once per session and entry, when
+  ‖H − H†‖/‖H‖ (Frobenius norms, from two exact inner products, in double precision) is
+  above 1e-6; Hermitian builds stay below 1e-7 (every registry model measured 0 to 7e-8).
+  The check sits in `purification_initial_guess`, where every purification of a
+  `TBHamiltonian` starts (`mcweeny_purify(H)`, `sp2_purify(H)`, `get_density`, the drho
+  functions, the SCF loops, the RPA bubbles, the markers and their GPU twins), and in the
+  `:kpm` density, `sign_mpo` and `scf_magnetic_hubbard_gpu`. The results are unchanged. It
+  fires inside `scf_meanfield` with a `fock_builder` at the default zip-up product: the zip-up
+  density matrix is not Hermitian at its cutoff (1.6e-4 on an 8-site chain), the Fock term
+  −V ∘ ρ copies it, and the mean-field H is non-Hermitian at 2e-5 to 1e-4 there. The SCF
+  loops warn under their own name, once per session and loop, and say to pass
+  `product = :densitymatrix`, which keeps them Hermitian (the Hartree-Fock example notebook
+  now does); a loop does not use up the warning of your own purifications. The check is
+  relative to the whole of H: one bond off by δ gives about δ/√D on D states, so one bond
+  off by 2 % is silent from about 2^30 states, and no warning does not prove that H is
+  Hermitian. Test `test/bugfix_hermiticity_warning.jl`.
+- **MINRES for the Krylov bubble:** keyword `krylov_solver` of `get_bubble_mpo`, the
+  `solver` of `get_green_krylov` for G_eff with `GF_method = :krylov`: `:gmres` (the
+  default, as before) or `:minres`. MINRES needs Hermitian `H1` and `H2` (H_eff = I⊗H₂ −
+  H₁⊗I is then Hermitian), and refuses others with an `ArgumentError` before the density
+  matrices are computed. `get_rpa_susceptibility`, `get_rpa_susceptibility_column`,
+  `get_rpa_susceptibility_wynn` and the magnon drivers pass it on. On an 8-site chain with
+  an on-site term, at the bubble's default Krylov settings, MINRES gave the same bubble as
+  GMRES (to 4e-5 of the dense Lindhard bubble, both) 4 times faster at η = 0.1, 17 times at
+  η = 1e-2 and 20 times at η = 1e-3 (3 s against 61 s, where the local GMRES solves hit
+  their iteration limit). Test `test/krylov_minres.jl`.
+
+### Changed
+
+- **The builders' default site layout is `:auto`** (`TensorBinding._DEFAULT_LAYOUT[]`; was
+  the binary order). What changes for a script is under **Upgrading from 0.2**, the numbers
+  that move under **Changed results**. Test `test/layout_default.jl`.
+- **The fields of `TBHamiltonian`:** `spin_s`, `nambu_s`, `layer_s` and `sublattice_s` are
+  replaced by `aux`, and `layout` is a new last field. The properties `H.spin_s` etc. remain
+  (deprecated), but `getfield(H, :spin_s)` and `fieldnames(TBHamiltonian)` no longer have
+  them, and the all-fields positional constructor takes `aux` and `layout` in their place.
+  A `TBHamiltonian` saved with `Serialization` or JLD2 under 0.2 does not load as a 0.3 one
+  (the fields differ): rebuild it from its model and parameters.
+- **The site-order guards also test the layout:** the label-reading functions refuse a
+  Hamiltonian in a layout other than the binary and chain ones; the purifications accept
+  every layout. `add_spin!`'s `position` defaults to `nothing` (`:pre` in the binary layout,
+  `:post` in the chain layout).
+- **`get_Hamiltonian(...; maxdim)` defaults to `nothing`:** still 15 for the models built
+  with a truncation, no cap for the exact builders. The builders' own `cutoff` and `maxdim`
+  default to `nothing` (exact). The keywords `tol_quantics` and `maxbonddim_quantics` of the
+  former QTCI presets are accepted and ignored, with a warning.
+- **1D constructions on a 2D Hamiltonian warn in the binary order:** p-wave pairing, the
+  non-Hermitian directional hops and `scf_pwave_equalspin` shift the linear index, so they
+  bond each row end to the next row start and make no y bonds, as `add_soc!(:rashba)` does
+  (which warns since 0.2.1). A shift by whole rows does not warn. The terms are unchanged.
+  Test `test/bugfix_linear_index_2d_warn.jl`.
+- **The Chern markers warn on the operator path** (`get_C_op_MPO_from_P`, `chern_marker`,
+  `valley_chern_marker`, `chern_marker_gpu`; once per session, values unchanged). The marker
+  operator is assembled from up to 24 MPO × MPO zip-up products that neither `cutoff` nor
+  `maxdim` controls: on a 32 × 32 lattice with a domain wall at `maxdim = 48` the bulk marker
+  came out 0.26 instead of 0.99. For local markers use `sequential = true` or
+  `evaluation = :columns` (**Added**). Test `test/bugfix_marker_operator_warning.jl`.
+- **The SCF loops' `cutoff` defaults to `nothing`** (was `1e-8`): the purification's own
+  default (`1e-8` with the zip-up or lean product, `min(1e-8, 1e-4/D)` with a true-metric
+  one), and `1e-8` for the gap seeds' QTCI and `get_scf`'s Hartree builders. The sums of a
+  loop take the tighter of it and `max(1e-12/D, 1e-26)`. A value you set is used as before.
+- **The SCF readouts take `cutoff = nothing`, and the BdG loops a `readout_cutoff`**
+  (`swave_anomalous_profile`, `swave_normal_profiles`, `pwave_equalspin_anomalous_profiles`):
+  `nothing` is the term-sum rule of the position register. A value you set is used as given
+  (before, the readouts tightened it without saying so) and warns above `0.3/D`. No result
+  changes at the defaults.
+
+- **The example notebooks are rerun under 0.3.0** (default layout `:auto`), outputs included.
+  In `real_space_topology` the Haldane map takes `evaluation = :columns`, off the operator
+  path, and the whole notebook runs in 9 to 13 min. The SSH plot shows W, which is 1 in the
+  topological phase. It showed −W, because the stored outputs, from before v0.1.0, had the
+  opposite sign. The Thouless pump section reports the pumped charge, the M1Q marker summed
+  over one unit cell and divided by its length (−0.99), with `thouless_pump` at
+  `cutoff = 1e-12`; it printed the value at one site as the Chern number (−1.70). The two
+  valley sections (Semenoff and buckled graphene) are replaced by a note on the valley
+  markers. They claimed C_K = ±1, but the valley Chern marker is not quantised: ±0.30 on the
+  Semenoff example (±0.15 before the doubling under Changed results), and about 0 on the
+  buckled one, which has no bulk gap at its Fermi energy. In `scf_examples` the Hartree-Fock cell
+  passes `product = :densitymatrix` (see the Hermiticity warning).
+
+### Deprecated
+
+Each old spelling warns once per name and session (under `julia --depwarn=error` it
+throws), returns what it returned before, and stays through 0.3.x.
+
+- **The auxiliary fields** `H.spin_s`, `H.nambu_s`, `H.layer_s` and `H.sublattice_s`. Read
+  `aux_index(H, :spin)` (the same `Index`, or `nothing`); `has_aux(H, :spin)` and
+  `aux_dim(H, :spin)` replace `H.spin_s !== nothing` and `dim(H.spin_s)`; an operator on a
+  factor comes from `aux_operator` and `aux_embed`, which also work on fused factors. A write
+  (`H.spin_s = s`) becomes `TBHamiltonian(H; spin_s = s)` or the factor's `add_*!`. A fused
+  factor has no `Index` of its own: reading its field is an error that names the
+  replacements. The four names stay in `propertynames(H)`.
+
+### Removed
+
+- **The 0.1 names, as 0.2 promised:** `get_C`, `get_W`, `get_valley_C` and `get_C_gpu`
+  (use `chern_marker`, `winding_marker`, `valley_chern_marker`, `chern_marker_gpu`), the
+  keywords `Nchebychev` (`Ncheb`) and `Λ` (`Lambda`) of the topology functions, and
+  `method = :KPM` (`:kpm`). An old keyword is now an unknown keyword (a `MethodError`). Test
+  `test/deprecations.jl`; the scftopo golden case
+  `topology/get_C/hofstadter_mcweeny_sequential_Lambda` pins the new error.
+
+### Changed results
+
+Each entry ends with the golden cases its fix regenerated (by name, or by family where
+there are many; in the binary data, the new `:auto` data, or both).
+
+- **Sums are exact, and truncated once at a cutoff on the whole site space**,
+  `max(1e-12/D, 1e-26)` with D its dimension. Up to 0.2 the term adders and builders summed
+  with ITensorMPS's default `+` (the density-matrix algorithm) at `min(1e-8, 0.1/D)` (D along
+  the longer side in 2D), which truncates a new term as if it stood alone. They now form an
+  exact direct sum and truncate it once, so a discarded channel moves no element by more
+  than 1e-6 of the mean row norm.
+  - **Where:** the term adders (`add_hopping!`, `add_hopping_2D!`, `add_onsite!`,
+    `add_spin!`, `add_zeeman!`, `add_soc!`, `add_superconductivity!`, `add_tjunction!`, the
+    non-Hermitian adders, `hermitized_hamiltonian`), the BdG and spin assemblies, the
+    builders that sum parts (`kineticNNN`, `shift_hopping_mpo`, `pairingNNN`,
+    `intrachain_hopping`, `interchain_hopping_square`, `masked_shift_hopping`), the SCF
+    mean-field and BdG Hamiltonians with their kernels and p-wave bonds, the confinement of
+    `Exciton_Hamiltonian` and the impurity of `get_qpi`.
+  - **What it fixes:** a single impurity of 0.2 vanished from a 2^22-site chain; the bond
+    across the y mid-line came out scaled by 0.96 in one direction (H non-Hermitian) after
+    `add_soc!(:rashba)` at 2^20 × 2^20 in the anti-mirror layout; the Rashba wrap of a
+    spinful chain was scrambled from L = 21; a Gaussian potential was 1e-3 off on
+    2^10 × 2^10; the mean-field H of a 2^10-site CDW loop was 8e-4 from H0 + Hartree (now
+    4e-8; its SCF history moves by up to
+    1.2 %). Sums are about 3× faster, and exact terms keep their bond dimension.
+  - **Builders with a fixed cutoff** default to `cutoff = nothing`, the rule:
+    `bilayer_hamiltonian`, `multilayer_hamiltonian`, `tjunction_lattice_hamiltonian` (at
+    `t_j = 0.02` on 2^4 cells of 2^16 sites its junction came out at 1e-20), `interlayer_mpo`,
+    `monolayer_hamiltonian`, `pair_distance_interaction_mpo` (it lost the middle bond from
+    L = 26), and the projected spaces `fibonacci_hamiltonian`, `metallic_mean_hamiltonian`
+    and `kbonacci_hamiltonian` (they lost their deepest hop and wrap from L = 20–42;
+    `get_Hamiltonian` passes its `tol` through). `"chern8"` and `"qc2dsquare"` compress at
+    the rule on `2^(Lx+Ly)` (elements to ~1e-11 at the same bond dimension; up to 10 % off at
+    2^20 × 2^20 before). `to_layout` swaps at `min(1e-16, max(1e-12/D, 1e-26))`.
+  - **The twisted builders** keep `cutoff = 1e-8`, sum exactly at it, and pass it to the
+    couplings of `hopping2MPO` when it is tighter (the trade-off is in the docstring): at
+    2^5 × 2^5, χ 44 → 49 and the worst coupling 4.1e-3 → 2.55e-3 off.
+  - **Warnings:** an explicit `tol` is used as given and warns above `0.3/D`, D now the whole
+    site space: `tol = 1e-8` warns from 2^25 states in 2D.
+  - Test `test/bugfix_term_sum_elements.jl`.
+  - **Golden:** lattice `add_hopping_2D_square_L4_pos1d_nn1` and
+    `add_hopping_2D_triangular_bravais_L4_pos2d_dir_nn1` (2e-4 off before, now exact), the
+    six `intrachain_hopping_Lx2_Ly1_*`/`kineticintra2DNN*_Lx2_Ly1_*` cases (bonds only);
+    dynamics `utils_shift_hopping_mpo` (its `maxdim` cap cuts a degenerate pair of singular
+    values); kpm `get_ldos_spectrum/spin3`; nh the twelve `*_truncated` cases; rpa
+    `magnon_{bubble,chi,wynn}_spin2_z_defaults`,
+    `magnon_*_spin3_z_fwd_kpm_ef03_cutoff_verbose`,
+    `magnon_{chi,wynn}_spin3_z_fwd_krylov_mcweeny_tol`; scftopo
+    `tbsystem/add_onsite!/f1d_maxdim1`, `purification/mcweeny_tb`,
+    `topology/_get_projector/{KPM_fresh, KPM_rebuilds_short_tn_cache, mcweeny}`,
+    `topology/get_C/hofstadter_auto_geometry_staggered`,
+    `topology/valley/{C_K, C_K_prime_nosign_flat}`,
+    `topology/pump/{thouless_pump, get_thouless_pump}`, `scf/swave_profiles`,
+    `scf/scf_meanfield/fock_builder`, `scf/scf_swave_superconducting/pairing_only_sp2`,
+    `scf/scf_swave_hubbard/direct` and `scf/get_scf/{cdw_local_sp2,
+    cdw_local_mcweeny_complement, cdw_local_kpm_chebyshev, cdw_dense_qtci_purification,
+    cdw_distance_scalar, cdw_distance_terms, cdw_spectral_bounds_Nel3, cdw_stop_on_increase,
+    cdw_initial_density_and_hartree, cdw_stored_interaction, magnetic_spinless_mcweeny,
+    magnetic_kpm_fermi, swave_hubbard, swave_hole_complement_mu_seed,
+    pwave_eta_initial_dn}`. Most move by 1e-12 to 1.5e-7, `cdw_local_mcweeny_complement` by
+    1e-5 (its Hartree term), and up to 5 % where an explicit truncation (a `cutoff`, a bond
+    cap) acts on H in another gauge.
+- **The lattice builders are exact carry automata** (`src/lattice/automata.jl`, after Tiago
+  Antão's lattice-automata notes): one carry transducer per axis, with the open boundary as
+  its overflow, and conditions on single digits for the row selects, checkerboards and
+  domain walls; the terms are summed exactly and reduced to minimal bond dimension. Up to
+  0.2 each hop was a QTCI amplitude profile times a shift of the linear index times a row
+  mask, every product and sum compressed at a cutoff.
+  - **Builders:** `kinetic_1d_nn` (`"chain_1d"`); the presets `HUniform`, `HSSH`, `HAAH`,
+    `HUniform2Dsquare`, `HUniform2Dhex`, `HUniform2Dtri`, `HUniform2Dtri_bravais`,
+    `HChern8`, `H2DChernhex`, `HQC2Dsquare`; the multi-atom builders (honeycomb, honeycomb
+    NNN, kagome, Lieb, dice, SSH). 188 comparisons with the former builders at small sizes
+    agree to rounding (the QTCI presets to their tolerance), with equal or smaller bonds.
+  - **Every element is kept at large sizes:** the bond across the middle of each row at
+    (Lx, Ly) = (34, 2), which the uniform presets lost through their internal cutoff of
+    1e-10; the row breaks of the multi-atom lattices at 2^14 × 2^14 cells (4.5e-3 off
+    before). `get_Hamiltonian` truncates these models only when `tol` or `maxdim` is given.
+  - **`"aah"`:** the potential is exact (the Float64 cosine was 0.12 off at L = 45).
+    **`"qc2dsquare"` and `"chern8"`:** the cosine fields are exact sums of plane waves (an
+    exact bond dimension of about 100 and 57 on large grids), compressed by default at the
+    rule of the entry above; `cutoff = nothing` keeps them exact. The QTCI build was 1.4e-3
+    to 7e-2 off for `"qc2dsquare"`. **`"uniform"`:** the default `v` is 0 (the former 1e-6
+    was truncated away, so the default operator is unchanged).
+  - **`add_hopping!` and `add_hopping_2D!`** no longer cap the bond dimension (`maxdim` was
+    15 and 50) and build their hops exactly: on 2^34 × 2^2 cells the diagonal bonds of
+    `add_hopping!(H, 0.5; nn = 2)` across the middle of a row came out as 0 (now 0.5). Their
+    QTCI validity mask also kept, at random from build to build, a one-directional
+    second-neighbour bond across the boundary: a Haldane model built as `"honeycomb"` plus
+    `add_hopping_2D!(…; nn = 2)` was 0.4–1 % off and as non-Hermitian in 15 of 18 builds
+    (found by Tiago Antão). Every build is now exact, Hermitian to 1e-14.
+  - Tests `test/automata.jl`, `test/bugfix_add_hopping_exact.jl`.
+  - **Golden:** lattice 14 cases (bond dimensions, the registry entries, the lossy
+    truncation `get_Hamiltonian_chain_1d_L3_scale_maxdim2`); truncation-dominated (a bond
+    cap or a loose cutoff on H in its new gauge): kpm
+    `get_ldos_w_from_Tn/chain3/lorentz_maxdim3`, `green/chain3/lorentz/w0.7_maxdim3`, rpa
+    `bubble_kagome_kpm`, `rpa_charge_kagome` (at `maxdim = 20`; the old and new builders
+    agree at 400) and the `magnon_*_fwd_kpm_ef03_cutoff_verbose` cases, dynamics
+    `dmrg_build_K` and `evolve_with_propagator`; at rounding (up to 6e-7): 32 scftopo
+    paths, most rpa cases, nh `aah_lossy_spectral_function`, kpm `get_ldos_spectrum/spin3`
+    and `KPM_Tn/mpo/chain4/maxdim4_cutoff1e-6`;
+    scftopo `topology/valley/C_K` by 1.2e-6 (exact hops in its valley operator).
+- **The default layout** (`:auto`). Its operators are those of the binary order in another
+  site order (native builds equal to 1e-14, conversions exact up to the swap cutoff), and
+  results read by label agree up to truncation. These move:
+  - **2D momenta:** `get_bands`, `get_qpi`, `get_bands_gpu`, `get_scf_bands_gpu`, the χ(q)
+    of `get_rpa_susceptibility_wynn` and the k-space diagonals of the cheb2d bubbles use
+    `QFT_y ⊗ QFT_x` at the true `(k_x, k_y)`; the binary order transforms the linear index
+    (but for the bands, see the momentum entry below).
+  - **2D boundaries:** `add_hopping!(H, t; boundary = :periodic)` wraps each axis into a
+    torus (the binary path ignores the keyword); the Rashba term is 2D and open.
+  - **The lazily estimated KPM window** (`scale = 0`, the state after any mutator and of
+    every stacked or twisted build): the DMRG estimate of the bounds depends on the site
+    order at the 1e-3 level, and every KPM result of such a Hamiltonian moves with it, in 1D
+    too. A number given for `scale` gives the same window in every layout.
+  - **Stochastic probes:** `get_dos_stochastic` on a spinful chain draws its probes in the
+    chain order, another draw for the same seed.
+  - **Converted or compressed builds:** the stacked and twisted builders convert at their
+    own `cutoff` (1e-8; the twisted honeycomb bilayer at 8 × 8 is 2.5e-4 off instead of
+    1.9e-4); `"chern8"` and `"qc2dsquare"` are compressed once in the layout, with at most
+    twice the binary error; a term below the swap cutoff (relative weight 1e-16) is lost,
+    e.g. `"chernhex"` with `t2 = 1e-8`.
+  - **Golden:** the binary data are unchanged and checked at `:binary`; the new
+    `*_auto_golden.jl` pin the default.
+- **The direct sublattice builders set `Lx`** (`honeycomb_sublattice_hamiltonian`,
+  `honeycomb_nnn_hamiltonian`, `kagome_hamiltonian`, `lieb_hamiltonian`,
+  `dice_hamiltonian`, as `get_Hamiltonian` did already). Later calls take their 2D paths:
+  `add_hopping!` with sublattice keywords is an error (it bonded each row end to the next
+  row start, with no y bonds), `add_soc!(:rashba)` and the other 1D constructions warn,
+  `get_ldos_spatial` and its GPU twin take their cell grid from `Lx`, and
+  `get_valley_operator` accepts these Hamiltonians. The operators are unchanged. `add_soc!`'s
+  `boundary` defaults to `nothing` (`:periodic` in the binary order, as before; `:open` in
+  the anti-mirror layout). **Golden:** lattice, the field `Lx` of the 13 direct-builder cases.
+- **Momentum labels are `+k`, and the 2D bands of the binary order are a 2D transform**
+  (`physics/qft/conjugation.jl`).
+  - **The sign:** every transform conjugates as `F⁻ᵀ·W·F⁺`, so the diagonal at the label `k`
+    is `⟨k|W|k⟩` for the Bloch wave `e^{+2πi k·r}` (`conjugate_by_qft`,
+    `conjugate_by_qft_exciton`, `get_spect_k`, `layout_kspace_diagonal`, and through them the
+    bands, the RPA χ(q), the cheb2d k-space bubbles and the exciton bands). Every RPA entry
+    that moved is the 0.2 entry at `−q` to 5e-12; the QPI map of a real `δA` does not move.
+  - **The 2D bands:** `get_bands` and `get_bands_gpu` ran one QFT over the linear index,
+    which read the components exchanged, sheared, and at `−k` (warned since 0.2.1). They now
+    transform the iy and the ix bits separately (`Lx = H.Lx`), so the binary and the
+    anti-mirror orders give the same `A(k, ω)`, equal to the dense reference to 1e-8. The
+    other 2D readers of the binary order still transform the linear index (documented). A
+    `kpath_Lx` that differs from a set `H.Lx` is an `ArgumentError`.
+  - **High-symmetry points** (`hsk_honeycomb`, `hsk_triangular`, and the `kpath` shortcuts
+    of the bands): the honeycomb M is `(Nx÷2, Ny÷2)`, the zone-edge midpoint (0.2:
+    `(Nx÷2, Ny÷4)`, not on the zone edge), and K and K' exchange their 0.2 indices to stay
+    the valleys of `get_valley_operator` under `+k`. The triangular K is
+    `(round(2Nx/3), round(Ny/3))`, a zone corner (0.2: `(Nx÷3, Ny÷3)`, where ε = 0), and M
+    `(Nx÷2, Ny÷2)`. They are points of the Bravais `"triangular_bravais"`; the brick layouts
+    `"triangular_2d"` and `"hex_2d"` have no crystal-momentum labels.
+  - The bands and the points were found and fixed by Tiago Antão, checked against exact
+    diagonalisation; the sign carried over to the other transforms. Tests
+    `test/bugfix_bands_momentum.jl`, `test/bugfix_hsk_points.jl`.
+  - **Golden:** qft 37 cases among the conjugations (`qft_*`, `qftH_*`, `qftexc_*`) and the
+    2D bands (`bands_low_*`, `bandsH_*`, `bands3_*`; `bandsH_square4_kpath_square_Lx1` now
+    pins the `kpath_Lx` error), and `hsk_points`, `hsk_dispatch`,
+    `kpath_setup_honeycomb_GMKpG`, `kpath_setup_triangular_GMKG`; rpa 25 (`spect_k_*`,
+    `wynn_charge_*`, `magnon_wynn_*`, `wynn_from_bubbles_*`, `cheb2d_diag_*`,
+    `cheb2d_svd_*`); gpu `bands_square_kpath_c64`, `bands_honeycomb_projsl_grid2d_c64`,
+    `bands_bilayer_projlayer_c64`; sampling the 31 `kpath_setup`/`kspace_override` entries of
+    honeycomb and triangular paths.
+- **The SCF readouts and the loops' profile sums are exact** (`swave_anomalous_profile`,
+  `swave_normal_profiles`, `pwave_equalspin_anomalous_profiles`; the Hartree coefficients
+  `n − background` and the mixing of every CPU loop, `hartree_mpo_from_density`,
+  `cdw_hartree_builder`). Up to 0.2 the p-wave readout took the zip-up `apply(F, K)`, and
+  the readouts and sums took the default `+`, at the solver's cutoff. A 0.1 bump on one bond
+  or site was read as the bulk value from 2^20–2^24 sites (the p-wave bond from 2^24 even at
+  `cutoff = 1e-14`), and was lost whole in the loops' sums from 2^20. They are now exact
+  products and sums, truncated once at the tighter of the cutoff and the term-sum rule: the
+  bump is kept to 2^30 sites, in both layouts. Small systems move too: the normal-density
+  readout erased a density change of about 1e-4. `scf_magnetic_hubbard_gpu` keeps its sums
+  at its cutoff (single precision). Tests `test/bugfix_scf_readouts.jl`,
+  `test/bugfix_scf_loop_sums.jl`.
+  - **Golden:** scftopo `scf/scf_swave_hubbard/direct` (its first density change was read as
+    2.1e-8 and is 5.5e-5, the dense value),
+    `scf/scf_swave_superconducting/pairing_only_sp2` and
+    `scf/get_scf/{swave_hubbard, swave_hole_complement_mu_seed, pwave_eta_initial_dn,
+    cdw_local_mcweeny_complement, magnetic_stored_mpo_interaction, cdw_local_kpm_chebyshev,
+    magnetic_kpm_fermi}`: by 1e-12 to 1e-9, but for `direct`, the densities of
+    `magnetic_stored_mpo_interaction` (8.7e-7) and the Hartree term of
+    `cdw_local_mcweeny_complement` (8e-6: the old sum flattened the purification's error).
+- **The Chebyshev argument H̃ = (H − center)/scale keeps H and the centre exactly**
+  (`_scaled_hamiltonian`: every KPM solver, CPU and GPU, the exciton KPM and the QFT exciton
+  spectra). Up to 0.2 the shift was added with the default `+` at the solver's cutoff, which
+  re-truncated H itself, also at `center = 0`: it dropped the middle bond of a 2^28 chain at
+  `1e-8`, a centre of −0.001 at `1e-6`, and the electron–hole contact of a 1D exciton
+  register from L = 25. It is now an exact sum truncated once at the term-sum rule (on the
+  GPU, no further than the resolution of the element type). Test `test/bugfix_kpm_shift.jl`.
+  - **Golden:** kpm `KPM_Tn/mpo/chain4/maxdim4_cutoff1e-6`, `get_ldos_spectrum/spin3`,
+    `get_ldos_w_from_Tn/chain3/lorentz_maxdim3`, `green/chain3/lorentz/w0.7_maxdim3`; qft
+    `excbands_maxdim_cutoff`; rpa the KPM bubbles, susceptibilities and Wynn estimates
+    `bubble_{chain2_defaults, kagome_kpm, spin2_ydir_kpm}`, `cheb2d_mpo_tucker_cplx`,
+    `density_kpm_ef0`, `haydock_bubble_chain3_kpm`,
+    `magnon_{bubble,chi,wynn}_spin2_z_defaults`, `magnon_bubble_spin3_z`,
+    `magnon_{chi,wynn}_spin3_z_fwd_kpm_ef03_cutoff_verbose`,
+    `rpa_charge_{chain2_defaults, kagome}`, `wynn_charge_chain2_defaults`; scftopo
+    `purification/get_density/kpm_reuses_longer_tn_cache`,
+    `scf/get_scf/{cdw_local_kpm_chebyshev, magnetic_kpm_fermi}`,
+    `topology/_get_projector/{KPM_fresh, KPM_rebuilds_short_tn_cache}`,
+    `topology/get_C/hofstadter_KPM`. Most by 1e-12 to 7e-8; 1–8 % at an explicit loose
+    cutoff (the correction itself); up to 0.8 % under a bond cap, more for the
+    `maxdim = 20` kagome bubble (itself 18 % from its converged value).
+- **The operator Chebyshev recursions default to a product in the true metric**
+  (`:densitymatrix` on the CPU, `:wide` on the GPU; see **Added**, `product`). The zip-up lost
+  the boundary of large systems: 0.41 at the ends of a 2^20 chain, 0.1–0.2 at the edges and
+  corners of a 2^12 × 2^12 lattice. On a 2^12 × 2^12 Chern insulator over 48 orders the new
+  default is off by 3e-6 on edge blocks and at most 6e-4 at corner sites. The density
+  matrices, markers, SCF and RPA built on `KPM_Tn`, and the momentum transform of
+  `get_bands`, keep the zip-up. Test `test/bugfix_kpm_product.jl`.
+  - **Golden:** kpm 35 cases of `KPM_Tn/mpo`, `get_ldos/diag`, `get_ldos/mpo`,
+    `get_ldos_spectrum`, `spatial/*/mpo`, `dos_trace`, `density/chain4/fermi0` and
+    `KPM_Tn/raw_mpo/chain3/maxdim3_quiet`; scftopo
+    `purification/get_density/kpm_reuses_longer_tn_cache`; dynamics `qpi_square_window`. At
+    most 1.7e-6 on these fixtures; under a bond cap more (`KPM_Tn/raw_mpo/chain3/maxdim3_quiet`
+    by 0.078, `dos_trace/chain4/lorentz_maxdim3` by 0.65 %), where the density-matrix
+    truncation is the optimal one. Pinned at `product = :zipup` with their 0.2 data: kpm
+    `KPM_Tn/mpo/chain4/maxdim4_cutoff1e-6`, `spatial/chain4/mpo/lorentz_maxdim4`, qft
+    `bands_low_1d_tol_maxdim_cutoff`.
+- **The purifications' initial guess is an exact sum** (`purification_initial_guess`,
+  `mcweeny_purify(H)`, `sp2_purify(H)`, `get_density`, `sign_mpo`, the drho functions, the
+  GPU purifications, and every caller: the SCF loops, the RPA bubbles at
+  `P_method = :purification`, the markers at `method = :mcweeny` or `:sp2`). Up to 0.2,
+  ρ₀ = (I − (H − center − ϵF)/scale)/2 was the default `+` at the purification's cutoff,
+  which cut a chain in two at `1e-8` from 2^24 sites. It is now a term sum truncated once at
+  the rule of the site space, with `maxdim` as a cap (the guess's `cutoff` keyword is
+  ignored). Test `test/bugfix_purification_guess.jl`.
+- **McWeeny purification returns the iterate with the smallest residual** (every caller).
+  With truncation the residual reaches a floor, after which each iteration rotates the
+  occupied subspace further: on a 16 × 16 Chern insulator the distance to the exact
+  projector was 5.5e-3 at iteration 12 and 2.2e-2 at 40. The loop keeps the iterate with the
+  smallest ‖ρ²−ρ‖, stops after three iterations without a smaller one (or at a residual that
+  is not finite) and returns that iterate; `tol` is still tested on ‖ρ²−ρ‖/‖ρ‖. It warns when
+  it stops above `tol`: once per session when the bond is at `maxdim` or the residual above
+  30√cutoff, every time above 1e-2. Runs that reach `tol`, or whose residual falls to the
+  end, return their 0.2 result bit for bit. SP2 keeps its own stop. Test
+  `test/bugfix_mcweeny_stop.jl`.
+  - **Golden (these two entries):** scftopo `purification/{mcweeny_mpo_defaults,
+    get_density/mcweeny, sign_mpo, dos_drho}`, `topology/_get_projector/mcweeny`,
+    `topology/get_W/{mcweeny_explicit_xfunc, mcweeny_l_Lambda, trivial_mcweeny_flat}`,
+    `topology/get_C_op_MPO_from_P/{plain_quenched, plain_flat, plain_sequential_l1,
+    pk_mpo}`, `topology/get_C/{hofstadter_mcweeny, hofstadter_sp2_flat,
+    hofstadter_mcweeny_sequential_Lambda, hofstadter_auto_geometry_staggered}`,
+    `topology/valley/{C_K, C_K_prime_nosign_flat}`,
+    `topology/pump/{thouless_pump, get_thouless_pump}`, `scf/{swave_profiles,
+    pwave_profiles}`, `scf/get_scf/{cdw_local_mcweeny_complement, magnetic_spinless_mcweeny,
+    swave_hubbard, swave_hole_complement_mu_seed, pwave, pwave_eta_initial_dn}`,
+    `scf/scf_meanfield/fock_builder`, `scf/scf_swave_superconducting/{pairing_only_sp2,
+    converges_first_iteration}`, `scf/scf_swave_hubbard/direct`,
+    `scf/scf_pwave_equalspin/converges_first_iteration`; rpa `density_mcweeny`,
+    `density_mcweeny_ef03`, `bubble_cplx_mcweeny`, `haydock_bubble_cplx_pair_mcweeny_verbose`,
+    `haydock_bubble_chain2_defaults`, `magnon_{bubble,chi,wynn}_spin2_z_defaults`,
+    `cheb2d_mpo_pair_mcweeny_verbose`, `cheb2d_diag_chain3_mcweeny`; gpu
+    `chern_honeycomb_nnn_sublattice_geometry_c64` (4.6e-5). The guess moved them by 1e-12 to
+    4e-8 (up to 2.6e-6); the stop by 2e-5 to 5e-3 in the projectors, markers and drho DOS,
+    1e-4 to 3e-3 in the RPA bubbles and 8e-7 to 3e-4 in the SCF readouts, toward the exact
+    projector (on the 8-site chain of `purification/mcweeny_mpo_defaults`, from 1.5e-3 to
+    2.3e-4).
+- **`thouless_pump` reads U(k·dt) with P(k·dt), and closes the cycle with P(T) = P(0)**
+  (also through `get_thouless_pump`). After k steps U is at t = k·dt, but up to 0.2
+  M1Q(k·dt) was read with `P_array[k]` = P((k−1)·dt), and M1Q(T) with P(T − dt). At a
+  single site that added x·(ρ(T − dt) − ρ(0)), of order dt·x, so C depended on the origin
+  of x: on the 32-site Aubry–André pump of the topology example, at x = 16 with exact
+  projectors, C was −1.786 at Nt = 200 and −2.552 at Nt = 60. It is now −1.439 and −1.408;
+  the limit of small dt is −1.448. The sum over a bulk unit cell, divided by its length,
+  gives the particles pumped per cycle, and it was right to order dt (−0.996 then, −0.993
+  now, at Nt = 200). The docstrings now say what C measures (a single site is not quantised)
+  and advise `cutoff ≤ 1e-12`: at the default 1e-8 that cell gives −0.928 at Nt = 200.
+  Test `test/bugfix_thouless_pump_endpoint.jl`.
+  - **Golden:** scftopo `topology/pump/{thouless_pump, get_thouless_pump}` in both data
+    sets (a closed 8-site pump at Nt = 3). C goes from −0.623 to −0.0305, `C_only` from
+    0.494 to −0.0621, `flat` from −0.623 to −0.0305, `quenched_r2` from 0.0078 to −0.0078
+    and `sp2` from −0.622 to −0.0305; the last three points of the trajectory move too.
+- **`valley_chern_marker` is doubled: it is now the Chern marker of the occupied bands
+  restricted to the valley's states.** It evaluates ⟨α|PK C PK|α⟩ with
+  C = 2πi(QXPYQ − PXQYP) and PK = P(1 ± sign V)/2 P. PK lies inside the occupied space, so
+  PK·Q = 0 removes the first half of C, and up to 0.2 the value was half that marker.
+  On graphene with on-site energies ±0.5t, the bulk value is now 0.303 at 8 × 8 cells, as a
+  dense evaluation gives; it was 0.152. This is the Berry flux of the occupied band through
+  the half Brillouin zone around K, divided by 2π (0.317 in the large-size limit).
+  `use_sign = false` is doubled too. The docstring now says what the marker measures. It is
+  not quantised, C_K′ = −C_K for a real H, and C_K + C_K′ tends slowly to the Chern marker.
+  It needs a bulk gap. Test `test/bugfix_valley_marker_normalisation.jl`.
+  - **Golden:** scftopo `topology/valley/{C_K, C_K_prime_nosign_flat}` in both data sets,
+    every value exactly doubled (`C_K` at the first cell from 0.0502 to 0.1005).
+
+### Fixed
+
+- **`tjunction_lattice_hamiltonian` could build a non-Hermitian Hamiltonian, at random.** Its
+  inter-cell shifts used the QTCI validity mask of the Haldane builds above: 6 of 9 builds on
+  2^6 to 2^10 cells per side were non-Hermitian by 2e-3 to 8e-3. The shifts are now the
+  exact per-axis automata, Hermitian to 6e-15 at the same bond dimension. No golden case
+  moves. Test `test/bugfix_tjunction_exact.jl`.
+- **`get_Hamiltonian("kbonacci"; k ≥ 5)` returned a wrong, non-Hermitian Hamiltonian:** its
+  implicit `maxdim = 15` reached the projected builders, whose intermediates need more from
+  k = 5 (0.70 off at L = 10). The projected spaces now keep their builders' `maxdim = 200`
+  unless one is given. Test `test/bugfix_term_sum_elements.jl`.
+- **`get_correction_vector` on GPU inputs threw a `MethodError`:** the operator-norm
+  estimate of its residual check drew its random state on the CPU. The state is now built
+  in the operator's array and element type, and the result agrees with the CPU to 1e-13
+  (ComplexF64). Test `test/bugfix_cv_gpu.jl` (skipped without CUDA).
+- **The docstrings of `get_pump_xop` and `get_thouless_pump` said the quenched position
+  `Λ sin(x/Λ)` is periodic** ("one full period", "removes PBC discontinuity"). At the default
+  Λ = N the far end of the chain sits at N sin 1 ≈ 0.84N, so the jump at the periodic
+  boundary stays, and the marker at a site is about the flat one times cos(x/Λ). They now
+  say so, and that a periodic coordinate needs Λ = N/(2π). No result changes.
+- **`sign_mpo`'s docstring promised eigenvalues in {−1, +1}.** A zero mode of A starts at
+  the unstable fixed point 1/2 of McWeeny, so truncation decides where it ends up. The
+  valley operator has such modes on the Γ–M lines, and the docstring of `valley_chern_marker`
+  now says how far they move a cell (up to 1e-2 on gapped graphene at 8 × 8 cells, 0.15 on
+  the Haldane model). No result changes.
+
 ## [0.2.2] — 2026-11-18
 
 This release keeps the v0.2 API. It adds solvers for one probe or one column at a time

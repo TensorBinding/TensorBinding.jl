@@ -113,6 +113,7 @@ function get_nh_density_trajectory_gpu(H, rho0::MPO;
                                        dtype::Type{<:Complex} = ComplexF32,
                                        printinfo::Bool = false,
                                        verbose::Bool = false)
+    _require_label_sites(H isa TBHamiltonian ? H.sites : _mpo_ket_sites(H), "get_nh_density_trajectory_gpu")
     _check_gpu("get_nh_density_trajectory_gpu")
     gpu_type = _resolve_gpu_type("get_nh_density_trajectory_gpu", dtype, nothing, cutoff)
     nsteps >= 0 || error("get_nh_density_trajectory_gpu: nsteps must be non-negative.")
@@ -281,6 +282,7 @@ function get_state_amplitude_trajectory_gpu(H, psi0::MPS;
                                             dtype::Type{<:Complex} = ComplexF32,
                                             printinfo::Bool = false,
                                             verbose::Bool = false)
+    _require_label_sites(siteinds(psi0), "get_state_amplitude_trajectory_gpu")
     _check_gpu("get_state_amplitude_trajectory_gpu")
     gpu_type = _resolve_gpu_type("get_state_amplitude_trajectory_gpu", dtype, nothing, cutoff)
     nsteps >= 0 || error("get_state_amplitude_trajectory_gpu: nsteps must be non-negative.")

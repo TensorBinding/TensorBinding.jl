@@ -344,7 +344,7 @@ end
 function _resolve_2d_geometry(H::TBHamiltonian, lattice, geometry, Lx::Int, Ly::Int)
     if geometry !== nothing
         if geometry isa AbstractMatrix
-            n_geom = H.sublattice_s === nothing ? H.N : dim(H.sublattice_s) * H.N
+            n_geom = !has_aux(H, :sublattice) ? H.N : aux_dim(H, :sublattice) * H.N
             size(geometry, 1) == n_geom ||
                 error("geometry matrix has $(size(geometry, 1)) rows, expected $n_geom.")
             return let m = Float64.(geometry)
@@ -363,10 +363,10 @@ function _resolve_2d_geometry(H::TBHamiltonian, lattice, geometry, Lx::Int, Ly::
         error("Layered add_hopping_2D! needs `lattice=:square/:triangular/:honeycomb` " *
               "or `geometry=...` because H.geometry is not set.")
     lat = lattice isa Symbol ? lattice : Symbol(lattice)
-    rs = H.sublattice_s === nothing ? lattice_positions(lat, Lx, Ly) :
+    rs = !has_aux(H, :sublattice) ? lattice_positions(lat, Lx, Ly) :
          lat === :honeycomb         ? honeycomb_sublattice_positions(Lx, Ly) :
-         error("lattice=:$lat with H.sublattice_s is not supported by add_hopping_2D!.")
-    n_geom = H.sublattice_s === nothing ? H.N : dim(H.sublattice_s) * H.N
+         error("lattice=:$lat with a sublattice factor is not supported by add_hopping_2D!.")
+    n_geom = !has_aux(H, :sublattice) ? H.N : aux_dim(H, :sublattice) * H.N
     size(rs, 1) == n_geom ||
         error("geometry for :$lat returned $(size(rs, 1)) sites, expected $n_geom.")
     return let m = Float64.(rs)

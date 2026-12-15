@@ -388,7 +388,7 @@ case!("KPM_Tn/mpo/chain4") do
 end
 case!("KPM_Tn/mpo/chain4/maxdim4_cutoff1e-6") do
     H = model(:chain4)
-    Tn, _, _ = KPM_Tn(H, 12; maxdim=4, cutoff=1e-6)
+    Tn, _, _ = KPM_Tn(H, 12; maxdim=4, cutoff=1e-6, product=:zipup)   # the 0.2 step, pinned
     (; traces = tr_all(Tn), T12 = dense(Tn[13]))
 end
 case!("KPM_Tn/mps/chain4") do
@@ -729,7 +729,8 @@ case!("spatial/chain4/mpo/x_groups_flat") do
     spatial(:chain4, 12, W_CHAIN4; x_groups=[3, 7, 16])
 end
 case!("spatial/chain4/mpo/lorentz_maxdim4") do
-    spatial(:chain4, 12, W_CHAIN4; kernel=:lorentz, lambda=2.0, maxdim=4, cutoff=1e-6, num_x=8)
+    spatial(:chain4, 12, W_CHAIN4; kernel=:lorentz, lambda=2.0, maxdim=4, cutoff=1e-6, num_x=8,
+            product=:zipup)   # the 0.2 step, pinned
 end
 case!("spatial/chain4/mps/fejer_maxdim2") do
     spatial(:chain4, 12, W_CHAIN4; mode=:mps, kernel=:fejer, maxdim=2, cutoff=1e-6, num_x=8)
@@ -1237,6 +1238,32 @@ function message_prefix(err)
     return String(first(first(split(msg, '\n')), MESSAGE_PREFIX_CHARS))
 end
 
+# Every case runs at this runner's default layout LAYOUT[]: :binary for the stored data,
+# whatever the default of the run (TB_LAYOUT in the test harness, or the package's own);
+# a generator of the data of another layout sets it.
+const LAYOUT = Ref(:binary)
+
+# The data of the other layout: `kpm_golden.jl` holds the :binary outputs,
+# `kpm_auto_golden.jl` the :auto ones. set_layout! switches LAYOUT and drops the fixtures
+# cached under the previous one; with_layout(f, v) runs f at v and returns to :binary.
+function set_layout!(v::Symbol)
+    (v === :binary || v === :auto) || throw(ArgumentError("layout :binary or :auto, got :$v"))
+    LAYOUT[] = v
+    empty!(MODELS)
+    return v
+end
+function with_layout(f, v::Symbol)
+    set_layout!(v)
+    try
+        return f()
+    finally
+        set_layout!(:binary)
+    end
+end
+
+
+run_case(args...; kw...) = TB._with_default_layout(() -> _run_case_body(args...; kw...), LAYOUT[])
+
 """
     run_case(case) -> (; value, err)
 
@@ -1244,7 +1271,7 @@ Run one case on freshly seeded global RNG with stdout silenced (the Chebyshev
 loops and the aux auto-enable print progress lines). Exactly one of `value`
 and `err` is `nothing`.
 """
-function run_case(case::Case)
+function _run_case_body(case::Case)
     build_models!()
     Random.seed!(CASE_SEED)
     try
@@ -1370,4 +1397,12 @@ end # module KPMGoldenRunner
 
 if !isdefined(@__MODULE__, :KPM_GOLDEN_GENERATOR)
     KPMGoldenRunner.run_tests(include(joinpath(@__DIR__, "data", "kpm_golden.jl")))
+    # the data of the :auto layout, checked at that layout
+    let f = joinpath(@__DIR__, "data", "kpm_auto_golden.jl")
+        isfile(f) && KPMGoldenRunner.with_layout(:auto) do
+            @testset ":auto layout" begin
+                KPMGoldenRunner.run_tests(include(f))
+            end
+        end
+    end
 end

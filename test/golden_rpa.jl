@@ -406,6 +406,31 @@ const VERBOSE_FORWARDING_FNS = (:get_rpa_susceptibility, :get_rpa_susceptibility
                                 :get_magnon_susceptibility_wynn)
 const BUBBLE_PROGRESS = "Polarization bubble:"
 
+# Every case runs at this runner's default layout LAYOUT[]: :binary for the stored data,
+# whatever the default of the run (TB_LAYOUT in the test harness, or the package's own);
+# a generator of the data of another layout sets it.
+const LAYOUT = Ref(:binary)
+
+# The data of the other layout: `rpa_golden.jl` holds the :binary outputs,
+# `rpa_auto_golden.jl` the :auto ones. set_layout! switches LAYOUT
+# (no fixture is cached across cases here); with_layout(f, v) runs f at v and returns to :binary.
+function set_layout!(v::Symbol)
+    (v === :binary || v === :auto) || throw(ArgumentError("layout :binary or :auto, got :$v"))
+    LAYOUT[] = v
+    return v
+end
+function with_layout(f, v::Symbol)
+    set_layout!(v)
+    try
+        return f()
+    finally
+        set_layout!(:binary)
+    end
+end
+
+
+run_case(args...; kw...) = TB._with_default_layout(() -> _run_case_body(args...; kw...), LAYOUT[])
+
 """
     run_case(fn, setup, seed, args, kwargs) -> NamedTuple
 
@@ -414,7 +439,7 @@ and return a record of its output. Standard output (progress prints of the
 KPM/DMRG helpers) is discarded; for the drivers in VERBOSE_FORWARDING_FNS it is
 first searched for get_bubble_mpo's progress lines (`bubble_progress_printed`).
 """
-function run_case(fn::Symbol, setup::Symbol, seed::Int,
+function _run_case_body(fn::Symbol, setup::Symbol, seed::Int,
                   @nospecialize(args::Tuple), @nospecialize(kwargs::NamedTuple))
     Random.seed!(seed)
     Random.seed!(ITensors.index_id_rng(), seed)
@@ -506,7 +531,7 @@ function _run_case(fn::Symbol, @nospecialize(S::NamedTuple),
         return merge(mpo_record(Hp.mpo; ref=position_sites(S.H1)),
                      (; L=Hp.L, N=Hp.N, nsites=length(Hp.sites),
                         sites_are_position=Hp.sites == position_sites(S.H1),
-                        scale=Hp.scale, center=Hp.center, spin_s_is_nothing=Hp.spin_s === nothing,
+                        scale=Hp.scale, center=Hp.center, spin_s_is_nothing=aux_index(Hp, :spin) === nothing,
                         aux_side=Hp.aux_side, Lx=Hp.Lx,
                         caches_empty=Hp._density_cache === nothing && Hp._tn_cache === nothing))
     # ---- double Chebyshev ----
@@ -667,4 +692,12 @@ end # module RPAGoldenRunner
 
 if !isdefined(@__MODULE__, :RPA_GOLDEN_GENERATOR)
     RPAGoldenRunner.run_tests(include(joinpath(@__DIR__, "data", "rpa_golden.jl")))
+    # the data of the :auto layout, checked at that layout
+    let f = joinpath(@__DIR__, "data", "rpa_auto_golden.jl")
+        isfile(f) && RPAGoldenRunner.with_layout(:auto) do
+            @testset ":auto layout" begin
+                RPAGoldenRunner.run_tests(include(f))
+            end
+        end
+    end
 end

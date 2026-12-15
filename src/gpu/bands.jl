@@ -18,7 +18,7 @@
                   sublat_proj=false, k_groups_override=nothing,
                   xmin=0, xmax=nothing, num_x=60, num_avg=1,
                   ymin=0, ymax=nothing, num_y=10,
-                  kernel=:jackson, lambda=4.0, tol=1e-9, maxdim=100, cutoff=1e-10,
+                  kernel=:jackson, lambda=4.0, tol=1e-9, maxdim=100, cutoff=nothing, product=:wide,
                   printinfo=false, type=ComplexF32, dtype=nothing)
         -> Matrix{Float64}  or  NamedTuple(Ak, ticks, labels)
 
@@ -33,6 +33,10 @@ datatype. Real types are rejected, because the quantics Fourier transform is com
 `dtype=...` is accepted as an alias for consistency with the non-Hermitian GPU
 entry points. ComplexF32 is faster, while ComplexF64 is safer at tight cutoffs
 on large systems (a warning is emitted for ComplexF32 with `cutoff < 1e-6`).
+
+`product` (0.3): the MPO × MPO product of the recursion and of the sublattice masks (see
+[`KPM_Tn`](@ref)); `:wide` (default since 0.3) is the true-metric choice on the GPU
+(`cutoff = nothing` means `min(1e-10, 1e-4/D)`), `:zipup` the 0.2 step.
 
 The other keyword arguments are identical to the TBHamiltonian overload of
 `get_bands` (the default `num_x = 60` is clamped in 1D to the momenta of the
@@ -55,10 +59,11 @@ result is the spectral density per unit rescaled energy `(ω − H.center)/H.sca
 `1/π`, so each momentum state integrates to `1/π`; multiply by `π/H.scale` for physical
 units.
 
-!!! warning "2D bands"
-    As in [`get_bands`](@ref): in 2D one QFT runs over the linear index
-    `n = ix + iy·2^Lx`, which mixes kx and ky, so 2D bands are not resolved by `(kx, ky)`
-    and the `kpath` labels are not the points they name. 1D is not affected.
+**Momentum states:** as in [`get_bands`](@ref), the label `k` is the Bloch wave
+`e^{2πi k·r}` of crystal momentum `+k`; in 2D the QFT runs separately over the iy and
+the ix bits (`Lx = H.Lx`, or `L_pos ÷ 2`) in the binary order, as in the anti-mirror
+layout, so the `kpath` points are the points they name (up to 0.2 they were not, and a
+label read the opposite momentum).
 """
 function get_bands_gpu(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
                        kpath             = nothing,
@@ -85,18 +90,54 @@ function get_bands_gpu(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
                        lambda::Real      = 4.0,
                        tol::Real         = 1e-9,
                        maxdim::Int       = 100,
-                       cutoff::Real      = 1e-10,
+                       cutoff            = nothing,
+                       product::Symbol   = :wide,
                        printinfo::Bool   = false,
                        type::Type{<:Number} = ComplexF32,
                        dtype::Union{Nothing,Type{<:Number}} = nothing)
 
-    _require_binary_position_space(H, "get_bands_gpu")
+    _in_layout(H) || _require_binary_position_space(H, "get_bands_gpu")
     _check_gpu("get_bands_gpu")
     gpu_type = _gpu_type("get_bands_gpu", type, dtype)
     gpu_type <: Complex || throw(ArgumentError(
         "get_bands_gpu: the quantics Fourier transform is complex; " *
         "use type=ComplexF32 or type=ComplexF64 (got $gpu_type)."))
-    _warn_gpu_cutoff("get_bands_gpu", gpu_type, cutoff)
+    D_sp = _site_space_dim(H.sites)
+    cut  = _kpm_cutoff(cutoff, product, D_sp, "get_bands_gpu"; default = 1e-10)
+    dcut = _kpm_diag_cutoff(cut, product, D_sp, gpu_type)
+    _warn_gpu_cutoff("get_bands_gpu", gpu_type, cut)
+    _warn_gpu_boundary("get_bands_gpu", gpu_type, D_sp, product)
+
+    # the anti-mirror layout: the CPU kernel _layout_get_bands (physics/qft/layout_qft.jl),
+    # the per-axis transform at the true (k_x, k_y), with GPU operators and probes
+    if _in_layout(H)
+        sublattice && throw(ArgumentError("get_bands_gpu: the mask projection `sublattice = true` " *
+                                          "is for models without a sublattice factor in the " *
+                                          "binary order; project the sublattice factor instead"))
+        _ensure_scale!(H)
+        ω_l = _rescaled_energies(H, ω_phys_vals)
+        ticks_l = labels_l = nothing
+        if !isnothing(kpath)
+            isnothing(kpath_lattice) && error("get_bands_gpu: kpath requires kpath_lattice.")
+            Lx_kp = _bands_Lx(H, kpath_Lx, "get_bands_gpu")
+            k_groups_override, ticks_l, labels_l =
+                kpath_setup(kpath_lattice, Lx_kp, H.L - Lx_kp, kpath;
+                            npts_per_segment = something(num_x, _BANDS_NUM_X))
+        end
+        aux_l = _aux_projection(H; nambu_proj, proj_nambu, spin_proj, proj_s,
+                                   layer_proj, proj_layer, sublat_proj, proj_sl)
+        kplan = _layout_k_groups(H; num_x = _bands_num_x(num_x, 2, H.L, xmin, xmax, kpath),
+                                 num_y, num_avg, xmin, xmax, ymin, ymax, k_groups_override)
+        up(x) = _to_gpu(x, gpu_type)
+        Ak_l = _layout_get_bands(H, Ncheb, ω_l; aux = aux_l, k_groups = kplan.k_groups,
+                                 kernel, lambda, tol, maxdim, cutoff = Float64(cut), product,
+                                 printinfo, float_type = gpu_type, to_device = up, dev = up,
+                                 extract = extract_diagonal_to_mps_gpu,
+                                 cheb_kw = (; post_trunc = (:cutoff,), two = gpu_type(2),
+                                            negone = gpu_type(-1)))
+        _gpu_gc!()
+        return isnothing(ticks_l) ? Ak_l : (Ak = Ak_l, ticks = ticks_l, labels = labels_l)
+    end
 
     _ensure_scale!(H)
 
@@ -119,9 +160,11 @@ function get_bands_gpu(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
 
     # ── k-path shortcut ──────────────────────────────────────────────────────
     kpath_ticks = nothing; kpath_labels = nothing
+    # the ix bits of the transform and of the kpath labels (nothing: L_pos ÷ 2 below)
+    Lx_t = D == 2 ? _bands_Lx(H, kpath_Lx, "get_bands_gpu") : nothing
     if !isnothing(kpath)
         isnothing(kpath_lattice) && error("get_bands_gpu: kpath requires kpath_lattice.")
-        Lx_kp = isnothing(kpath_Lx) ? H.L ÷ 2 : Int(kpath_Lx)
+        Lx_kp = Int(something(Lx_t, H.L ÷ 2))
         Ly_kp = H.L - Lx_kp
         k_groups_override, kpath_ticks, kpath_labels =
             kpath_setup(kpath_lattice, Lx_kp, Ly_kp, kpath;
@@ -132,9 +175,10 @@ function get_bands_gpu(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
     num_x = _bands_num_x(num_x, D, L_pos, xmin, xmax, kpath)
 
     # ── k-groups (shared planner in core/Utils.jl, same as CPU get_bands) ────
-    Lx_pos   = D == 2 ? div(L_pos, 2) : 0
+    Lx_pos   = D == 2 ? Int(something(Lx_t, div(L_pos, 2))) : 0
     kplan    = kspace_sampling_plan(L_pos, D; num_x, num_y, num_avg,
-                                    xmin, xmax, ymin, ymax, k_groups_override)
+                                    xmin, xmax, ymin, ymax, k_groups_override,
+                                    Lx = D == 2 ? Lx_pos : nothing)
     k_groups = kplan.k_groups
     num_x    = kplan.num_x
 
@@ -150,7 +194,7 @@ function get_bands_gpu(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
 
     # ── Legacy sublattice masks — pre-built on CPU, moved to GPU once ────────
     # Built only when `sublattice=true` (legacy models without a sublat aux index).
-    # For models that use H.sublattice_s (honeycomb, kagome…), sublat_proj=true
+    # For models with a sublattice factor (honeycomb, kagome…), sublat_proj=true
     # and sublattice=false, so this block is skipped entirely.
     if sublattice
         if D == 1
@@ -166,19 +210,18 @@ function get_bands_gpu(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
 
     # ── GPU Ham and QFT operators ────────────────────────────────────────────
     I_mpo_cpu = physical_projector(H)
-    Ham_n_cpu = _scaled_hamiltonian(H; cutoff=cutoff, identity=I_mpo_cpu)
+    Ham_n_cpu = _scaled_hamiltonian(H; identity=I_mpo_cpu, float_type=gpu_type)
+    mprod(A, B) = product === :zipup ? apply(A, B; cutoff = cut, maxdim = maxdim) :
+                                       _mpo_product(A, B; alg = product, cutoff = cut, maxdim)
     I_mpo_gpu = _to_gpu(I_mpo_cpu, gpu_type)
     Ham_n_gpu = _to_gpu(Ham_n_cpu, gpu_type)
 
-    # QFT operators sized for pos_sites_cpu (the post-projection site list).
-    # Calling fix_sites maps the abstract QFT indices onto the actual pos_sites.
-    R_pos      = length(pos_sites_cpu)
-    FTirev_gpu = _to_gpu(fix_sites(
-        MPO(TCI.reverse(QuanticsTCI.quanticsfouriermpo(R_pos; sign=-1.0, normalize=true))),
-        pos_sites_cpu), gpu_type)
-    FTrev_gpu  = _to_gpu(fix_sites(
-        MPO(TCI.reverse(QuanticsTCI.quanticsfouriermpo(R_pos; sign=+1.0, normalize=true))),
-        pos_sites_cpu), gpu_type)
+    # Momentum basis (separable QFT in 2D; physics/qft/conjugation.jl, section 4),
+    # built on the post-projection position sites and moved to the GPU once.
+    Fplus_cpu, Fminus_cpu = _bands_qft_mpos(pos_sites_cpu, D, Lx_pos)
+    Fplus_gpu  = _to_gpu(Fplus_cpu,  gpu_type)
+    Fminus_gpu = _to_gpu(Fminus_cpu, gpu_type)
+    Ly_read    = L_pos - Lx_pos
 
     printinfo && _gpu_log("bands dtype=$gpu_type  eltype(H)=$(eltype(Ham_n_gpu[1]))")
 
@@ -204,8 +247,7 @@ function get_bands_gpu(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
                       proj_sl == 1       ? [mask_A_gpu]              : [mask_B_gpu]
             sl_mpas = MPO[]
             for (T, _) in after_sl_aux, mask in masks
-                push!(sl_mpas, apply(apply(mask, T; cutoff=cutoff, maxdim=maxdim), mask;
-                                     cutoff=cutoff, maxdim=maxdim))
+                push!(sl_mpas, mprod(mprod(mask, T), mask))
             end
         else
             sl_mpas = (T for (T, _) in after_sl_aux)
@@ -213,11 +255,12 @@ function get_bands_gpu(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
 
         # Step 3: QFT (GPU) → diagonal MPS (GPU) → scalar sampling (GPU)
         for T_gpu in sl_mpas
-            Tn_k_gpu = _apply_qft_conj_gpu(T_gpu, FTirev_gpu, FTrev_gpu;
+            Tn_k_gpu = _apply_qft_conj_gpu(T_gpu, Fplus_gpu, Fminus_gpu;
                                             tol=tol, maxdim=maxdim)
-            A_mps_gpu = ITensorMPS.truncate!(extract_diagonal_to_mps_gpu(Tn_k_gpu); cutoff=cutoff)
+            A_mps_gpu = ITensorMPS.truncate!(extract_diagonal_to_mps_gpu(Tn_k_gpu); cutoff=dcut)
             for (ik, xs) in enumerate(k_groups)
-                s = sum(_eval_diag_mps_gpu(A_mps_gpu, x) for x in xs) / length(xs)
+                s = sum(_eval_diag_mps_gpu(A_mps_gpu, _bands_readout_index(x, D, Lx_pos, Ly_read))
+                        for x in xs) / length(xs)
                 for ie in 1:Nω
                     ak_accum[ie, ik] += W_kpm[n, ie] * s
                 end
@@ -232,8 +275,8 @@ function get_bands_gpu(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
     negone = gpu_type(-1)
 
     chebyshev_foreach(Ham_n_gpu, I_mpo_gpu, Ncheb; T1=Ham_n_gpu, maxdim=maxdim,
-                      cutoff=cutoff, post_trunc=(:cutoff,),
-                      two=two, negone=negone) do n, Tn
+                      cutoff=cut, post_trunc=(:cutoff,),
+                      two=two, negone=negone, product) do n, Tn
         k = n + 1
         accumulate_Tn_gpu!(Ak_w, Tn, k)
         if k >= 3

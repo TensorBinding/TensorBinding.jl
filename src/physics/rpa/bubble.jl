@@ -63,7 +63,7 @@ function _get_density_matrix(H::TBHamiltonian, ϵF::Real,
         Tn_list, _, _ = KPM_Tn(H.mpo, Ncheb, H.sites;
                                  scale=H.scale, center=H.center,
                                  identity_mpo=physical_projector(H),
-                                 maxdim=maxdim, cutoff=cutoff, verbose=verbose)
+                                 maxdim=maxdim, cutoff=cutoff, product = :zipup, verbose=verbose)
         return _density_matrix(H, :kpm; ϵF=ϵF, maxdim=maxdim, cutoff=cutoff,
                                Tn=(Tn_list, Ncheb), store=false)
     else
@@ -118,6 +118,11 @@ Compute the non-interacting polarization bubble Π₀(ω) on `H1.sites`.
   `:random` (since v0.2.2); `:identity` is the start up to v0.2.1.
 - `krylov_residual_warn` : `residual_warn` of `get_green_krylov`, the threshold of the
   warning on the residual of G_eff. Default `0.1`; `Inf` skips the check and its cost.
+- `krylov_solver`  : `solver` of `get_green_krylov`, the local solver of the sweeps.
+  `:gmres` (default, as before) or `:minres`, which reaches the same G_eff in fewer
+  products, most at small η. MINRES needs Hermitian `H1` and `H2` (H_eff is then
+  Hermitian): otherwise an `ArgumentError` (‖H − H†‖/‖H‖ > 1e-6), before the density
+  matrices are computed.
 - `verbose`        : Print progress. Default `false`.
 """
 function get_bubble_mpo(H1::TBHamiltonian, H2::TBHamiltonian, ω::Real;
@@ -137,7 +142,27 @@ function get_bubble_mpo(H1::TBHamiltonian, H2::TBHamiltonian, ω::Real;
                         krylov_cutoff::Union{Real,Nothing} = 1e-8,
                         krylov_start::Symbol  = :random,
                         krylov_residual_warn::Real = 0.1,
+                        krylov_solver::Symbol = :gmres,
                         verbose::Bool         = false)
+    # generic MPO algebra on the interleaved register: any site layout
+    _in_layout(H1) || _require_binary_site_order(H1, "get_bubble_mpo")
+    _in_layout(H2) || _require_binary_site_order(H2, "get_bubble_mpo")
+    # The solver is checked here, not by get_green_krylov after the density matrices:
+    # MINRES needs a Hermitian H_eff = I⊗H₂ − H₁⊗I, i.e. Hermitian H1 and H2, at the
+    # threshold of get_green_krylov.
+    if GF_method === :krylov
+        krylov_solver in (:gmres, :minres) || throw(ArgumentError(
+            "get_bubble_mpo: krylov_solver must be :gmres or :minres, got :$krylov_solver"))
+        if krylov_solver === :minres
+            for (name, Hi) in (H1 === H2 ? (("H", H1),) : (("H1", H1), ("H2", H2)))
+                defect = _hermiticity_defect(Hi.mpo)
+                defect <= 1e-6 || throw(ArgumentError(
+                    "get_bubble_mpo(krylov_solver=:minres) needs a Hermitian H, but " *
+                    "‖$(name) − $(name)†‖/‖$(name)‖ = $(round(defect; sigdigits=2)); use " *
+                    "krylov_solver=:gmres"))
+            end
+        end
+    end
 
     L1 = H1.L; L2 = H2.L
     @assert L1 == L2 "H1 and H2 must have the same number of sites (got $L1 vs $L2)"
@@ -187,7 +212,7 @@ function get_bubble_mpo(H1::TBHamiltonian, H2::TBHamiltonian, ω::Real;
     if GF_method == :kpm
         # Auto-estimate Heff spectral bounds via DMRG (scale=0 triggers estimator)
         Tn_listeff, scaleeff, centereff = KPM_Tn(Heff, Ncheb, sites_combined;
-                                                   maxdim=maxdim, cutoff=cutoff,
+                                                   maxdim=maxdim, cutoff=cutoff, product = :zipup,
                                                    verbose=verbose)
         GF_mpo = (1/scaleeff) * get_Green_retarded_from_Tn(
             Tn_listeff, Ncheb, (ω - centereff)/scaleeff;
@@ -196,7 +221,7 @@ function get_bubble_mpo(H1::TBHamiltonian, H2::TBHamiltonian, ω::Real;
         GF_mpo = get_green_krylov(Heff, sites_combined, ω;
                                    η=η, nsweeps=krylov_nsweeps,
                                    maxdim=krylov_maxdim, cutoff=krylov_cutoff,
-                                   start=krylov_start,
+                                   start=krylov_start, solver=krylov_solver,
                                    residual_warn=krylov_residual_warn, verbose=verbose)
     else
         error("Unknown GF_method: $GF_method. Choose :kpm or :krylov")
@@ -263,6 +288,8 @@ function get_bubble_mpo_haydock(H1::TBHamiltonian, H2::TBHamiltonian,
                                   purify_tol::Float64   = 1e-5,
                                   Ncheb::Int            = 150,
                                   verbose::Bool         = false)
+    _in_layout(H1) || _require_binary_site_order(H1, "get_bubble_mpo_haydock")
+    _in_layout(H2) || _require_binary_site_order(H2, "get_bubble_mpo_haydock")
 
     L1 = H1.L; L2 = H2.L
     @assert L1 == L2 "H1 and H2 must have the same number of sites (got $L1 vs $L2)"

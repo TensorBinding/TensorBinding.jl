@@ -23,7 +23,7 @@ using TensorBinding: get_Hamiltonian, add_interaction!, get_scf, hermitize,
                  _triplet_equalspin_bdg(H0, delta, delta))
         @test Hbdg.Lx == H0.Lx
         @test Hbdg.interaction_mpo isa MPO
-        @test Hbdg.nambu_s !== nothing && Hbdg.spin_s !== nothing
+        @test aux_index(Hbdg, :nambu) !== nothing && aux_index(Hbdg, :spin) !== nothing
     end
 
     # Hermitized NH block keeps Lx; the interaction stays on NH.parent

@@ -169,3 +169,37 @@ on the same `Qubit` sites.
 Modules = [TensorBinding]
 Pages   = ["position_spaces/KBonacci.jl"]
 ```
+
+
+## Anti-mirror bit order
+
+The binary 2D register orders its sites as the y bits, then the x bits, both from the most
+significant, with the auxiliary sites (spin, Nambu, layer, sublattice) at one end. The
+anti-mirror layout keeps every cell and permutes the sites: the y bits from the most to the
+least significant, then the auxiliary sites (each on its own site by default, or fused into one),
+then the x bits from the least to the most significant. The finest bits of both axes meet at
+the centre next to the auxiliary index, so every bond except the centre ones separates the
+coarsest bits of one axis from the rest. For a ground-state projector or another function of
+H the bonds are markedly smaller than in the binary order and MPO products correspondingly
+cheaper; a short-range H and on-site potentials are no worse.
+
+The layout API of the Site Layouts page builds and converts in this order:
+`get_Hamiltonian(…; layout = :antimirror)` builds in it, [`to_layout`](@ref) converts a
+`TBHamiltonian`, an operator or a state by adjacent swaps with the orthogonality centre
+following them, exact up to its cutoff, and the model mutators and solvers take the result.
+States, matrix elements and the diagonal are read in cell labels (`n = ix + iy·2^Lx`) with
+[`layout_state`](@ref), [`layout_element`](@ref) and [`layout_diagonal`](@ref);
+[`layout_diagonal_mpo`](@ref) builds a diagonal term from values.
+
+```julia
+H = get_Hamiltonian("honeycomb", 1.0; L=12, Lx=6, Ly=6, layout=:antimirror)
+add_onsite!(H, 1.0; sublat=1); add_onsite!(H, -1.0; sublat=2)      # h-BN-like mass
+ρ0  = TensorBinding.purification_initial_guess(H.mpo, 4.0, H.sites)
+ρ   = mcweeny_purify(ρ0; cutoff=1e-10, maxdim=400)
+occ = layout_diagonal(H, ρ)       # 2^12 × 2: occupation of each cell and sublattice
+```
+
+```@autodocs
+Modules = [TensorBinding]
+Pages   = ["position_spaces/BitOrder.jl"]
+```

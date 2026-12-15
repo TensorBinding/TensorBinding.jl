@@ -61,6 +61,13 @@ const EXPECTED_CASE_COUNTS = Dict{Symbol,Int}(
 # line of the exception's `msg` (ErrorException, ArgumentError, AssertionError).
 const MESSAGE_PREFIX_CHARS = 60
 
+# Every case runs at this runner's default layout LAYOUT[]: :binary for the stored data,
+# whatever the default of the run (TB_LAYOUT in the test harness, or the package's own);
+# a generator of the data of another layout sets it.
+const LAYOUT = Ref(:binary)
+
+run_case(args...; kw...) = TB._with_default_layout(() -> _run_case_body(args...; kw...), LAYOUT[])
+
 """
     run_case(planner, args, kwargs) -> NamedTuple
 
@@ -68,7 +75,7 @@ Call one planner the way the golden data describes it. Planners that return a
 non-NamedTuple value are wrapped so that every result can be compared field by
 field.
 """
-function run_case(planner::Symbol, @nospecialize(args::Tuple), @nospecialize(kwargs::NamedTuple))
+function _run_case_body(planner::Symbol, @nospecialize(args::Tuple), @nospecialize(kwargs::NamedTuple))
     # @nospecialize: compiled once rather than once per keyword-set type, which
     # keeps the whole testset to a few seconds.
     if planner === :spatial_sampling_plan

@@ -1,4 +1,4 @@
-# APSOS_Haldane.jl — Haldane-Semenoff Hamiltonian builder for APSOS Triton scripts.
+# APSOS_Haldane.jl — Haldane-Semenoff Hamiltonian builder for the APSOS GPU scripts.
 # Include after TensorBinding is loaded:
 #
 #   include("../../../src/TensorBinding.jl"); using .TensorBinding

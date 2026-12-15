@@ -73,7 +73,8 @@ purification (grand-canonical at `fermi`); for particle-number-fixed SP2 use the
 CPU `scf_magnetic_hubbard`. `Nel_up`/`Nel_dn` only enter the `particle_error`
 recorded in `history`. A concrete purification `scale` is required so the GPU
 initial guess can be formed without estimating spectral bounds on CPU during
-the loop; it is multiplied by `purification_scale_padding`.
+the loop; it is multiplied by `purification_scale_padding`. A non-Hermitian `H0`
+(‖H0 − H0†‖/‖H0‖ above 1e-6) warns, once per session, as the CPU purifications do.
 
 `type` (alias `dtype`; default `ComplexF32`) is the element type the
 Hamiltonians, densities and background profile are uploaded with; `ComplexF64`
@@ -114,7 +115,10 @@ function scf_magnetic_hubbard_gpu(H0::TBHamiltonian, U::Union{Number, MPO};
                                   type::Type{<:Number} = ComplexF32,
                                   dtype::Union{Nothing,Type{<:Number}} = nothing,
                                   verbose::Bool = true)
+    # site-local; the spin split and the staggered start are layout-aware
+    _in_layout(H0) || _require_binary_site_order(H0, "scf_magnetic_hubbard_gpu")
     _check_gpu("scf_magnetic_hubbard_gpu")
+    _warn_nonhermitian(H0.mpo, "scf_magnetic_hubbard_gpu")
     gpu_type = _resolve_gpu_type("scf_magnetic_hubbard_gpu", type, dtype, cutoff; below = 1e-5)
 
     H0_up, H0_dn = _split_spin_channels(H0)
@@ -188,8 +192,10 @@ function scf_magnetic_hubbard_gpu(H0::TBHamiltonian, U::Union{Number, MPO};
             _local_hartree_from_density_gpu(rho_up_gpu, sites, U, bg_gpu;
                                             maxdim=maxdim, cutoff=cutoff, delta_type)
 
-        Hup_mpo_gpu = +(H0_up_gpu, V_up_gpu; maxdim=maxdim, cutoff=Float64(cutoff))
-        Hdn_mpo_gpu = +(H0_dn_gpu, V_dn_gpu; maxdim=maxdim, cutoff=Float64(cutoff))
+        # exact sums truncated once (core/MPOTools.jl §7), at the solver's cutoff: the GPU loop runs
+        # in single precision by default, where the CPU loop's tighter rule would keep rounding
+        Hup_mpo_gpu = _sum_terms(H0_up_gpu, V_up_gpu; cutoff = Float64(cutoff), maxdim)
+        Hdn_mpo_gpu = _sum_terms(H0_dn_gpu, V_dn_gpu; cutoff = Float64(cutoff), maxdim)
 
         density_up_mpo_gpu = _mcweeny_purify_mpo_gpu(Hup_mpo_gpu, sites;
             ϵF=fermi, scale=scale_eff, center=0.0, Id_gpu=Id_gpu,
@@ -304,6 +310,13 @@ function get_scf_magnetization_gpu(res;
         error("get_scf_magnetization_gpu: res.density_dn_mpo is missing.")
 
     sites = res.H_up.sites
+    lay = res.H_up isa TBHamiltonian && _in_layout(res.H_up)
+    if lay
+        # the anti-mirror layout: a position-only spin block, the cells read with layout
+        # states (point sampling) or by the label bits of its sites (block sampling)
+        _layout_position_only(res.H_up, "get_scf_magnetization_gpu")
+        Lx = something(Lx, res.H_up.Lx)
+    end
     plan = _tb_spatial_plan_gpu(sites;
         num_x=num_x, num_y=num_y, num_avg=num_avg, x_start=x_start, x_end=x_end,
         x_groups=x_groups, box_half=box_half, reduce=reduce, Lx=Lx)
@@ -312,18 +325,24 @@ function get_scf_magnetization_gpu(res;
     up_diag_gpu = density_profile_from_dm_gpu(up_mpo, sites)
     dn_diag_gpu = density_profile_from_dm_gpu(dn_mpo, sites)
 
-    n_up, n_dn = if reduce === :block
+    n_up, n_dn = if lay && reduce !== :block
+        up_c, dn_c = _to_cpu_mps(up_diag_gpu), _to_cpu_mps(dn_diag_gpu)
+        cell(ψ, x) = real(inner(_layout_position_state(res.H_up, x - 1), ψ))
+        Float64[sum(cell(up_c, x) for x in grp) / length(grp) for grp in groups],
+        Float64[sum(cell(dn_c, x) for x in grp) / length(grp) for grp in groups]
+    elseif reduce === :block
         Lx_eff = something(Lx, div(length(sites), 2))
         Ly_eff = length(sites) - Lx_eff
         nbx = 2^plan.a
         nby = 2^plan.b
         norm = Float64(plan.stride_x * plan.stride_y)
+        bits = lay ? _layout_label_bits(res.H_up) : nothing
         up_vals = Float64[
-            _eval_block_mps_gpu(up_diag_gpu, ixp, iyp, plan.a, plan.b, Lx_eff, Ly_eff) / norm
+            _eval_block_mps_gpu(up_diag_gpu, ixp, iyp, plan.a, plan.b, Lx_eff, Ly_eff; bits) / norm
             for iyp in 0:(nby - 1) for ixp in 0:(nbx - 1)
         ]
         dn_vals = Float64[
-            _eval_block_mps_gpu(dn_diag_gpu, ixp, iyp, plan.a, plan.b, Lx_eff, Ly_eff) / norm
+            _eval_block_mps_gpu(dn_diag_gpu, ixp, iyp, plan.a, plan.b, Lx_eff, Ly_eff; bits) / norm
             for iyp in 0:(nby - 1) for ixp in 0:(nbx - 1)
         ]
         up_vals, dn_vals

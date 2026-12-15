@@ -264,23 +264,25 @@ _mpo_is_real(M::MPO) = all(T -> eltype(T) <: Real || all(isreal, Array(T, inds(T
 # −M* only for a Hermitian M: a non-Hermitian term (loss, nonreciprocal hopping) would need
 # −Mᵀ, which neither this nor the τz build gives, so BdG of non-Hermitian Hamiltonians is
 # not supported.
-function _nambu_normal_block(M::MPO, s::Index, side::Symbol; cutoff::Real)
+# The two blocks are summed exactly; `cutoff` is accepted and unused (the caller truncates
+# the whole term once, core/MPOTools.jl §7).
+function _nambu_normal_block(M::MPO, s::Index, side::Symbol; cutoff = nothing)
     attach = side === :pre ? prepend_nambu : postpend_nambu
     _mpo_is_real(M) && return attach(M, s, :tz)
-    return +(attach(M, s, :Pp), attach((-1) * dag(M), s, :Ph); cutoff = cutoff)
+    return _dsum(attach(M, s, :Pp), attach((-1) * dag(M), s, :Ph))
 end
 
 # A normal-state term M (on the position sites) lifted to the sites of H for adding to
 # H.mpo: `ops` on the auxiliary sites it names, the identity on the others, and on a
 # Nambu site the particle-hole structure of _nambu_normal_block (τz for a real term,
-# lifted as before).
-function _lift_normal_term(H, M::MPO, ops::AbstractDict; cutoff::Real)
-    H.nambu_s === nothing && return _lift_to_aux_sites(H, M, ops)
-    T = _lift_to_aux_sites(H, M, merge(ops, Dict{Index,Any}(H.nambu_s => :tz)))
+# lifted as before). The blocks are summed exactly; `cutoff` is accepted and unused.
+function _lift_normal_term(H, M::MPO, ops::AbstractDict; cutoff = nothing)
+    !has_aux(H, :nambu) && return _lift_to_aux_sites(H, M, ops)
+    T = _lift_to_aux_sites(H, M, merge(ops, Dict{Index,Any}(_aux_index(H, :nambu) => :tz)))
     _mpo_is_real(T) && return T
-    Tp = _lift_to_aux_sites(H, M, merge(ops, Dict{Index,Any}(H.nambu_s => :Pp)))
-    Th = _lift_to_aux_sites(H, M, merge(ops, Dict{Index,Any}(H.nambu_s => :Ph)))
-    return +(Tp, (-1) * dag(Th); cutoff = cutoff)
+    Tp = _lift_to_aux_sites(H, M, merge(ops, Dict{Index,Any}(_aux_index(H, :nambu) => :Pp)))
+    Th = _lift_to_aux_sites(H, M, merge(ops, Dict{Index,Any}(_aux_index(H, :nambu) => :Ph)))
+    return _dsum(Tp, (-1) * dag(Th))
 end
 
 
@@ -289,33 +291,75 @@ end
 # ============================================================
 
 """
-    add_spin!(H; cutoff=nothing, maxdim=200, position=:pre) -> H
+    add_spin!(H; cutoff=nothing, maxdim=200, position=nothing) -> H
 
 Extend `H` to a spin-½ degenerate system by adding a spin-½ index in front of
 (`position=:pre`) or behind (`position=:post`) the existing sites.
 The resulting Hamiltonian is `I_spin ⊗ H` (both spin sectors identical).
+`position = nothing` is `:pre` in the binary order, as in v0.2. In the chain layout
+(`site_layout(H) == ChainLayout()`, the default of 1D builds since 0.3) the auxiliary
+sites follow the position bits: `position` defaults to `:post` there, and `:pre` is an
+error. In the anti-mirror layout the spin site goes to the centre of the chain, and any
+`position` is an error.
 
-`cutoff` is the relative cutoff of the final truncation, by default `min(1e-8, 0.1/D)`, D
-the dimension of the new site space (`1e-8` up to D = 2^23; see "Large systems" in
-[`get_Hamiltonian`](@ref)).
+`cutoff` is the relative cutoff of the final truncation, by default `max(1e-12/D, 1e-26)`, D the
+dimension of the new site space (see "Large systems" in [`get_Hamiltonian`](@ref)).
 
-No-op if `H` is already spinful (`H.spin_s !== nothing`).
+No-op if `H` is already spinful (`has_aux(H, :spin)`).
 Invalidates all caches.
 """
 function add_spin!(H::TBHamiltonian; cutoff::Union{Nothing,Real}=nothing, maxdim::Int=200,
-                   position::Symbol=:pre)
+                   position::Union{Nothing,Symbol}=nothing)
+    _in_layout(H) && return _layout_add_spin!(H; cutoff, maxdim, position)
     _require_binary_position_space(H, "add_spin!")
-    H.spin_s === nothing || return H
+    pos = _aux_position(H, position, :pre, "add_spin!")
+    !has_aux(H, :spin) || return H
     # the dimension once the spin index is added
-    cut = _mpo_cutoff(cutoff, 2 * _cutoff_dim(H), "add_spin!"; keyword="cutoff")
-    return _attach_spin!(H, cut; maxdim=maxdim, position=position)
+    cut = _term_cutoff(cutoff, 2 * _site_space_dim(H.sites), "add_spin!"; keyword="cutoff")
+    return _attach_spin!(H, cut; maxdim=maxdim, position=pos)
+end
+
+# The side a mutator attaches an auxiliary site on: `position` if given, else `default`
+# (`:pre` for add_spin!, H.aux_side for the others), as in v0.2 in the binary layout. The
+# chain layout keeps its auxiliary sites after the position bits: `:post` by default, and
+# `:pre` is an error rather than a register that is no longer in the chain layout.
+function _aux_position(H::TBHamiltonian, position::Union{Nothing,Symbol}, default::Symbol,
+                       api::AbstractString)
+    if site_layout(H) isa ChainLayout
+        pos = something(position, :post)
+        pos === :post ||
+            throw(ArgumentError("$api: position = :$pos does not fit the chain layout, whose " *
+                                "auxiliary sites follow the position bits; leave `position` " *
+                                "out (or pass :post), or convert with to_layout(H, :binary)"))
+        return pos
+    end
+    return something(position, default)
+end
+
+# One warning per session when a spin or Nambu factor is added to a Hamiltonian in another
+# layout than the binary one (0.3.0; to go in 0.4): its site
+# is not where the binary order of v0.2 put it, and code that reads `H.sites` by position
+# reads another site there, without an error.
+function _note_factor_site(H::TBHamiltonian, f::Symbol)
+    lay = getfield(H, :layout)
+    lay isa BinaryLayout && return nothing
+    where_ = lay isa ChainLayout ? "after the position bits" :
+             "at the centre of the chain, between the y and the x bits"
+    @warn "A $f factor added to a Hamiltonian in the $(_layout_name(lay)) layout sits " *
+          "$where_, not where the binary order of v0.2 put it. Code that reads H.sites by " *
+          "position now finds another site there, without an error (get_matrix(H.mpo, " *
+          "H.sites) returns the matrix in another order). Use aux_index(H, :$f), " *
+          "position_sites(H) and layout_matrix(H); TensorBinding._DEFAULT_LAYOUT[] = :binary " *
+          "keeps the v0.2 order. Shown once per session." maxlog = 1
+    return nothing
 end
 
 # add_spin! with a resolved cutoff `cut`: add_zeeman! and add_soc! resolve their own `tol`
 # (and warn about it once, under their own name) and pass it here. No-op when H is
 # already spinful.
 function _attach_spin!(H::TBHamiltonian, cut::Real; maxdim::Int, position::Symbol)
-    H.spin_s === nothing || return H
+    !has_aux(H, :spin) || return H
+    _note_factor_site(H, :spin)
     spin_s = spin_index()
     if position === :pre
         H.mpo   = prepend_spin(H.mpo, spin_s, :Id)
@@ -325,7 +369,7 @@ function _attach_spin!(H::TBHamiltonian, cut::Real; maxdim::Int, position::Symbo
         H.sites = [H.sites; spin_s]
     end
     ITensorMPS.truncate!(H.mpo; maxdim=maxdim, cutoff=cut)
-    H.spin_s   = spin_s
+    _set_aux_index!(H, :spin, spin_s)
     H.aux_side = position
     _invalidate_cache!(H)
     return H
@@ -355,8 +399,8 @@ If `add_superconductivity!` was already called, the Zeeman term `Z` enters the h
 block as `−Z*`, as required in BdG: `τ_z ⊗ Z` along x and z, `+h·S_y` in the hole block
 along y (up to v0.2.0 every direction got `τ_z ⊗ Z`, wrong along y).
 
-`tol` is the relative cutoff of the sums, by default `min(1e-8, 0.1/D)`, D the dimension of
-the site space (`1e-8` up to D = 2^23; see "Large systems" in [`get_Hamiltonian`](@ref)).
+`tol` is the relative cutoff of the sum (the term is summed into `H` exactly and the result
+truncated once), by default `max(1e-12/D, 1e-26)`, D the dimension of the site space (see "Large systems" in [`get_Hamiltonian`](@ref)).
 
 Examples
 --------
@@ -371,12 +415,13 @@ function add_zeeman!(H::TBHamiltonian, h;
                      tol::Union{Nothing,Real} = nothing,
                      maxdim::Int = 200,
                      position::Union{Nothing,Symbol} = nothing)
+    _in_layout(H) && return _layout_add_zeeman!(H, h; direction, tol, maxdim, position)
     _require_binary_position_space(H, "add_zeeman!")
     direction in (:x, :y, :z) ||
         error("direction must be :x, :y, or :z; got :$direction")
-    pos = something(position, H.aux_side)
+    pos = _aux_position(H, position, H.aux_side, "add_zeeman!")
     # one resolution, and at most one warning, for the spin step and the Zeeman term
-    cut = _mpo_cutoff(tol, (H.spin_s === nothing ? 2 : 1) * _cutoff_dim(H), "add_zeeman!")
+    cut = _term_cutoff(tol, (!has_aux(H, :spin) ? 2 : 1) * _site_space_dim(H.sites), "add_zeeman!")
     _attach_spin!(H, cut; maxdim=maxdim, position=pos)
 
     spin_op = direction == :z ? :Sz : direction == :x ? :Sx : :Sy
@@ -386,10 +431,9 @@ function add_zeeman!(H::TBHamiltonian, h;
 
     # h σ on the spin, the particle-hole structure on a Nambu site (τ_z for a real term),
     # the identity on any other aux site
-    H_Z = _lift_normal_term(H, h_mpo, Dict{Index,Any}(H.spin_s => spin_op); cutoff=cut)
+    H_Z = _lift_normal_term(H, h_mpo, Dict{Index,Any}(_aux_index(H, :spin) => spin_op); cutoff=cut)
 
-    H.mpo = +(H.mpo, H_Z; maxdim=maxdim, cutoff=cut)
-    ITensorMPS.truncate!(H.mpo; maxdim=maxdim, cutoff=cut)
+    H.mpo = _sum_terms(H.mpo, H_Z; cutoff = cut, maxdim)
     _invalidate_cache!(H)
     return H
 end
@@ -418,7 +462,9 @@ nonreciprocal hopping) the hole block is `−Hᵀ`, which is not built.
 - **Spinless + p-wave** (`type=:pwave`, or auto-selected when spinless + `:swave`):
   `H_pair = Δ·(K_forward − K_backward)`, the antisymmetric nearest-neighbour
   matrix required by Fermi statistics (`Δ(i,j) = −Δ(j,i)`).  This is the
-  Kitaev chain.  `Δ` must be a `Number`.
+  Kitaev chain.  `Δ` must be a `Number`.  1D only: on a 2D Hamiltonian (`H.Lx`
+  set) the shifts run along the linear position index, i.e. along x and across the
+  row ends, with no y bonds, and `add_superconductivity!` warns.
 - **Spinful + s-wave** (`add_spin!` called first, `type=:swave`):
   `H_pair = (i·σ_y)_spin ⊗ Δ(r)`, the standard BCS singlet Cooper-pair operator.
   On-site (s-wave) pairing is allowed here because the antisymmetry is carried
@@ -437,10 +483,18 @@ automatically redirects to `:pwave` (uniform `Δ`) or errors (spatially varying 
 - `:pwave`  — antisymmetric NN pairing `Δ·(K_f − K_b)` for spinless chains; `Δ` must be a `Number`
 - `:custom` — arbitrary `Δ(i,j)`; pass a 2-arg function
 
-`tol` is the relative cutoff of the BdG assembly, by default `min(1e-8, 0.1/D)`, D the
-dimension of the BdG site space (`1e-8` up to D = 2^23; see "Large systems" in
-[`get_Hamiltonian`](@ref)); a given `tol` is also the QTCI tolerance of `type=:custom`
+`tol` is the relative cutoff of the BdG assembly (an exact sum of the blocks, truncated
+once), by default `max(1e-12/D, 1e-26)`, D the dimension of the BdG site space (see "Large systems" in [`get_Hamiltonian`](@ref)); a given `tol` is also the QTCI tolerance of `type=:custom`
 (default `1e-8`).
+
+**In the anti-mirror layout** (`get_Hamiltonian(…; layout = :auto)`, [`to_layout`](@ref)) the
+Nambu factor goes to the centre with the others (its own site, or fused with them in a
+layout built with `fuse = true`) and `position` is not taken. A spinless
+2D Hamiltonian there needs a chosen p-wave pairing, `pairing = :px`, `:py` or `:px_ipy`
+(`Δ·(S − S†)` along x, along y, or `Δ·[(S_x − S_x†) + i(S_y − S_y†)]`, with `S_x`, `S_y` the
+per-axis shifts, open by default, `boundary = :torus` to wrap); the p-wave of the binary
+order runs along the linear index and has row-end bonds on a 2D Hamiltonian (it warns), and
+there `pairing` and `boundary` are an error.
 
 Errors if BdG has already been applied.  Invalidates all caches.  The KPM scale
 becomes `|H.center| + H.scale + 1.1‖Δ̂‖` (center 0), with ‖Δ̂‖ = `abs(Δ)` for
@@ -462,17 +516,25 @@ function add_superconductivity!(H::TBHamiltonian, Δ;
                                 tol::Union{Nothing,Real} = nothing,
                                 maxdim::Int  = 200,
                                 position::Union{Nothing,Symbol} = nothing,
-                                check::Bool  = true)
+                                check::Bool  = true,
+                                pairing      = nothing,
+                                boundary::Symbol = :open)
+    _in_layout(H) && return _layout_add_superconductivity!(H, Δ; type, pairing, boundary, tol,
+                                                             maxdim, position, check)
+    (pairing === nothing && boundary === :open) ||
+        throw(ArgumentError("add_superconductivity!: `pairing` and `boundary` apply in the " *
+                            "anti-mirror layout (to_layout(H, :auto)); in the binary order " *
+                            "the p-wave pairing runs along the linear index"))
     _require_binary_position_space(H, "add_superconductivity!")
-    H.nambu_s === nothing ||
+    !has_aux(H, :nambu) ||
         error("BdG already applied (H.nambu_s is set). Cannot apply twice.")
 
-    pos   = something(position, H.aux_side)
+    pos   = _aux_position(H, position, H.aux_side, "add_superconductivity!")
     pos_s = _pos_sites(H)
-    cut   = _mpo_cutoff(tol, 2 * _cutoff_dim(H), "add_superconductivity!")
+    cut   = _term_cutoff(tol, 2 * _site_space_dim(H.sites), "add_superconductivity!")
 
     # ── Spinless + :swave redirect ───────────────────────────────────────────
-    if H.spin_s === nothing && type === :swave
+    if !has_aux(H, :spin) && type === :swave
         if Δ isa Number
             @info("On-site (s-wave) pairing is forbidden for spinless fermions " *
                    "(Δ(i,i) = 0 by Fermi antisymmetry).  " *
@@ -486,12 +548,13 @@ function add_superconductivity!(H::TBHamiltonian, Δ;
 
     # ── Build the pairing MPO in position space ──────────────────────────────
     H_pair_pos = if type === :pwave
-        H.spin_s === nothing ||
+        !has_aux(H, :spin) ||
             error("type=:pwave is only for spinless chains.  " *
                   "For spinful p-wave use type=:custom with a 2-arg Function Δ(i,j).")
         Δ isa Number ||
             error("For type=:pwave, Δ must be a Number.  " *
                   "For spatially varying spinless pairing use type=:custom with a 2-arg Function Δ(i,j).")
+        _warn_linear_index_2d(H, "add_superconductivity! (p-wave pairing)")
         # H_pair = Δ·(Kf − Kb): antisymmetric NN pairing matrix.
         # The τ- ⊗ H_pair† term handles the hole-particle sector automatically.
         pairingNNN(H.L, pos_s, Δ * MPO(pos_s, "Id"), 1)
@@ -510,29 +573,29 @@ function add_superconductivity!(H::TBHamiltonian, Δ;
     # ── Lift pairing to spin space (iσ_y) and any other aux site (identity) ──
     # on the side H.sites puts each, which need not be that of the Nambu index
     H_pair = _lift_to_aux_sites(H, H_pair_pos,
-                                H.spin_s === nothing ? Dict{Index,Any}() :
-                                                       Dict{Index,Any}(H.spin_s => :iSy))
+                                !has_aux(H, :spin) ? Dict{Index,Any}() :
+                                                       Dict{Index,Any}(_aux_index(H, :spin) => :iSy))
 
     H_pair_adj = swapprime(dag(H_pair), 0, 1)
 
     # ── BdG assembly ─────────────────────────────────────────────────────────
     nambu_s = nambu_index()
+    _note_factor_site(H, :nambu)
     if pos === :pre
-        H_bdg = +(+(_nambu_normal_block(H.mpo, nambu_s, :pre; cutoff=cut),
-                    prepend_nambu(H_pair,     nambu_s, :tp); cutoff=cut),
-                    prepend_nambu(H_pair_adj, nambu_s, :tm); cutoff=cut)
+        H_bdg = _sum_terms(_nambu_normal_block(H.mpo, nambu_s, :pre),
+                           prepend_nambu(H_pair,     nambu_s, :tp),
+                           prepend_nambu(H_pair_adj, nambu_s, :tm); cutoff = cut, maxdim)
         H.sites = [nambu_s; H.sites]
     else
-        H_bdg = +(+(_nambu_normal_block(H.mpo, nambu_s, :post; cutoff=cut),
-                    postpend_nambu(H_pair,     nambu_s, :tp); cutoff=cut),
-                    postpend_nambu(H_pair_adj, nambu_s, :tm); cutoff=cut)
+        H_bdg = _sum_terms(_nambu_normal_block(H.mpo, nambu_s, :post),
+                           postpend_nambu(H_pair,     nambu_s, :tp),
+                           postpend_nambu(H_pair_adj, nambu_s, :tm); cutoff = cut, maxdim)
         H.sites = [H.sites; nambu_s]
     end
-    ITensorMPS.truncate!(H_bdg; maxdim=maxdim, cutoff=cut)
 
     old_scale, old_center = H.scale, H.center
     H.mpo      = H_bdg
-    H.nambu_s  = nambu_s
+    _set_aux_index!(H, :nambu, nambu_s)
     H.aux_side = pos
     _invalidate_cache!(H)
     # KPM scale of the BdG Hamiltonian (center 0): the normal blocks H and −H* lie within
@@ -554,7 +617,7 @@ end
 # ============================================================
 
 """
-    add_soc!(H, λ; type=:rashba, direction=:z, boundary=:periodic, tol=nothing,
+    add_soc!(H, λ; type=:rashba, direction=:z, boundary=nothing, tol=nothing,
              maxdim=200, position=nothing, check=true) -> H
 
 Add spin-orbit coupling to `H`.  Calls `add_spin!` automatically if needed,
@@ -584,11 +647,18 @@ placing the spin index at `position` (default `H.aux_side`).
               itself be Hermitian: `λ(i,j) = conj(λ(j,i))`.  Diagonal and
               real-symmetric inputs satisfy this automatically.
 
-`boundary` (`:periodic` or `:open`; `:pbc`/`:obc` are accepted too) is read by `:rashba`
-only and checked for every `type`.
+`boundary` (`:periodic` or `:open`; `:pbc`/`:obc` are accepted too; by default `:periodic` in
+the binary order) is read by `:rashba` only and checked for every `type`.
 
-`tol` is the relative cutoff of the sums, by default `min(1e-8, 0.1/D)`, D the dimension of
-the site space (`1e-8` up to D = 2^23; see "Large systems" in [`get_Hamiltonian`](@ref));
+**In the anti-mirror layout** (`get_Hamiltonian(…; layout = :auto)`, [`to_layout`](@ref)) the
+Rashba term is a 2D term: x and y bonds, each with its spin matrix,
+`λ·iσ_y ⊗ (S_x − S_x†) + λ·(−iσ_x) ⊗ (S_y − S_y†)` = `2λ(σ_y sin k_x − σ_x sin k_y)` in the
+convention of the 1D term above, with `S_x`, `S_y` the per-axis shifts. `boundary` is `:open`
+by default there and `:periodic` wraps each axis on itself (a torus); `position` is not taken
+(the spin sits at the centre).
+
+`tol` is the relative cutoff of the sum (the term is summed into `H` exactly and the result
+truncated once), by default `max(1e-12/D, 1e-26)`, D the dimension of the site space (see "Large systems" in [`get_Hamiltonian`](@ref));
 a given `tol` is also the QTCI tolerance of a two-argument `λ` (default `1e-8`).
 
 Examples
@@ -603,27 +673,31 @@ add_soc!(H, (i,j)->...; type=:custom, direction=:y)
 function add_soc!(H::TBHamiltonian, λ;
                   type::Symbol      = :rashba,
                   direction::Symbol = :z,
-                  boundary::Symbol  = :periodic,
+                  boundary::Union{Nothing,Symbol} = nothing,
                   tol::Union{Nothing,Real} = nothing,
                   maxdim::Int       = 200,
                   position::Union{Nothing,Symbol} = nothing,
                   check::Bool       = true)
+    _in_layout(H) && return _layout_add_soc!(H, λ; type, direction,
+                                             boundary = something(boundary, :open),
+                                             tol, maxdim, position, check)
     _require_binary_position_space(H, "add_soc!")
-    periodic = _tb_periodic_boundary(boundary)   # errors on an unsupported boundary
-    pos = something(position, H.aux_side)
+    # the default boundary of the binary order: periodic, as up to v0.2
+    periodic = _tb_periodic_boundary(something(boundary, :periodic))   # errors on an unsupported boundary
+    pos = _aux_position(H, position, H.aux_side, "add_soc!")
     # one resolution, and at most one warning, for the spin step and the SOC term
-    cut = _mpo_cutoff(tol, (H.spin_s === nothing ? 2 : 1) * _cutoff_dim(H), "add_soc!")
+    cut = _term_cutoff(tol, (!has_aux(H, :spin) ? 2 : 1) * _site_space_dim(H.sites), "add_soc!")
     _attach_spin!(H, cut; maxdim=maxdim, position=pos)
     pos_s = _pos_sites(H)
 
     # The SOC term on the spin (op), the particle-hole structure on a Nambu site (τ_z for
     # a real term), the identity on any other aux site, each on the side H.sites puts it.
-    spin_prepend(M, _, op) = _lift_normal_term(H, M, Dict{Index,Any}(H.spin_s => op); cutoff=cut)
+    spin_prepend(M, _, op) = _lift_normal_term(H, M, Dict{Index,Any}(_aux_index(H, :spin) => op); cutoff=cut)
 
     H_soc = if type === :ising
         λ_mpo = λ isa Number ? λ * MPO(pos_s, "Id") :
                                get_diagonal_mpo(H.L, pos_s, λ)
-        spin_prepend(λ_mpo, H.spin_s, :Sz)
+        spin_prepend(λ_mpo, _aux_index(H, :spin), :Sz)
 
     elseif type === :rashba
         λ isa Number || error("Rashba SOC requires a scalar λ; got $(typeof(λ)).")
@@ -638,8 +712,8 @@ function add_soc!(H::TBHamiltonian, λ;
             (shift_mpo(pos_s, 1; cyclic=false), shift_mpo(pos_s, -1; cyclic=false))
         # λ·(iσ_y) ⊗ (K_u − K_d): both factors anti-Hermitian → product Hermitian.
         # :Sy (Hermitian) ⊗ anti-Hermitian would give a non-Hermitian term.
-        +(spin_prepend( λ * K_u, H.spin_s, :iSy),
-          spin_prepend(-λ * K_d, H.spin_s, :iSy); cutoff=cut)
+        _dsum(spin_prepend( λ * K_u, _aux_index(H, :spin), :iSy),
+              spin_prepend(-λ * K_d, _aux_index(H, :spin), :iSy))
 
     elseif type === :custom
         direction in (:x, :y, :z) ||
@@ -654,14 +728,13 @@ function add_soc!(H::TBHamiltonian, λ;
         else
             error("λ must be a Number or a Function.")
         end
-        spin_prepend(λ_mpo, H.spin_s, spin_op)
+        spin_prepend(λ_mpo, _aux_index(H, :spin), spin_op)
 
     else
         error("Unknown SOC type :$type.  Use :rashba, :ising, or :custom.")
     end
 
-    H.mpo = +(H.mpo, H_soc; maxdim=maxdim, cutoff=cut)
-    ITensorMPS.truncate!(H.mpo; maxdim=maxdim, cutoff=cut)
+    H.mpo = _sum_terms(H.mpo, H_soc; cutoff = cut, maxdim)
     _invalidate_cache!(H)
     return H
 end
@@ -720,7 +793,7 @@ end
 # (_project_aux_sectors); a direct call only knows that no Index was given.
 project_aux(::MPO, ::Nothing, ::Integer; side::Symbol=:pre) =
     error("project_aux: the auxiliary Index is nothing (no such DOF on the Hamiltonian); " *
-          "pass H.spin_s, H.nambu_s, H.layer_s or H.sublattice_s (aux_site(H, which) " *
+          "pass aux_index(H, :spin) or the index of another factor (aux_site(H, which) " *
           "returns it with its side).")
 
 # The check of project_aux and _project_aux_gpu: `s` must be the site index of
@@ -753,23 +826,23 @@ stochastic DOS uses before any aux-index logic runs.
 function _autoenable_proj(H::TBHamiltonian,
                            nambu_proj::Bool, spin_proj::Bool,
                            layer_proj::Bool, sublat_proj::Bool)
-    if !isnothing(H.nambu_s) && !nambu_proj
-        @info "H.nambu_s detected; auto-enabling nambu_proj=true " *
+    if has_aux(H, :nambu) && !nambu_proj
+        @info "Nambu factor detected; auto-enabling nambu_proj=true " *
               "(pass proj_nambu=1/2 to select particle/hole sector)."
         nambu_proj = true
     end
-    if !isnothing(H.spin_s) && !spin_proj
-        @info "H.spin_s detected; auto-enabling spin_proj=true " *
+    if has_aux(H, :spin) && !spin_proj
+        @info "Spin factor detected; auto-enabling spin_proj=true " *
               "(pass proj_s=1/2 to select ↑/↓ sector)."
         spin_proj = true
     end
-    if !isnothing(H.layer_s) && !layer_proj
-        @info "H.layer_s detected; auto-enabling layer_proj=true " *
+    if has_aux(H, :layer) && !layer_proj
+        @info "Layer factor detected; auto-enabling layer_proj=true " *
               "(pass proj_layer=k to select a layer)."
         layer_proj = true
     end
-    if !isnothing(H.sublattice_s) && !sublat_proj
-        @info "H.sublattice_s detected; auto-enabling sublat_proj=true " *
+    if has_aux(H, :sublattice) && !sublat_proj
+        @info "Sublattice factor detected; auto-enabling sublat_proj=true " *
               "(pass proj_sl=k to select a sublattice)."
         sublat_proj = true
     end
@@ -799,15 +872,15 @@ W_A = project_aux(W, s, 1; side=side)   # sublattice-A channel
 ```
 """
 function aux_site(H::TBHamiltonian, which::Symbol)
-    s = which === :spin       ? H.spin_s        :
-        which === :sublattice ? H.sublattice_s  :
-        which === :nambu      ? H.nambu_s       :
-        which === :layer      ? H.layer_s       :
+    s = which === :spin       ? _aux_index(H, :spin)        :
+        which === :sublattice ? _aux_index(H, :sublattice)  :
+        which === :nambu      ? _aux_index(H, :nambu)       :
+        which === :layer      ? _aux_index(H, :layer)       :
         error("Unknown auxiliary type :$which.  Use :spin, :sublattice, :nambu, or :layer.")
     isnothing(s) && error("H has no $which auxiliary index.")
     pos  = findfirst(==(s), H.sites)
     isnothing(pos) && error("Auxiliary index not found in H.sites — this is a bug.")
-    aux  = filter(!isnothing, Any[H.nambu_s, H.spin_s, H.layer_s, H.sublattice_s])
+    aux  = filter(!isnothing, Any[_aux_index(H, :nambu), _aux_index(H, :spin), _aux_index(H, :layer), _aux_index(H, :sublattice)])
     is_aux(i) = any(==(i), aux)
     side = all(is_aux, H.sites[1:pos-1])   ? :pre  :
            all(is_aux, H.sites[pos+1:end]) ? :post :
@@ -926,9 +999,9 @@ re-estimate them on the first KPM call. All other fields (`Lx`,
 `interaction_mpo`, `fock_mpo`, `position_space`, …) are copied from `H`.
 """
 function _project_spin_sector(H::TBHamiltonian, sector::Int)
-    H.spin_s === nothing &&
+    !has_aux(H, :spin) &&
         error("_project_spin_sector: H is not spinful (spin_s is nothing)")
-    s = H.spin_s
+    s = _aux_index(H, :spin)
 
     spin_pos = findfirst(n -> any(i -> hastags(i, "Spin"), siteinds(H.mpo, n)),
                          1:length(H.mpo))
@@ -1023,10 +1096,13 @@ function _aux_projection(H::TBHamiltonian;
         nambu_proj, spin_proj, layer_proj, sublat_proj =
             _autoenable_proj(H, nambu_proj, spin_proj, layer_proj, sublat_proj)
     end
-    nambu_s,  nambu_side  = !isnothing(H.nambu_s)      ? aux_site(H, :nambu)      : (nothing, :pre)
-    spin_s,   spin_side   = !isnothing(H.spin_s)       ? aux_site(H, :spin)       : (nothing, :pre)
-    layer_s,  layer_side  = !isnothing(H.layer_s)      ? aux_site(H, :layer)      : (nothing, :pre)
-    sublat_s, sublat_side = !isnothing(H.sublattice_s) ? aux_site(H, :sublattice) : (nothing, :post)
+    # another layout: the factors' dimensions from the register (solvers/kpm/layout_kpm.jl)
+    _in_layout(H) && return _layout_aux_projection(H, nambu_proj, proj_nambu, spin_proj, proj_s,
+                                                   layer_proj, proj_layer, sublat_proj, proj_sl)
+    nambu_s,  nambu_side  = has_aux(H, :nambu)      ? aux_site(H, :nambu)      : (nothing, :pre)
+    spin_s,   spin_side   = has_aux(H, :spin)       ? aux_site(H, :spin)       : (nothing, :pre)
+    layer_s,  layer_side  = has_aux(H, :layer)      ? aux_site(H, :layer)      : (nothing, :pre)
+    sublat_s, sublat_side = has_aux(H, :sublattice) ? aux_site(H, :sublattice) : (nothing, :post)
     return AuxProjection(AuxDOFProjection(nambu_proj,  proj_nambu, nambu_s,  nambu_side),
                          AuxDOFProjection(spin_proj,   proj_s,     spin_s,   spin_side),
                          AuxDOFProjection(layer_proj,  proj_layer, layer_s,  layer_side),
@@ -1080,12 +1156,12 @@ function _project_aux_sectors(T::MPO, aux::AuxProjection;
                               spin_index       = nothing,
                               sublattice::Bool = aux.sublat.on)
     (; nambu, spin, layer, sublat) = aux
-    nambu.on   && _require_aux_index(nambu.index, "nambu_proj", "Nambu", "H.nambu_s", "nambu_s")
+    nambu.on   && _require_aux_index(nambu.index, "nambu_proj", "Nambu", "aux_index(H, :nambu)", "nambu_s")
     spin.on    && isnothing(spin_index) &&
-                  _require_aux_index(spin.index, "spin_proj", "spin", "H.spin_s", "spin_s_aux")
-    layer.on   && _require_aux_index(layer.index, "layer_proj", "layer", "H.layer_s", "layer_s")
+                  _require_aux_index(spin.index, "spin_proj", "spin", "aux_index(H, :spin)", "spin_s_aux")
+    layer.on   && _require_aux_index(layer.index, "layer_proj", "layer", "aux_index(H, :layer)", "layer_s")
     sublattice && _require_aux_index(sublat.index, "sublat_proj", "sublattice",
-                                     "H.sublattice_s", "sublat_s")
+                                     "aux_index(H, :sublattice)", "sublat_s")
     Ts = nambu.on ?
         [project(T, nambu.index::Index, σ; side=nambu.side)
          for σ in _sector_range(nambu.sector, 2)] :
@@ -1176,14 +1252,15 @@ Product-state MPS over all `H.sites` for KPM evaluation in LDOS `:mps` mode.
 """
 function _ldos_make_psi0(H::TBHamiltonian, x::Int,
                           σ_n::Int, σ_s::Int, σ_l::Int, σ_sl::Int)
+    _require_binary_site_order(H, "a probe with auxiliary values")
     k       = 0
     pos_bit = H.L - 1   # bit index: MSB of (x-1) goes to the first position site
     for s in H.sites
         k *= dim(s)
-        if     !isnothing(H.nambu_s)      && s == H.nambu_s;      k += σ_n  - 1
-        elseif !isnothing(H.spin_s)       && s == H.spin_s;       k += σ_s  - 1
-        elseif !isnothing(H.layer_s)      && s == H.layer_s;      k += σ_l  - 1
-        elseif !isnothing(H.sublattice_s) && s == H.sublattice_s; k += σ_sl - 1
+        if     has_aux(H, :nambu)      && s == _aux_index(H, :nambu);      k += σ_n  - 1
+        elseif has_aux(H, :spin)       && s == _aux_index(H, :spin);       k += σ_s  - 1
+        elseif has_aux(H, :layer)      && s == _aux_index(H, :layer);      k += σ_l  - 1
+        elseif has_aux(H, :sublattice) && s == _aux_index(H, :sublattice); k += σ_sl - 1
         else
             k += (x - 1) >> pos_bit & 1
             pos_bit -= 1
@@ -1204,8 +1281,13 @@ when `H.sites` are the `H.L` position sites, the exciton pair state |x, x⟩
 of `_probe_sectors`, it is the binary product state with the auxiliary sites set
 to those sectors (`_ldos_make_psi0`).
 """
-probe_state(H::TBHamiltonian, x::Integer, ::Nothing = nothing) =
-    length(H.sites) == H.L ? physical_site_state(H, x) : mpsexciton(x, H.sites)
+function probe_state(H::TBHamiltonian, x::Integer, ::Nothing = nothing)
+    length(H.sites) == H.L && return physical_site_state(H, x)
+    # more sites than position bits: an exciton register in the binary order, or an
+    # auxiliary index of a reordered register (refused)
+    _require_binary_site_order(H, "probe_state")
+    return mpsexciton(x, H.sites)
+end
 
 probe_state(H::TBHamiltonian, x::Integer, σ::NTuple{4,Integer}) =
-    _ldos_make_psi0(H, x, σ...)
+    _in_layout(H) ? _layout_probe_state(H, x, σ) : _ldos_make_psi0(H, x, σ...)

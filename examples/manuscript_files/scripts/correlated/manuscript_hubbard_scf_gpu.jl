@@ -38,6 +38,9 @@ using ITensors, ITensorMPS
 
 include(joinpath(@__DIR__, "../../../src/TensorBinding.jl"))
 using .TensorBinding
+# The published results were computed in the binary site order of v0.2: keep it, whatever
+# the package default (from 0.3.0 the builders use the layout that minimises the bonds).
+TensorBinding._DEFAULT_LAYOUT[] = :binary
 
 function parse_gpu_complex_type(s)
     key = lowercase(String(s))

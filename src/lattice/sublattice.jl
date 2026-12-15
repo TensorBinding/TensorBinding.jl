@@ -1,27 +1,28 @@
 # sublattice.jl — lattices with an explicit sublattice index (kagome, Lieb,
 # honeycomb, honeycomb NNN, dice/T3, SSH chain): the *_hamiltonian builders,
 # each returning a TBHamiltonian with the sublattice site postpended
-# (H.sublattice_s, H.aux_side = :post). get_Hamiltonian("kagome", ...) and the
+# (the sublattice factor, H.aux_side = :post). get_Hamiltonian("kagome", ...) and the
 # other sublattice geometry names call them; the matching *_positions tables
 # live in lattice/geometry.jl.
 #
 # Entry points: kagome_hamiltonian, lieb_hamiltonian,
 #   honeycomb_sublattice_hamiltonian, honeycomb_nnn_hamiltonian,
 #   dice_hamiltonian, ssh_sublattice_hamiltonian.
-# Internals: _sublattice_setup (the sites and identity every builder starts from),
-#   _sublattice_bond (one Hermitian pair of inter-cell hops) and _hermitian_intra
-#   (the intra-cell matrix for complex amplitudes).
+# Internals: _sublattice_automaton (the builders' common body) and _hermitian_intra (the
+#   intra-cell matrix for complex amplitudes).
 #
-# Depends on: core/Utils.jl (shift_pair_mpos, postpend_op), core/MPOTools.jl
-# (_checked_sum_mpos), core/TBSystem.jl (TBHamiltonian) and lattice/masks2d.jl
-# (_row_break_mpo).
+# Depends on: lattice/automata.jl (_automaton_mpo and the term lists of its §7) and
+# core/TBSystem.jl (TBHamiltonian).
 #
-# Every builder sums its terms left to right (intra-cell first, then the bond
-# types in the order they are listed), each partial sum compressed at `cutoff`,
-# and truncates the total once with `maxdim`; that order is part of the output.
-# _checked_sum_mpos returns that sum unless it is off the exact direct sum of the
-# terms (a LAPACK eigensolver failure inside `+`, see its docstring), and then the
-# SVD-truncated direct sum.
+# Every builder is an exact carry automaton: the intra-cell matrix and one hop per bond
+# type, summed exactly and minimised to the operator Schmidt ranks, so no row break or bond
+# is lost at any size. Until v0.2.2 they summed shift MPOs times row masks, each partial sum
+# compressed at `cutoff`, which lost the row breaks at 2^14 × 2^14 cells (see the
+# CHANGELOG). A `cutoff` or `maxdim` given explicitly truncates the exact MPO.
+#
+# Every builder takes `layout = :auto` (the default since 0.3), `:binary`, `:chain` or `:antimirror`: in
+# 2D `:auto`/`:antimirror` builds the same automaton natively in the anti-mirror digit order
+# (y bits most significant first, the sublattice site, x bits least significant first).
 #
 # Split from the former lattice/2Dlattice_tk.jl.
 
@@ -30,61 +31,56 @@
 # ============================================================
 
 """
-    _sublattice_setup(Lx, Ly, n_sub, tag; cutoff, maxdim) -> NamedTuple
+    _sublattice_automaton(Lx, Ly, n_sub, tag, terms; cutoff, maxdim, scale, periodic=false,
+                          real=:auto, layout=:binary, pos_sites=nothing, fname) -> TBHamiltonian
 
-What every sublattice builder starts from, for `2^Lx × 2^Ly` unit cells: `Nx = 2^Lx`,
-`L = Lx + Ly`, `N = 2^L`, the `L` position qubits `pos_sites`, the dim-`n_sub`
-sublattice index `sub_s` (tagged `tag`), `all_sites = [pos_sites; sub_s]`, the
-identity `Id` on the positions, `cutoff` and the apply keywords
-`apkw = (; cutoff, maxdim)`.
+The TBHamiltonian of a multi-atom builder: the exact carry automaton of `terms`
+(lattice/automata.jl, §7) on `Lx + Ly` new position qubits (row-major, `n = ix + iy·2^Lx`)
+and a dimension-`n_sub` sublattice index tagged `tag`, postpended (`aux_side = :post`). Terms
+with one displacement are a chain of `Lx` bits (`Ly = 0`). A `cutoff` given explicitly
+truncates the MPO afterwards, and so does a `maxdim`; both `nothing` keep it exact.
+`layout` is the `layout` keyword of the builder named `fname` (in its error messages):
+`:auto` or `:antimirror` on a 2D register builds the same automaton natively in the
+anti-mirror digit order (y bits most significant first, the sublattice site, x bits least
+significant first); another target is converted from the binary build with `to_layout` at
+`cutoff` and `maxdim`. `pos_sites` reuses given position indices (in label order).
 """
-function _sublattice_setup(Lx::Integer, Ly::Integer, n_sub::Integer, tag::AbstractString;
-                           cutoff::Real, maxdim::Integer)
-    Nx = 2^Lx
-    L  = Lx + Ly
-    N  = 2^L
-    pos_sites = siteinds("Qubit", L)
-    sub_s     = Index(n_sub, tag)
+function _sublattice_automaton(Lx::Integer, Ly::Integer, n_sub::Integer, tag::AbstractString,
+                               terms; cutoff, maxdim, scale, periodic = false,
+                               real = :auto, layout = :binary, pos_sites = nothing,
+                               fname::AbstractString = "the lattice builder")
+    L = Lx + Ly
+    pos_sites = pos_sites === nothing ? siteinds("Qubit", L) : collect(Index, pos_sites)
+    sub_s = Index(n_sub, tag)
+    nbits = all(t -> length(t.d) == 1, terms) ? [Lx] : [Lx, Ly]
+    target = _builder_layout_target(layout, fname)
+    if target in (:auto, :antimirror) && length(nbits) == 2 && Lx >= 1 && Ly >= 1
+        # natively in the anti-mirror layout: the same automaton in its digit order (y bits
+        # most significant first, the sublattice digit, x bits least significant first)
+        lay = AntiMirrorLayout(Index[pos_sites; sub_s], Lx, Index[sub_s]; aux_names = [:sublattice])
+        digits = Tuple{Int,Int}[[(2, j) for j in Ly-1:-1:0]; [(0, 0)]; [(1, j) for j in 0:Lx-1]]
+        Ma = _automaton_mpo(lay.sites, digits, nbits, terms; periodic, real)
+        _aut_truncated(Ma; cutoff, maxdim)
+        return TBHamiltonian(; L, N = 2^L, sites = lay.sites, mpo = Ma, scale,
+                             sublattice_s = sub_s, aux_side = :post, Lx, layout = lay)
+    end
     all_sites = [pos_sites; sub_s]
-    Id   = MPO(pos_sites, "Id")
-    apkw = (; cutoff = cutoff, maxdim = maxdim)
-    return (; Nx, L, N, pos_sites, sub_s, all_sites, Id, cutoff, apkw)
+    M = _automaton_mpo(all_sites, _rowmajor_layout(Lx, Ly; nsub = n_sub), nbits, terms;
+                       periodic, real)
+    _aut_truncated(M; cutoff, maxdim)                 # exact unless either is given
+    # a 2D lattice records its row length (H.Lx); the chain (one register) leaves it unset
+    H = TBHamiltonian(; L, N = 2^L, sites = all_sites, mpo = M, scale,
+                      sublattice_s = sub_s, aux_side = :post,
+                      Lx = length(nbits) == 2 ? Lx : nothing)
+    # another layout that is not built natively (the chain layout of a chain, or a register
+    # with Lx = 0): converted, keeping an explicit truncation
+    return target === :binary ? H : to_layout(H, target; cutoff, maxdim)
 end
-
-
-"""
-    _sublattice_bond(S, q, amp, op; brk=nothing, cyclic=false) -> MPO
-
-One inter-cell bond type of a sublattice builder with setup `S` (see
-`_sublattice_setup`): the Hermitian pair
-
-    amp · (K·brk ⊗ O)  +  conj(amp) · (brk·K† ⊗ O†),    K = shift_mpo(S.pos_sites, q; cyclic),
-
-summed at `S.cutoff`. The sublattice operator is `O = |a⟩⟨b|` for `op = (a, b)` (the
-backward hop gets `|b⟩⟨a|`) or the matrix `op` (the backward hop gets its adjoint).
-`brk`, a row-break mask (`_row_break_mpo`), is applied on the source side of each
-hop with `S.apkw`; without it the shift is used bare.
-"""
-function _sublattice_bond(S, q::Integer, amp::Number, op;
-                          brk::Union{Nothing,MPO} = nothing, cyclic::Bool = false)
-    K, Kdag = shift_pair_mpos(S.pos_sites, q; cyclic=cyclic)
-    fwd = amp       * _postpend_bond(brk === nothing ? K    : apply(K, brk; S.apkw...),
-                                     S.sub_s, op, false)
-    bwd = conj(amp) * _postpend_bond(brk === nothing ? Kdag : apply(brk, Kdag; S.apkw...),
-                                     S.sub_s, op, true)
-    return +(fwd, bwd; cutoff=S.cutoff)
-end
-
-# The sublattice operator of _sublattice_bond on the forward or (back=true) backward hop.
-_postpend_bond(M::MPO, s::Index, (a, b)::Tuple{Int,Int}, back::Bool) =
-    back ? postpend_op(M, s, b, a) : postpend_op(M, s, a, b)
-_postpend_bond(M::MPO, s::Index, O::AbstractMatrix, back::Bool) =
-    postpend_op(M, s, back ? adjoint(O) : O)
 
 # The Hermitian ComplexF64 intra-cell matrix with ⟨a|H|b⟩ = amp and ⟨b|H|a⟩ = conj(amp)
-# for each `(a, b) => amp`: the orientation of _sublattice_bond, whose forward hop with
-# `op = (a, b)` carries `amp`. The builders use it for complex amplitudes; real ones keep
-# the real symmetric Float64 matrix they always built.
+# for each `(a, b) => amp`, the orientation of the bonds (dx, dy, a, b) => amp. The builders
+# now take it from _aut_intra_matrix (lattice/automata.jl); kept for the anti-mirror layout
+# code, which reads it.
 function _hermitian_intra(n_sub::Integer, bonds::Pair...)
     M = zeros(ComplexF64, n_sub, n_sub)
     for ((a, b), amp) in bonds
@@ -101,7 +97,7 @@ end
 
 """
     kagome_hamiltonian(Lx, Ly, t=1.0; t_AB=t, t_AC=t, t_BC=t,
-                       cutoff=1e-8, maxdim=200) -> TBHamiltonian
+                       cutoff=nothing, maxdim=nothing, layout=:auto) -> TBHamiltonian
 
 Build a kagomé tight-binding Hamiltonian as a `TBHamiltonian`.
 
@@ -130,41 +126,22 @@ Amplitudes may be complex: every bond of a type, intra- or inter-cell, has
 
 **Flat band**: at `E = −2t` (uniform case); dispersive bands reach up to `+4t`.
 Boundary wrapping is suppressed.  Real-space coordinates: `kagome_positions(Lx, Ly)`.
-`H.sublattice_s` stores the dim-3 sublattice index; `H.aux_side = :post`.
+In the binary layout the sublattice factor (dim 3, `aux_index(H, :sublattice)`) is the
+last site (`H.aux_side = :post`).
 """
 function kagome_hamiltonian(Lx::Integer, Ly::Integer, t::Number = 1.0;
                              t_AB::Number = t,
                              t_AC::Number = t,
                              t_BC::Number = t,
-                             cutoff::Real = 1e-8,
-                             maxdim::Int  = 200)
-    S = _sublattice_setup(Lx, Ly, 3, "Kagome"; cutoff, maxdim)
-
-    brk_xp = _row_break_mpo(Lx, Ly, S.pos_sites; which=:xplus)   # zeros ix = Nx-1
-    brk_xn = _row_break_mpo(Lx, Ly, S.pos_sites; which=:xplain)  # zeros ix = 0
-
-    # ── Intra-cell: 3×3 bond matrix (A=1, B=2, C=3) ──────────────────────────
-    # t_AB: A-B bond,  t_AC: A-C bond,  t_BC: B-C bond (complex: ⟨A|H|B⟩ = t_AB, …)
-    H_intra = postpend_op(S.Id, S.sub_s,
-        all(isreal, (t_AB, t_AC, t_BC)) ?
-            Float64[0 t_AB t_AC; t_AB 0 t_BC; t_AC t_BC 0] :
-            _hermitian_intra(3, (1, 2) => t_AB, (1, 3) => t_AC, (2, 3) => t_BC))
-
-    # ── Inter-cell x: B(n) ↔ A(n+1), shift ±1 — uses t_AB ───────────────────
-    H_x = _sublattice_bond(S, 1, t_AB, (1, 2); brk=brk_xp)
-
-    # ── Inter-cell y: C(n) ↔ A(n+Nx), shift ±Nx — uses t_AC ─────────────────
-    H_y = _sublattice_bond(S, S.Nx, t_AC, (1, 3))
-
-    # ── Inter-cell diagonal: C(n) ↔ B(n+Nx-1), shift ±(Nx-1) — uses t_BC ────
-    H_d = _sublattice_bond(S, S.Nx - 1, t_BC, (2, 3); brk=brk_xn)
-
-    # ── Assembly ───────────────────────────────────────────────────────────────
-    H_total = _checked_sum_mpos((H_intra, H_x, H_y, H_d); cutoff=cutoff, maxdim=maxdim)
-
+                             cutoff::Union{Nothing,Real} = nothing,
+                             maxdim::Union{Nothing,Integer} = nothing,
+                             layout = _default_layout())
+    # intra-cell A-B, A-C, B-C (complex: ⟨A|H|B⟩ = t_AB, …); B(r) → A(r + (1, 0)) with
+    # t_AB, C(r) → A(r + (0, 1)) with t_AC, C(r) → B(r + (−1, 1)) with t_BC
     scale = 4.5 * max(abs(t_AB), abs(t_AC), abs(t_BC))
-    return TBHamiltonian(; L=S.L, N=S.N, sites=S.all_sites, mpo=H_total, scale,
-                         sublattice_s=S.sub_s, aux_side=:post)
+    return _sublattice_automaton(Lx, Ly, 3, "Kagome", _aut_kagome_terms(t_AB, t_AC, t_BC);
+                                 cutoff, maxdim, scale, real = _aut_real_by_type(t_AB, t_AC, t_BC),
+                                 layout, fname = "kagome_hamiltonian")
 end
 
 
@@ -173,7 +150,8 @@ end
 # ============================================================
 
 """
-    lieb_hamiltonian(Lx, Ly, t=1.0; t_AB=t, t_AC=t, cutoff=1e-8, maxdim=200) -> TBHamiltonian
+    lieb_hamiltonian(Lx, Ly, t=1.0; t_AB=t, t_AC=t, cutoff=nothing, maxdim=nothing,
+                       layout=:auto) -> TBHamiltonian
 
 Build a Lieb tight-binding Hamiltonian as a `TBHamiltonian`.
 
@@ -198,35 +176,20 @@ conjugate back.
 **Flat band** at E=0; dispersive bands `±√(|f_B(k)|² + |f_C(k)|²)` with `|f_B| ≤ 2|t_AB|`,
 `|f_C| ≤ 2|t_AC|`, reaching `±2√(t_AB² + t_AC²)` (`±2√2 t` uniform).
 Real-space coordinates: `lieb_positions(Lx, Ly)`.
-`H.sublattice_s` stores the dim-3 index; `H.aux_side = :post`.
+In the binary layout the sublattice factor (dim 3, `aux_index(H, :sublattice)`) is the
+last site (`H.aux_side = :post`).
 """
 function lieb_hamiltonian(Lx::Integer, Ly::Integer, t::Number = 1.0;
                            t_AB::Number = t,
                            t_AC::Number = t,
-                           cutoff::Real = 1e-8,
-                           maxdim::Int  = 200)
-    S = _sublattice_setup(Lx, Ly, 3, "Lieb"; cutoff, maxdim)
-
-    brk_xp = _row_break_mpo(Lx, Ly, S.pos_sites; which=:xplus)
-
-    # ── Intra-cell: A↔B (t_AB) and A↔C (t_AC) ───────────────────────────────
-    H_intra = postpend_op(S.Id, S.sub_s,
-        all(isreal, (t_AB, t_AC)) ?
-            Float64[0 t_AB t_AC; t_AB 0 0; t_AC 0 0] :
-            _hermitian_intra(3, (1, 2) => t_AB, (1, 3) => t_AC))
-
-    # ── Inter-cell x: B(n) ↔ A(n+1), shift ±1 — uses t_AB ───────────────────
-    H_x = _sublattice_bond(S, 1, t_AB, (1, 2); brk=brk_xp)
-
-    # ── Inter-cell y: C(n) ↔ A(n+Nx), shift ±Nx — uses t_AC ─────────────────
-    H_y = _sublattice_bond(S, S.Nx, t_AC, (1, 3))
-
-    # ── Assembly ───────────────────────────────────────────────────────────────
-    H_total = _checked_sum_mpos((H_intra, H_x, H_y); cutoff=cutoff, maxdim=maxdim)
-
+                           cutoff::Union{Nothing,Real} = nothing,
+                           maxdim::Union{Nothing,Integer} = nothing,
+                           layout = _default_layout())
+    # intra-cell A-B (t_AB) and A-C (t_AC); B(r) → A(r + (1, 0)), C(r) → A(r + (0, 1))
     scale = 2.5 * max(abs(t_AB), abs(t_AC))
-    return TBHamiltonian(; L=S.L, N=S.N, sites=S.all_sites, mpo=H_total, scale,
-                         sublattice_s=S.sub_s, aux_side=:post)
+    return _sublattice_automaton(Lx, Ly, 3, "Lieb", _aut_lieb_terms(t_AB, t_AC);
+                                 cutoff, maxdim, scale, real = _aut_real_by_type(t_AB, t_AC),
+                                 layout, fname = "lieb_hamiltonian")
 end
 
 
@@ -235,7 +198,8 @@ end
 # ============================================================
 
 """
-    honeycomb_sublattice_hamiltonian(Lx, Ly, t=1.0; cutoff=1e-8, maxdim=200) -> TBHamiltonian
+    honeycomb_sublattice_hamiltonian(Lx, Ly, t=1.0; cutoff=nothing, maxdim=nothing,
+                       layout=:auto) -> TBHamiltonian
 
 Build a uniform honeycomb tight-binding Hamiltonian with an explicit 2-component
 sublattice index, as a `TBHamiltonian`.
@@ -257,38 +221,24 @@ sublattice index, as a `TBHamiltonian`.
 The spectrum has two Dirac cones touching at E=0 (gapless for uniform t).
 A complex `t` gives `⟨A|H|B⟩ = t` on every bond and `conj(t)` back.
 Use `honeycomb_sublattice_positions(Lx, Ly)` for real-space atom coordinates.
-The sublattice index is stored in `H.sublattice_s`; `H.aux_side = :post`.
+In the binary layout the sublattice factor (`aux_index(H, :sublattice)`) is the last site
+(`H.aux_side = :post`).
 """
 function honeycomb_sublattice_hamiltonian(Lx::Integer, Ly::Integer, t::Number = 1.0;
-                                           cutoff::Real = 1e-8,
-                                           maxdim::Int  = 200)
-    S = _sublattice_setup(Lx, Ly, 2, "Honeycomb"; cutoff, maxdim)
-
-    brk_xp = _row_break_mpo(Lx, Ly, S.pos_sites; which=:xplus)
-
-    # ── Intra-cell: A↔B within the same unit cell (complex t: ⟨A|H|B⟩ = t) ──────
-    H_intra = postpend_op(S.Id, S.sub_s,
-        t isa Real ? t * Float64[0 1; 1 0] : _hermitian_intra(2, (1, 2) => t))
-
-    # ── Inter-cell x: B(n) ↔ A(n+1), shift ±1 ───────────────────────────────
-    # Break suppresses B(Nx-1) ↔ A(0) wrap-around across row boundary
-    H_x = _sublattice_bond(S, 1, t, (1, 2); brk=brk_xp)
-
-    # ── Inter-cell y: B(n) ↔ A(n+Nx), shift ±Nx ─────────────────────────────
-    H_y = _sublattice_bond(S, S.Nx, t, (1, 2))
-
-    # ── Assembly ───────────────────────────────────────────────────────────────
-    H_total = _checked_sum_mpos((H_intra, H_x, H_y); cutoff=cutoff, maxdim=maxdim)
-
-    # Honeycomb spectrum: Dirac bands at ±3t bandwidth
-    scale = 3.5 * abs(t)
-    return TBHamiltonian(; L=S.L, N=S.N, sites=S.all_sites, mpo=H_total, scale,
-                         sublattice_s=S.sub_s, aux_side=:post)
+                                           cutoff::Union{Nothing,Real} = nothing,
+                                           maxdim::Union{Nothing,Integer} = nothing,
+                                           layout = _default_layout())
+    # intra-cell A-B (complex t: ⟨A|H|B⟩ = t); B(r) → A(r + (1, 0)) and A(r + (0, 1)).
+    # Honeycomb spectrum: Dirac bands at ±3t bandwidth.
+    return _sublattice_automaton(Lx, Ly, 2, "Honeycomb", _aut_honeycomb_terms(t);
+                                 cutoff, maxdim, scale = 3.5 * abs(t), real = _aut_real_by_type(t),
+                                 layout, fname = "honeycomb_sublattice_hamiltonian")
 end
 
 
 """
-    honeycomb_nnn_hamiltonian(Lx, Ly, t=1.0, t2=0.0; cutoff=1e-8, maxdim=200) -> TBHamiltonian
+    honeycomb_nnn_hamiltonian(Lx, Ly, t=1.0, t2=0.0; cutoff=nothing, maxdim=nothing,
+                       layout=:auto) -> TBHamiltonian
 
 Build a honeycomb tight-binding Hamiltonian with both nearest-neighbor (NN)
 and next-nearest-neighbor (NNN) hopping, as a `TBHamiltonian`.
@@ -315,37 +265,15 @@ construct the NN and NNN terms manually.
 """
 function honeycomb_nnn_hamiltonian(Lx::Integer, Ly::Integer,
                                    t::Number = 1.0, t2::Number = 0.0;
-                                   cutoff::Real = 1e-8,
-                                   maxdim::Int  = 200)
-    S = _sublattice_setup(Lx, Ly, 2, "Honeycomb"; cutoff, maxdim)
-
-    brk_xp = _row_break_mpo(Lx, Ly, S.pos_sites; which=:xplus)
-
-    # ── NN terms (same as honeycomb_sublattice_hamiltonian) ───────────────────
-    H_intra = postpend_op(S.Id, S.sub_s,
-        t isa Real ? t * Float64[0 1; 1 0] : _hermitian_intra(2, (1, 2) => t))
-    H_x     = _sublattice_bond(S, 1,    t, (1, 2); brk=brk_xp)
-    H_y     = _sublattice_bond(S, S.Nx, t, (1, 2))
-
-    # ── NNN terms: sublattice matrix = I₂ (A↔A and B↔B with same amplitude) ──
-    I2 = Float64[1 0; 0 1]
-
-    # ±a₁ (x-direction, shift ±1)
-    H_nnn_x = _sublattice_bond(S, 1, t2, I2; brk=brk_xp)
-
-    # ±a₂ (y-direction, shift ±Nx)
-    H_nnn_y = _sublattice_bond(S, S.Nx, t2, I2)
-
-    # ±(a₁−a₂) (diagonal, shift +(1−Nx) and −(1−Nx))
-    H_nnn_d = _sublattice_bond(S, 1 - S.Nx, t2, I2; brk=brk_xp)
-
-    # ── Assembly ───────────────────────────────────────────────────────────────
-    H_total = _checked_sum_mpos((H_intra, H_x, H_y, H_nnn_x, H_nnn_y, H_nnn_d);
-                                cutoff=cutoff, maxdim=maxdim)
-
-    scale = 3.5 * abs(t) + 3.5 * abs(t2)
-    return TBHamiltonian(; L=S.L, N=S.N, sites=S.all_sites, mpo=H_total, scale,
-                         sublattice_s=S.sub_s, aux_side=:post)
+                                   cutoff::Union{Nothing,Real} = nothing,
+                                   maxdim::Union{Nothing,Integer} = nothing,
+                                   layout = _default_layout())
+    # the NN bonds of honeycomb_sublattice_hamiltonian, and the NNN bonds (1, 0), (0, 1),
+    # (1, −1) with the sublattice operator I₂ (A→A and B→B with t2, conj(t2) back)
+    return _sublattice_automaton(Lx, Ly, 2, "Honeycomb", _aut_honeycomb_nnn_terms(t, t2);
+                                 cutoff, maxdim, scale = 3.5 * abs(t) + 3.5 * abs(t2),
+                                 real = _aut_real_by_type(t, t2), layout,
+                                 fname = "honeycomb_nnn_hamiltonian")
 end
 
 
@@ -354,7 +282,8 @@ end
 # ============================================================
 
 """
-    dice_hamiltonian(Lx, Ly, t=1.0; t_AB=t, t_AC=t, cutoff=1e-8, maxdim=200) -> TBHamiltonian
+    dice_hamiltonian(Lx, Ly, t=1.0; t_AB=t, t_AC=t, cutoff=nothing, maxdim=nothing,
+                       layout=:auto) -> TBHamiltonian
 
 Build a dice (T3) tight-binding Hamiltonian as a `TBHamiltonian`.
 
@@ -383,40 +312,21 @@ conjugate back.
 `|f_B| ≤ 3|t_AB|` and `|f_C| ≤ 3|t_AC|` (three hub bonds each), reaching
 `±3√(t_AB² + t_AC²)`, i.e. `±3√2 t` for uniform `t`.
 Real-space coordinates: `dice_positions(Lx, Ly)`.
-`H.sublattice_s` stores the dim-3 index; `H.aux_side = :post`.
+In the binary layout the sublattice factor (dim 3, `aux_index(H, :sublattice)`) is the
+last site (`H.aux_side = :post`).
 """
 function dice_hamiltonian(Lx::Integer, Ly::Integer, t::Number = 1.0;
                            t_AB::Number = t,
                            t_AC::Number = t,
-                           cutoff::Real = 1e-8,
-                           maxdim::Int  = 200)
-    S = _sublattice_setup(Lx, Ly, 3, "Dice"; cutoff, maxdim)
-
-    brk_xp = _row_break_mpo(Lx, Ly, S.pos_sites; which=:xplus)   # zeros ix = Nx-1
-
-    # ── Intra-cell: A↔B only (t_AB); no A-C intra-cell bond ─────────────────
-    H_intra = postpend_op(S.Id, S.sub_s,
-        isreal(t_AB) ? Float64[0 t_AB 0; t_AB 0 0; 0 0 0] :
-                       _hermitian_intra(3, (1, 2) => t_AB))
-
-    # ── Inter-cell x: B(n) ↔ A(n+1) (t_AB) and C(n) ↔ A(n+1) (t_AC), shift ±1
-    H_xB = _sublattice_bond(S, 1, t_AB, (1, 2); brk=brk_xp)
-    H_xC = _sublattice_bond(S, 1, t_AC, (1, 3); brk=brk_xp)
-
-    # ── Inter-cell y: B(n) ↔ A(n+Nx) (t_AB) and C(n) ↔ A(n+Nx) (t_AC), shift ±Nx
-    H_yB = _sublattice_bond(S, S.Nx, t_AB, (1, 2))
-    H_yC = _sublattice_bond(S, S.Nx, t_AC, (1, 3))
-
-    # ── Inter-cell diagonal: C(n) ↔ A(n+Nx+1) (t_AC), shift ±(Nx+1) ─────────
-    H_dC = _sublattice_bond(S, S.Nx + 1, t_AC, (1, 3); brk=brk_xp)
-
-    # ── Assembly ───────────────────────────────────────────────────────────────
-    H_total = _checked_sum_mpos((H_intra, H_xB, H_xC, H_yB, H_yC, H_dC);
-                                cutoff=cutoff, maxdim=maxdim)
-
+                           cutoff::Union{Nothing,Real} = nothing,
+                           maxdim::Union{Nothing,Integer} = nothing,
+                           layout = _default_layout())
+    # intra-cell A-B only (t_AB); B(r), C(r) → A(r + (1, 0)) and A(r + (0, 1)) with t_AB,
+    # t_AC, and C(r) → A(r + (1, 1)) with t_AC
     scale = 4.5 * max(abs(t_AB), abs(t_AC))
-    return TBHamiltonian(; L=S.L, N=S.N, sites=S.all_sites, mpo=H_total, scale,
-                         sublattice_s=S.sub_s, aux_side=:post)
+    return _sublattice_automaton(Lx, Ly, 3, "Dice", _aut_dice_terms(t_AB, t_AC);
+                                 cutoff, maxdim, scale, real = _aut_real_by_type(t_AB, t_AC),
+                                 layout, fname = "dice_hamiltonian")
 end
 
 
@@ -425,7 +335,8 @@ end
 # ============================================================
 
 """
-    ssh_sublattice_hamiltonian(L, t=1.0, d=0.0; cutoff=nothing, maxdim=200) -> TBHamiltonian
+    ssh_sublattice_hamiltonian(L, t=1.0, d=0.0; cutoff=nothing, maxdim=nothing,
+                       layout=:auto) -> TBHamiltonian
 
 Build an SSH (Su-Schrieffer-Heeger) tight-binding Hamiltonian with an explicit
 2-component sublattice index, as a `TBHamiltonian`.
@@ -447,45 +358,37 @@ Build an SSH (Su-Schrieffer-Heeger) tight-binding Hamiltonian with an explicit
 The chain has periodic boundary conditions (B(N-1) ↔ A(0) inter-cell bond from
 the binary-increment wrap-around), consistent with all other QTT Hamiltonians.
 
-`cutoff` defaults to `min(1e-8, 0.1/D)`, D = 2·2^L the number of atoms: with the fixed
-`1e-8` of v0.2.0 the inter-cell bonds whose carry flips the top two qubits were lost at
-L = 26 (see "Large systems" in [`get_Hamiltonian`](@ref)).
+The MPO is an exact carry automaton (`ComplexF64`): no bond is lost at any L. A `cutoff`
+given explicitly truncates it afterwards (with `maxdim`), the value used as given (a warning
+when it is large enough to drop single bonds, see "Large systems" in
+[`get_Hamiltonian`](@ref)). `layout = :auto` (the default since 0.3) or `:chain` returns
+it in the chain layout (see the Site Layouts page); `:binary` keeps the order of v0.2.
 """
 function ssh_sublattice_hamiltonian(L::Integer, t::Number = 1.0, d::Number = 0.0;
                                     cutoff::Union{Nothing,Real} = nothing,
-                                    maxdim::Int  = 200)
-    cut = _mpo_cutoff(cutoff, 2 * 2.0^L, "ssh_sublattice_hamiltonian"; keyword="cutoff")
-    return _ssh_sublattice_hamiltonian(L, t, d; cutoff=cut, maxdim=maxdim)
+                                    maxdim::Union{Nothing,Integer} = nothing,
+                                    layout = _default_layout())
+    _builder_layout_target(layout, "ssh_sublattice_hamiltonian") === :antimirror &&
+        throw(ArgumentError("ssh_sublattice_hamiltonian: a chain has no anti-mirror layout; " *
+                            "use layout = :auto or :chain"))
+    cut = cutoff === nothing ? nothing :
+          _term_cutoff(cutoff, 2 * 2.0^L, "ssh_sublattice_hamiltonian"; keyword="cutoff")
+    H = _ssh_sublattice_hamiltonian(L, t, d; cutoff=cut, maxdim=maxdim)
+    # `layout = :auto` or `:chain`: the chain layout (the sublattice site after the bits)
+    return _builder_layout(H, layout, "ssh_sublattice_hamiltonian"; cutoff = cut, maxdim)
 end
 
-# ssh_sublattice_hamiltonian with a resolved cutoff (get_Hamiltonian resolves and warns
-# about its own tol, then builds through here).
+# ssh_sublattice_hamiltonian with a resolved cutoff (`nothing`: exact; get_Hamiltonian
+# resolves and warns about its own tol, then builds through here).
 function _ssh_sublattice_hamiltonian(L::Integer, t::Number, d::Number;
-                                     cutoff::Real, maxdim::Int)
-    # A 1D chain: the setup of a 2^L × 2^0 grid.
-    S = _sublattice_setup(L, 0, 2, "SSH"; cutoff, maxdim)
-
-    t1 = t + d   # intra-cell hopping amplitude
-    t2 = t - d   # inter-cell hopping amplitude
-
-    # Intra-cell: A(n) ↔ B(n) — Hermitian matrix [0 t1; conj(t1) 0]
-    H_intra = postpend_op(S.Id, S.sub_s, ComplexF64[0 t1; conj(t1) 0])
-
-    # Inter-cell: B(n) ↔ A(n+1), i.e. K_u ⊗ |A⟩⟨B| + K_d ⊗ |B⟩⟨A|, with the
-    # periodic binary increment K_u (the B(N-1) ↔ A(0) bond wraps around)
-    H_inter = _sublattice_bond(S, 1, t2, (1, 2); cyclic=true)
-
-    H_total = _checked_sum_mpos((H_intra, H_inter); cutoff=cutoff, maxdim=maxdim)
-
-    scale = (abs(t1) + abs(t2)) * 1.1
-
-    geom_f    = let
-        i -> [Float64(div(i - 1, 2)) + 0.5 * ((i - 1) % 2)]
-    end
-    geom_uc_f = let
-        i -> [Float64(div(i - 1, 2))]
-    end
-
-    return TBHamiltonian(; L=S.L, N=S.N, sites=S.all_sites, mpo=H_total, geometry=geom_f,
-                         geometry_uc=geom_uc_f, scale, sublattice_s=S.sub_s, aux_side=:post)
+                                     cutoff::Union{Nothing,Real}, maxdim::Union{Nothing,Integer})
+    # intra-cell A(n)–B(n) with t + d ([0 t1; conj(t1) 0]); B(n) → A(n + 1) with t − d on a
+    # periodic register (the B(N−1) → A(0) bond wraps around)
+    t1, t2 = t + d, t - d
+    H = _sublattice_automaton(L, 0, 2, "SSH", _aut_ssh_sublattice_terms(t, d);
+                              cutoff, maxdim, scale = (abs(t1) + abs(t2)) * 1.1,
+                              periodic = true, real = false)
+    H.geometry    = i -> [Float64(div(i - 1, 2)) + 0.5 * ((i - 1) % 2)]
+    H.geometry_uc = i -> [Float64(div(i - 1, 2))]
+    return H
 end

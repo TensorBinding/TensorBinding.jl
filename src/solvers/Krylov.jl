@@ -186,8 +186,14 @@ const _RESIDUAL_EXACT_FLOOR_FACTOR = 64.0
 # is the same at every call and leaves the global RNG alone. It finds a term that is
 # large on a few states only (a strong local potential or bond: 100 on one site of 2^30
 # in six iterations), which the rms singular value averages away over the D states.
+# The state lives where A does: on the CPU (ComplexF64, as always); for an operator on a
+# device (a GPU MPO), in its array and element type, since the device does not contract a
+# host tensor (the correction vectors of a GPU operator failed here).
 function _opnorm_estimate(A::MPO, sites; iters::Int = 8)
-    v   = random_mps(Random.Xoshiro(0), ComplexF64, sites; linkdims = 4)
+    dt  = NDTensors.unwrap_array_type(A[1])
+    v   = (dt <: AbstractArray && !(dt <: Array)) ?
+          NDTensors.Adapt.adapt(dt, random_mps(Random.Xoshiro(0), eltype(dt), sites; linkdims = 4)) :
+          random_mps(Random.Xoshiro(0), ComplexF64, sites; linkdims = 4)
     est = 0.0
     for _ in 1:iters
         v  = apply(A, v; maxdim = 16, cutoff = 1e-12)

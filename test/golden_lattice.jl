@@ -238,7 +238,7 @@ idx_desc(i::Index) = (dim(i), string(tags(i)))
 mpo_summary(M::MPO) = (dense = dense_matrix(M), mpo_sites = site_desc(mpo_site_inds(M)),
                        linkdims = linkdims_of(M))
 
-n_atoms(H) = H.N * (H.sublattice_s === nothing ? 1 : dim(H.sublattice_s))
+n_atoms(H) = H.N * (aux_index(H, :sublattice) === nothing ? 1 : dim(aux_index(H, :sublattice)))
 
 function geom_eval(g, n::Int)
     g === nothing && return nothing
@@ -256,8 +256,8 @@ function tb_summary(H)
             aux_side = H.aux_side,
             sites = site_desc(H.sites),
             sites_match_mpo = collect(H.sites) == mpo_site_inds(H.mpo),
-            spin_s = idx_desc(H.spin_s), nambu_s = idx_desc(H.nambu_s),
-            layer_s = idx_desc(H.layer_s), sublattice_s = idx_desc(H.sublattice_s),
+            spin_s = idx_desc(aux_index(H, :spin)), nambu_s = idx_desc(aux_index(H, :nambu)),
+            layer_s = idx_desc(aux_index(H, :layer)), sublattice_s = idx_desc(aux_index(H, :sublattice)),
             position_space = string(nameof(typeof(H.position_space))),
             geometry = geom_eval(H.geometry, n_atoms(H)),
             geometry_uc = geom_eval(H.geometry_uc, n_atoms(H)),
@@ -584,6 +584,31 @@ const BUILDERS = Dict{Symbol,Function}(
     :resolve_layer_selection => case_resolve_layer_selection,
 )
 
+# Every case runs at this runner's default layout LAYOUT[]: :binary for the stored data,
+# whatever the default of the run (TB_LAYOUT in the test harness, or the package's own);
+# a generator of the data of another layout sets it.
+const LAYOUT = Ref(:binary)
+
+# The data of the other layout: `lattice_golden.jl` holds the :binary outputs,
+# `lattice_auto_golden.jl` the :auto ones. set_layout! switches LAYOUT
+# (no fixture is cached across cases here); with_layout(f, v) runs f at v and returns to :binary.
+function set_layout!(v::Symbol)
+    (v === :binary || v === :auto) || throw(ArgumentError("layout :binary or :auto, got :$v"))
+    LAYOUT[] = v
+    return v
+end
+function with_layout(f, v::Symbol)
+    set_layout!(v)
+    try
+        return f()
+    finally
+        set_layout!(:binary)
+    end
+end
+
+
+run_case(args...; kw...) = TB._with_default_layout(() -> _run_case_body(args...; kw...), LAYOUT[])
+
 """
     run_case(builder, spec) -> NamedTuple
 
@@ -591,7 +616,7 @@ Build the inputs described by `spec`, call the lattice function(s) of
 `builder` (see BUILDERS) and return every output as a record of comparable
 fields.
 """
-function run_case(builder::Symbol, @nospecialize(spec::NamedTuple))
+function _run_case_body(builder::Symbol, @nospecialize(spec::NamedTuple))
     haskey(BUILDERS, builder) || error("LatticeGoldenRunner: unknown builder :$builder")
     return BUILDERS[builder](spec)
 end
@@ -841,4 +866,12 @@ end # module LatticeGoldenRunner
 
 if !isdefined(@__MODULE__, :LATTICE_GOLDEN_GENERATOR)
     LatticeGoldenRunner.run_tests(include(joinpath(@__DIR__, "data", "lattice_golden.jl")))
+    # the data of the :auto layout, checked at that layout
+    let f = joinpath(@__DIR__, "data", "lattice_auto_golden.jl")
+        isfile(f) && LatticeGoldenRunner.with_layout(:auto) do
+            @testset ":auto layout" begin
+                LatticeGoldenRunner.run_tests(include(f))
+            end
+        end
+    end
 end
