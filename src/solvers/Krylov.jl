@@ -290,22 +290,44 @@ function _linsolve_residual(A::MPO, b::MPS, x::MPS, a0::Number, a1::Number;
     return (; residual = sqrt((r2 + f2) / nb2), floor = sqrt(f2 / nb2), method = :inner)
 end
 
-# Ax by zip-up, as (; y, capped): x brought to its first site, then one pass from the left
-# that contracts a site of x and of A onto the remainder and splits it by an SVD truncated
-# to `cutoff` (relative, as ITensors' svd) and `maxdim`. It holds χ_out·d·χ·w numbers at a
-# time (χ, w, χ_out the bond dimensions of x, A and the product), where the density-matrix
-# `apply` holds (χ·w)² at every bond. y is the product on the site indices of x, its
-# tensors left-orthogonal up to the last one, so that ‖y‖ = ‖y[n]‖. `capped` says that
-# `maxdim` cut singular values above the cutoff at some step: y then lacks part of Ax, by
-# an amount nothing here measures. Even uncapped, the error is not known from the discarded
-# weights: the remainder to the right is not an isometry (A's tensors are not orthogonal),
-# so a step's discarded weight is measured in a norm that can be far from that of the
-# product (on a 2D penalty operator the steps' tensors were ~1e5 times larger than Ax). No
-# host tensor enters, so it runs on the device of A and x.
-function _zipup_mps(A::MPO, x::MPS; cutoff::Real, maxdim::Int)
+# Ax by zip-up, as (; y, capped): x and A brought to their first site (exact; a bond without
+# a link index gets a dimension-1 one), then one pass from the left that contracts a site of
+# x and of A onto the remainder and splits it by an SVD truncated to the step cutoff below
+# and `maxdim`. It holds χ_out·d·χ·w numbers at a time (χ, w, χ_out the bond dimensions of
+# x, A and the product), where the density-matrix `apply` holds (χ·w)² at every bond. y is
+# the product on the site indices of x, its tensors left-orthogonal up to the last one, so
+# that ‖y‖ = ‖y[n]‖.
+#
+# The step cutoff. An SVD's relative cutoff weighs what it drops against the step's tensor,
+# whose norm in this gauge is up to ‖A‖_F·‖x‖, while Ax has a norm up to σ‖x‖ (σ = ‖A‖₂:
+# `opnorm`, or _opnorm_estimate where not given), and ‖A‖_F exceeds σ by up to √D (D the
+# dimension of the site space) for an operator close to the identity. At `cutoff` itself,
+# a part of Ax that a channel of A small in Frobenius norm carries, a carry hop (one matrix
+# element of the remainder), weighed about 1/D against the identity's channel and was
+# dropped, in any gauge for one of the two bit orders: the hop of a probe in the middle of a
+# 2^44-site chain (0.7 of Ax, its norm on site 1 as the builders leave it), that of a probe
+# near the end of a 2^50-site chain with the bits in the other order (all of Ax), 1e-3 of Ax
+# on a 2^30-site chain in that order. The steps truncate at cutoff·σ²/‖A‖_F² instead, which
+# drops at most about √cutoff·σ‖x‖ of Ax per step (times up to √w, the norm of the
+# remainder), whatever the gauge and the bit order: on those chains the product then agrees
+# with the density-matrix one to 4e-9 (examples/nontracked/fixes_checks/cv_seed/). Where σ
+# is not positive (Ax = 0 on the probe of the estimate), cutoff/D.
+#
+# `capped` says that `maxdim` cut singular values above the step cutoff at some step: y then
+# lacks part of Ax, by an amount nothing here measures. No host tensor enters, so it runs on
+# the device of A and x.
+function _zipup_mps(A::MPO, x::MPS; cutoff::Real, maxdim::Int,
+                    opnorm::Union{Real,Nothing} = nothing)
     n = length(x)
+    if n >= 2
+        x, A = _with_links(x), _with_links(A)
+    end
     x = orthogonalize(x, 1)
-    A = sim(linkinds, A)
+    A = orthogonalize(sim(linkinds, A), 1)
+    σ = opnorm === nothing ? _opnorm_estimate(A, siteinds(x)) : Float64(opnorm)
+    f2 = norm(A[1])^2                                 # ‖A‖_F², its orthogonality centre
+    cutoff = (isfinite(σ) && σ > 0 && isfinite(f2) && f2 > 0) ?
+             cutoff * min(1.0, σ^2 / f2) : cutoff / _site_space_dim(siteinds(x))
     y = MPS(n)
     R = nothing
     lc = Index[]
@@ -333,19 +355,23 @@ function _zipup_mps(A::MPO, x::MPS; cutoff::Real, maxdim::Int)
     return (; y, capped)
 end
 
-# The bond dimension md allowed to a zip-up product of A and x in a residual (that of the
-# check, _linsolve_residual_product, and that of an expansion round of the correction
-# vectors), from G = _RESIDUAL_MAX_ELEMENTS: one step holds md·χ·w·d numbers, at most G
-# (and its SVD two or three times that), and the MPS formed from the products (the product,
-# a second one, the direct sums of _linsolve_residual_product) at most about 6·n·d·md²
-# when md ≥ χ + χ_b, 3G: the order of what the inner-product check holds at its bound.
-# (On a 2D penalty operator the product needed about 4χ at every cutoff from 1e-10 to
-# 1e-14; on n = 18 qubits the bound is 1365.) 0 when not even a product of bond
-# dimension 1 fits.
+# The bond dimension md allowed to a zip-up product of A and x (in the residual check,
+# _linsolve_residual_product, in an expansion round of the correction vectors, and in their
+# Krylov seed), from G = _RESIDUAL_MAX_ELEMENTS: one step holds md·χ·w·d numbers, at most
+# G/3, since its SVD holds about five times the step at its peak (5.4 times, measured on a
+# 4000×6000 matrix), and the MPS formed from the products (the product, a second one, the
+# direct sums of _linsolve_residual_product) at most about 6·n·d·md² when md ≥ χ + χ_b,
+# 3G: the order of what the inner-product check holds at its bound. (A zip-up's bonds are
+# not minimal, and grow with the register: the step cutoff is relative to ‖A‖_F²‖x‖², which
+# the later steps' tensors fall far below. The product needed 2.6χ to 4χ on a 2D penalty
+# operator on n = 14 qubits, more than the 2^7 of a canonical MPS there; 4χ and 6χ to 7.5χ
+# on chains of 2^30 and 2^50 sites; all of w·χ on an exciton register of 2^80, where the
+# step cutoff falls below eps². On n = 18 qubits the bound is 1365.) 0 when not even a
+# product of bond dimension 1 fits.
 function _zipup_maxdim(A::MPO, x::MPS)
     G = _RESIDUAL_MAX_ELEMENTS[]
     n, d = length(x), maximum(dim, siteinds(x))
-    m = min(G / (Float64(maxlinkdim(x)) * Float64(maxlinkdim(A)) * d),
+    m = min(G / (3 * Float64(maxlinkdim(x)) * Float64(maxlinkdim(A)) * d),
             sqrt(G / (2 * n * d)), 2.0^40)
     return floor(Int, m)
 end
@@ -368,9 +394,10 @@ const _RESIDUAL_PRODUCT_CUTOFF = 1e-14
 #   η = 1e-3). σ is the larger of ‖Ax‖/‖x‖ and _opnorm_estimate (as in the floor of
 #   _linsolve_residual): the step's tensors carry A as a whole, so where x lies near the
 #   kernel of a large term of A (a penalty), ‖Ax‖ alone is far too small a scale (penalty
-#   Λ = 1e6 on six qubits: a vector wrong by 0.7 read 5e-6, in the builders' gauge).
-#   Neither term is a bound, since the steps do not truncate in an orthogonal gauge
-#   (_zipup_mps), so `residual` = ρ + floor is an upper estimate. At the default cutoff
+#   Λ = 1e6 on six qubits: a vector wrong by 0.7 read 5e-6, in the builders' gauge). It is
+#   the scale of what a step drops (_zipup_mps truncates its steps at c·σ²/‖A‖_F²). Neither
+#   term is a bound (the steps' drops can add up, and the remainder of a step weighs them
+#   by up to √w), so `residual` = ρ + floor is an upper estimate. At the default cutoff
 #   the second term reaches 0.02 (the default rtol) at σ‖x‖/‖b‖ = 2e5/√(n − 1);
 # - the rounding of the product and the sum, _RESIDUAL_EXACT_FLOOR_FACTOR·eps·(|a0|‖x‖ +
 #   |a1|σ‖x‖ + ‖b‖).
@@ -395,14 +422,15 @@ function _linsolve_residual_product(A::MPO, b::MPS, x::MPS, a0::Number, a1::Numb
     function evaluate(c)
         # its own variables: the function's ρ, ft, fr, capped must survive a capped retry
         local Ax, capped, nAx, r, ρ, d, σ, ft, fr
-        Ax, capped = _zipup_mps(A, xl; cutoff = c, maxdim = md)
+        Ax, capped = _zipup_mps(A, xl; cutoff = c, maxdim = md, opnorm = σA)
         nAx = norm(Ax[n])
         r   = iszero(a0) ? +(a1 * Ax, -1 * bl; alg = "directsum") :
                            +(a0 * xl, a1 * Ax, -1 * bl; alg = "directsum")
         orthogonalize!(r, 1)
         ρ   = norm(r[1]) / nb
         r   = nothing
-        d   = +(_zipup_mps(A, xl; cutoff = 100c, maxdim = md).y, -1 * Ax; alg = "directsum")
+        d   = +(_zipup_mps(A, xl; cutoff = 100c, maxdim = md, opnorm = σA).y, -1 * Ax;
+                alg = "directsum")
         orthogonalize!(d, 1)
         σ   = nx > 0 ? max(σA, nAx / nx) : σA
         ft  = abs(a1) * (norm(d[1]) + sqrt(c * (n - 1)) * σ * nx) / nb

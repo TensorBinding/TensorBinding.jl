@@ -19,15 +19,20 @@ bugs without breaking the API.
   a zip-up product of `H` and `x` and the exact sum of its terms, and the rounds run on it.
   Its floor adds the change of the product at a 100 times larger cutoff and the weight below
   the cutoff, which both products drop, on the scale of ‖H‖·‖x‖: an upper estimate, not a
-  bound. On an 8×8 version of the same register (bond 64) it read 0.2429 for a stalled
-  vector (true residual 0.2422) and 7e-4 for a converged one (true 8e-10), and one round
-  took `G` from 4e-4 to 4e-11 off. The product's bond dimension is bounded so that it holds
-  about as much as the check at its bound; where the bound binds, its error is unknown and
-  `residual = Inf`, and the rounds run. Where not even a product of bond dimension 1 fits,
-  `residual = NaN` and no round runs. Either way `converged = false` and the call warns, at
-  every call (on an `eta_path`, at its last point). The result gains `residual_method`
-  (`:inner`, `:exact`, `:product` or `:skipped`). The GPU twins run the same code. Test
-  `test/bugfix_cv_stall.jl`.
+  bound. On an 8×8 version of the same register (bond 64) it read 0.2427 for a stalled
+  vector (true residual 0.2422) and 4e-4 for a converged one (true 8e-10), and one round
+  took `G` from 4e-4 to 1e-11 off. The product truncates its steps on the scale ‖H‖·‖x‖ of
+  `Hx`, not relative to the steps' own tensors, which grow up to √D times larger (D the
+  dimension of the site space) and on long registers dropped carry hops: 0.7 of `Hb` for a
+  probe in the middle of a 2^44-site chain, in either bit order; with the bits least
+  significant first, 1e-3 of `Hv` for a vector of the Krylov seed on 2^30 sites; and a
+  residual of 1.71 read 1.39 on 2^50 sites. The product's bond dimension is bounded so that
+  it holds about as much as the check at its bound (a step a third of that, for its SVD);
+  where the bound binds, its error is unknown and `residual = Inf`, and the rounds run.
+  Where not even a product of bond dimension 1 fits, `residual = NaN` and no round runs.
+  Either way `converged = false` and the call warns, at every call (on an `eta_path`, at
+  its last point). The result gains `residual_method` (`:inner`, `:exact`, `:product` or
+  `:skipped`). The GPU twins run the same code. Test `test/bugfix_cv_stall.jl`.
 
 ### Changed results
 

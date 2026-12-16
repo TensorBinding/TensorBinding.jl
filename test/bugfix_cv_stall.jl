@@ -24,6 +24,8 @@ using TensorBinding: get_correction_vector, _RESIDUAL_MAX_ELEMENTS, _linsolve_re
     H0 = MPO(os, s)
     Hw = +(fill(0.125 * H0, 8)...; alg = "directsum")     # the same operator at bond 8·w
     @test maxlinkdim(Hw) == 8 * maxlinkdim(H0) == 24
+    Hw2 = +(fill(0.0625 * H0, 16)...; alg = "directsum")  # and at bond 48
+    @test maxlinkdim(Hw2) == 48
     b  = MPS(s, "0")
     E0, E1 = h * n, -h * n
     gexact(z) = (z - E1) / ((z - E0) * (z - E1) - t^2)
@@ -51,7 +53,7 @@ using TensorBinding: get_correction_vector, _RESIDUAL_MAX_ELEMENTS, _linsolve_re
         xe = xexact(z)
         @test truth(xe, z) < 1e-12
         @test _linsolve_residual_product(Hw, b, xe, z, -1.0).residual < 1e-5
-        cp = guarded(100.0) do                            # md = min(100/96, √(100/24)) = 1
+        cp = guarded(300.0) do                            # md = min(300/288, √(300/24)) = 1
             _linsolve_residual_product(Hw, b, xe, z, -1.0; threshold = 0.02)
         end
         @test cp.maxdim == 1 && isinf(cp.residual) && isinf(cp.floor) && isfinite(cp.estimate)
@@ -59,6 +61,45 @@ using TensorBinding: get_correction_vector, _RESIDUAL_MAX_ELEMENTS, _linsolve_re
         key = TensorBinding._cv_residual_key
         @test key(cp) == cp.estimate
         @test key((; residual = Inf, floor = Inf, method = :inner)) == Inf
+    end
+
+    # A carry hop is one matrix element of the remainder of a zip-up step, small in Frobenius
+    # norm next to the identity's channel (by about 1/D). Truncated at the cutoff relative to
+    # the step, the products dropped it on long registers: the hop of a probe in the middle
+    # of a 2^44-site chain (0.7 of Hb, in either bit order), and with the bits least
+    # significant first already 1e-6 of Hb on 2^30 sites (1e-3 of Hv for a later Krylov
+    # vector v). A residual estimate then read 1.39 for a true 1.71 (2^50 sites). The steps
+    # now truncate on the scale σ‖x‖ (cutoff·σ²/‖A‖_F²), in any gauge and bit order.
+    @testset "carry hops on long registers" begin
+        rev(M::MPO) = MPO(reverse([M[j] for j in eachindex(M)]))
+        rev(M::MPS) = MPS(reverse([M[j] for j in eachindex(M)]))
+        function dist(y, yr)
+            d = +(y, -1 * yr; alg = "directsum")
+            orthogonalize!(d, 1)
+            return norm(d[1]) / norm(yr)
+        end
+        for (L, order) in ((30, :lsb_first), (44, :msb_first), (44, :lsb_first))
+            H = TensorBinding.get_Hamiltonian("chain_1d", 1.0; L, layout = :binary)
+            TensorBinding.add_onsite!(H, x -> 0.5 * cos(0.3 * x))
+            Hm = order === :msb_first ? H.mpo : rev(H.mpo)
+            for X in (2^(L - 1), 2^(L - 1) + 1)
+                p = TensorBinding.probe_state(H, X)
+                p = order === :msb_first ? p : rev(p)
+                yd = apply(Hm, p; maxdim = 64, cutoff = 1e-12)
+                @test dist(_zipup_mps(Hm, p; cutoff = 1e-12, maxdim = 512).y, yd) < 1e-8
+            end
+        end
+        # the residual estimate at x = b, in both bit orders: an upper estimate again
+        H = TensorBinding.get_Hamiltonian("chain_1d", 1.0; L = 50, layout = :binary)
+        TensorBinding.add_onsite!(H, x -> 0.5 * cos(0.3 * x))
+        p = TensorBinding.probe_state(H, 2^49)
+        for (Hm, q) in ((H.mpo, p), (rev(H.mpo), rev(p)))
+            z  = 0.3 + 0.05im
+            tr = _linsolve_residual(Hm, q, q, z, -1.0).residual    # χ = 1: the inner products
+            pr = _linsolve_residual_product(Hm, q, q, z, -1.0)
+            @test pr.estimate ≈ tr rtol = 1e-6
+            @test pr.residual >= tr
+        end
     end
 
     # What both products drop: on a two-level probe at η = 1e-7, the |1…1⟩ part of Hx is
@@ -81,17 +122,22 @@ using TensorBinding: get_correction_vector, _RESIDUAL_MAX_ELEMENTS, _linsolve_re
                 @test (pr.residual <= 0.02) == exact
             end
         end
-        # A retry that the bond dimension bound stops (guard 50: md = 1; the first pass drops
-        # |1…1⟩ by the cutoff and is not capped, the retry keeps it and is): the first
-        # result stands, finite and not certified.
-        let z = ComplexF64(E0 + 1e-7im), α = (1 / sqrt(2)) / (z - E0)
-            for β in ((1 / sqrt(2)) / (z - E1), (1 / sqrt(2)) / z)
+        # A retry that the bond dimension bound stops (guard 50: md = 1; at η = 1e-8 the first
+        # pass drops |1…1⟩ by the cutoff and is not capped, the retry keeps it and is): the
+        # first result stands, finite and not certified. At η = 1e-7 the first pass of the
+        # wrong β keeps |1…1⟩ already (its steps truncate on the scale σ‖x‖ of Hx) and is
+        # capped: Inf, not certified either.
+        for η in (1e-8, 1e-7)
+            z = ComplexF64(E0 + im * η)
+            α = (1 / sqrt(2)) / (z - E0)
+            for (β, exact) in (((1 / sqrt(2)) / (z - E1), true), ((1 / sqrt(2)) / z, false))
                 x  = +(α * p0, β * p1; alg = "directsum")
                 pr = guarded(50.0) do
                     _linsolve_residual_product(Hz, bg, x, z, -1.0; threshold = 0.02)
                 end
                 @test pr.maxdim == 1
-                @test isfinite(pr.residual) && pr.residual > 0.02
+                @test pr.residual > 0.02
+                @test isfinite(pr.residual) == (η == 1e-8 || exact)
             end
         end
         # The same on a penalty, Λ·Proj0₁(1 − Z₂Z₃)/2, summed as the builders sum their terms
@@ -138,26 +184,28 @@ using TensorBinding: get_correction_vector, _RESIDUAL_MAX_ELEMENTS, _linsolve_re
         @test r.converged && r.rounds >= 1
         @test r.G ≈ g rtol = 1e-10
 
-        guarded(512.0) do
-            # The check would hold χ²w²d = 1152 numbers at χ = 1 (the stalled x); the zip-up
-            # products get md = min(512/(χ·w·d), √(512/(2·n·d))) ≥ 3 at χ ≤ 3 (Hx has rank 2).
-            st = get_correction_vector(Hw, b, ω; eta = η, x0 = b, rounds = 0)
+        guarded(4096.0) do
+            # The check would hold χ²w²d = 4608 numbers at χ = 1 (the stalled x, w = 48); the
+            # zip-up products get md = min(4096/(3·χ·w·d), √(4096/(2·n·d))) ≥ 4 at χ ≤ 3 (Hx
+            # has rank 2).
+            st = get_correction_vector(Hw2, b, ω; eta = η, x0 = b, rounds = 0)
             @test st.residual_method === :product && !st.converged
             @test st.residual >= truth(st.x, z)
             @test st.residual ≈ truth(st.x, z) rtol = 1e-3
             r = @test_logs (:info, r"zip-up products") match_mode = :any get_correction_vector(
-                    Hw, b, ω; eta = η, x0 = b)
+                    Hw2, b, ω; eta = η, x0 = b)
             @test r.residual_method === :product && r.converged && r.rounds >= 1
             @test r.G ≈ g rtol = 1e-10
             @test r.residual < 1e-5 && truth(r.x, z) < 1e-6
-            r = get_correction_vector(Hw, bn, ω; eta = η, x0 = b)
+            r = get_correction_vector(Hw2, bn, ω; eta = η, x0 = b)
             @test r.residual_method === :product && r.converged
             @test r.G ≈ g rtol = 1e-10
         end
-        # A bond dimension bound that binds (md = 1 at χ = 2, Hx of rank 2): not certified,
-        # with a warning at every call, and on an η path at its last point only.
+        # A bond dimension bound that binds (md = min(400/(3·2·48), √(400/24)) = 1 at χ = 2,
+        # Hx of rank 2): not certified, with a warning at every call, and on an η path at its
+        # last point only.
         xe = xexact(z)
-        guarded(100.0) do
+        guarded(400.0) do
             for _ in 1:2
                 u = @test_logs (:warn, r"could not be certified") match_mode = :any get_correction_vector(
                         Hw, b, ω; eta = η, x0 = xe, rounds = 0)

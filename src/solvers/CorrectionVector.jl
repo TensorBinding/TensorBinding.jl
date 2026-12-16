@@ -216,8 +216,9 @@ floor, about `√cutoff·‖x‖/‖b‖`: at small η, `rtol` is reachable only
 
 Where these contractions would hold more than 2^27 numbers (χ_x²·χ_H²·d: a bond
 dimension of `x` beyond about 70 at χ_H = 113), the residual is estimated instead from a
-zip-up product of `H` and `x` (relative cutoff 1e-14) and the exact sum of the terms,
-with a message once per session. Its floor adds the change of the product at a 100 times
+zip-up product of `H` and `x` (cutoff 1e-14, on the scale ‖H‖·‖x‖, which keeps the carry
+hops of long registers) and the exact sum of the terms, with a message once per session.
+Its floor adds the change of the product at a 100 times
 larger cutoff and `√(cutoff·(n − 1))·σ‖x‖/‖b‖` (n sites, σ the larger of ‖Hx‖/‖x‖ and an
 estimate of ‖H‖), the weight that both products drop; near `rtol` the products are formed
 again at a smaller cutoff. It is an upper estimate, not a bound (on a 2D penalty
