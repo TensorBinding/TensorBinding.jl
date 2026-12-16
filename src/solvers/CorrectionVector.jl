@@ -13,8 +13,10 @@
 # Entry points: get_correction_vector, get_ldos_cv, get_exciton_ldos_cv,
 #   refine_bound_state
 # Depends on: solvers/Krylov.jl (_minres_updater, _linsolve_residual,
-#   _hermiticity_defect), core/AuxDOF.jl (probe_state, _aux_projection,
-#   _probe_sectors), core/Utils.jl (mpsexciton, _on_host), core/TBSystem.jl.
+#   _linsolve_residual_product, _zipup_mps, _zipup_maxdim, _residual_skipped_info,
+#   _elements_str, _RESIDUAL_MAX_ELEMENTS, _hermiticity_defect), core/MPOTools.jl
+#   (_with_links), core/AuxDOF.jl (probe_state, _aux_projection, _probe_sectors),
+#   core/Utils.jl (mpsexciton, _on_host), core/TBSystem.jl.
 
 
 # ============================================================
@@ -54,16 +56,59 @@ function _cv_sweeps(Hm::MPO, b::MPS, x::MPS, z::Complex; nsweeps::Int, solver::S
                                                    maxiter, verbosity = 0))
 end
 
+# The residual of x as _linsolve_residual gives it; where its contraction is too large
+# (method :skipped), the estimate from zip-up products of _linsolve_residual_product
+# (method :product; Inf where its bond dimension bound binds), NaN only where not even a
+# product of bond dimension 1 fits. In 0.3.0 the skipped check ended there: NaN > rtol is
+# false, so no expansion round ran, and a stalled vector came back with a message once per
+# session (a 16×16 pair register, G wrong by about 2e-3).
+function _cv_residual(Hm::MPO, b::MPS, x::MPS, z::Complex, rtol::Real)
+    info = _linsolve_residual(Hm, b, x, z, -1.0; threshold = rtol)
+    info.method === :skipped || return info
+    _residual_skipped_info("get_correction_vector", x, Hm,
+        "It is estimated from zip-up products of H and x instead where they fit " *
+        "(residual_method = :product).")
+    return _linsolve_residual_product(Hm, b, x, z, -1.0; threshold = rtol)
+end
+
+# What two residuals of _cv_residual are compared by: the residual, or for a product whose
+# bond dimension bound binds (residual Inf) its estimate. NaN compares false either way.
+_cv_residual_key(info) =
+    info.method === :product && isinf(info.residual) ? info.estimate : info.residual
+
+# r = (z − H)x − b for an expansion round: the zip-up product of H and x at the sweeps'
+# cutoff and bond dimension at most `maxdim`, the exact direct sum of the terms, truncated
+# to `cutoff` and `maxdim` in canonical form (relative to ‖r‖, not to its terms).
+function _cv_round_residual(Hm::MPO, b::MPS, x::MPS, z::Complex; cutoff::Real, maxdim::Int)
+    x, b = _with_links(x), _with_links(b)
+    Hx = _zipup_mps(Hm, x; cutoff, maxdim).y
+    r  = +(z * x, -1.0 * Hx, -1.0 * b; alg = "directsum")
+    ITensorMPS.truncate!(r; cutoff, maxdim)
+    return r
+end
+
+_cv_double(m::Int) = m > typemax(Int) ÷ 2 ? typemax(Int) : 2m
+
 # One frequency from the start x: sweeps one at a time until |ΔG| ≤ gtol·|G| (at least
-# 2, at most nsweeps), then the residual; above rtol, up to `rounds` residual expansions
-# x ← x + 0.3‖x‖/‖r‖·r, r = (z − H)x − b (as an MPS), with 3 sweeps each, keeping the
-# best x. A two-site sweep can stop on a wrong vector that looks converged in G; the
-# residual shows it, and the expansion moves x out of the tangent space it is stuck in.
-# The residual is the upper bound of _linsolve_residual (never below its rounding floor,
-# exact where the floor would leave the comparison with rtol open); NaN, with
-# converged = false, when its contraction is too large to run.
+# 2, at most nsweeps), then the residual; unless it is at most rtol, up to `rounds`
+# residual expansions x ← x + 0.3‖x‖/‖r‖·r, r = (z − H)x − b (as an MPS,
+# _cv_round_residual), with 3 sweeps each, keeping the best x (_cv_residual_key). A
+# two-site sweep can stop on a wrong vector that looks converged in G; the residual shows
+# it, and the expansion moves x out of the tangent space it is stuck in. The residual is
+# that of _cv_residual: the upper bound of _linsolve_residual (never below its rounding
+# floor, exact where the floor would leave the comparison with rtol open), or where that
+# contraction is too large the upper estimate from zip-up products (Inf where their bond
+# dimension bound binds: not certified, and the rounds run, even on a vector that is in fact
+# converged, since nothing shows it). A candidate certified at rtol is kept; otherwise the
+# better of the two by _cv_residual_key (a capped estimate can be off either way: it read
+# 8.6e-14 on a vector whose residual was 0.8). r comes from a zip-up product
+# at bond dimension 2·maxdim and at most _zipup_maxdim, which holds χ_out·d·χ·w numbers at a
+# time (the density-matrix `apply` of 0.3.0 held (χ·w)² at every bond). A residual that
+# cannot be evaluated at all (NaN) runs no round, since r cannot be formed either. `warn`:
+# a residual that could not be evaluated (:skipped, NaN) or certified (:product, Inf) warns
+# (get_correction_vector passes it for its last point only).
 function _cv_point(Hm::MPO, b::MPS, x::MPS, z::Complex; nsweeps::Int, gtol::Real,
-                   rtol::Real, rounds::Int, kw...)
+                   rtol::Real, rounds::Int, warn::Bool = true, kw...)
     G = complex(NaN)
     n = 0
     while n < nsweeps
@@ -73,24 +118,41 @@ function _cv_point(Hm::MPO, b::MPS, x::MPS, z::Complex; nsweeps::Int, gtol::Real
         (n >= 2 && abs(Gn - G) <= gtol * abs(Gn)) && (G = Gn; break)
         G = Gn
     end
-    info = _linsolve_residual(Hm, b, x, z, -1.0; threshold = rtol)
+    info = _cv_residual(Hm, b, x, z, rtol)
     res  = info.residual
-    info.method === :skipped && _residual_skipped_info("get_correction_vector", x, Hm,
-        "It is reported as residual = NaN, converged = false.")
     k = 0
     while k < rounds && res > rtol
+        md = _cv_double(kw[:maxdim])
+        mr = min(md, _zipup_maxdim(Hm, x))
+        mr >= 1 || break                              # no product fits: nothing to expand by
+        r  = _cv_round_residual(Hm, b, x, z; cutoff = kw[:cutoff], maxdim = mr)
+        nr = norm(r)
+        nr > 0 || break
         k += 1
-        md = kw[:maxdim] > typemax(Int) ÷ 2 ? typemax(Int) : 2 * kw[:maxdim]
-        r  = +(z * x, -1.0 * apply(Hm, x; cutoff = kw[:cutoff], maxdim = md), -1.0 * b;
-               cutoff = kw[:cutoff], maxdim = md)
-        x1 = +(x, (0.3 * norm(x) / norm(r)) * r; cutoff = kw[:cutoff], maxdim = md)
+        x1 = +(x, (0.3 * norm(x) / nr) * r; cutoff = kw[:cutoff], maxdim = md)
         x1 = _cv_sweeps(Hm, b, x1, z; nsweeps = 3, kw...)
         n += 3
-        i1 = _linsolve_residual(Hm, b, x1, z, -1.0; threshold = rtol)
-        i1.residual < res && ((x, info, res) = (x1, i1, i1.residual))
+        i1 = _cv_residual(Hm, b, x1, z, rtol)
+        (i1.residual <= rtol || _cv_residual_key(i1) < _cv_residual_key(info)) &&
+            ((x, info, res) = (x1, i1, i1.residual))
+    end
+    bound = _RESIDUAL_MAX_ELEMENTS[]
+    if warn && info.method === :skipped
+        @warn "get_correction_vector: the residual could not be evaluated: its contraction " *
+              "would hold more than $(_elements_str(bound)) numbers, and not even a zip-up " *
+              "product of H and x of bond dimension 1 fits under that bound. x is unchecked " *
+              "and no expansion round ran, so G may be wrong (residual = NaN, " *
+              "converged = false)."
+    elseif warn && info.method === :product && isinf(res)
+        @warn "get_correction_vector: the residual could not be certified: the zip-up " *
+              "product of H and x that estimates it reached its bond dimension bound " *
+              "($(info.maxdim), from the bound of $(_elements_str(bound)) numbers), so its " *
+              "error is unknown. Its estimate is $(round(info.estimate; sigdigits = 3)) " *
+              "(rtol = $rtol); residual = Inf, converged = false."
     end
     return (; G = inner(b, x), x, residual = res, residual_floor = info.floor,
-              converged = res <= rtol, maxlinkdim = maxlinkdim(x), sweeps = n, rounds = k)
+              residual_method = info.method, converged = res <= rtol,
+              maxlinkdim = maxlinkdim(x), sweeps = n, rounds = k)
 end
 
 function _cv_check_solver(Hm::MPO, solver::Symbol, fname::String)
@@ -110,7 +172,8 @@ end
                           solver=:gmres, maxdim=400, cutoff=1e-12, nsweeps=12,
                           gtol=1e-6, rtol=0.02, rounds=3, seed_krylov=40,
                           seed_maxdim=64, tol=1e-10, krylovdim=30, maxiter=30)
-        -> (; G, x, residual, residual_floor, converged, maxlinkdim, sweeps, rounds)
+        -> (; G, x, residual, residual_floor, residual_method, converged, maxlinkdim,
+              sweeps, rounds)
 
 The correction vector `x = (ω + iη − H)⁻¹|b⟩` of the probe `|b⟩` and
 `G = ⟨b|x⟩ = ⟨b|(ω + iη − H)⁻¹|b⟩`, the resolvent projected on the probe, with η =
@@ -132,7 +195,11 @@ until `|ΔG| ≤ gtol·|G|` (at least 2, at most `nsweeps`), from
   two-particle (interleaved) registers and return a wrong `x` that looks converged.
 
 Then the relative residual `‖(ω + iη − H)x − b‖/‖b‖`. Above `rtol`, up to `rounds`
-residual expansions `x ← x + 0.3‖x‖/‖r‖·r` with 3 sweeps each, keeping the best `x`.
+residual expansions `x ← x + 0.3‖x‖/‖r‖·r` with 3 sweeps each, keeping the best `x`:
+the sweeps can stop on a wrong `x` whose `G` has stopped moving, and the expansion
+takes it out of the subspace it is stuck in. `r = (ω + iη − H)x − b` is formed with a
+zip-up product of `H` and `x`, which holds χ_out·d·χ_x·χ_H numbers at a time
+(χ_out ≤ 2·`maxdim`).
 `converged = residual ≤ rtol`: when `false`, `G` is not to be trusted (raise `maxdim`,
 or warm-start).
 
@@ -145,8 +212,22 @@ exactly instead, from the direct sum of its terms, as long as that sum fits in m
 (a bond dimension of `x` up to about 100–300 for the usual Hamiltonians; beyond, a
 converged `x` reads as its floor and `converged = false`). The truncation sets a second
 floor, about `√cutoff·‖x‖/‖b‖`: at small η, `rtol` is reachable only with
-`cutoff ≲ (rtol·η)²`. Where the contraction of the check would hold more than 2^27
-numbers it is skipped with a message: `residual = NaN`, `converged = false`.
+`cutoff ≲ (rtol·η)²`.
+
+Where these contractions would hold more than 2^27 numbers (χ_x²·χ_H²·d: a bond
+dimension of `x` beyond about 70 at χ_H = 113), the residual is estimated instead from a
+zip-up product of `H` and `x` (relative cutoff 1e-14) and the exact sum of the terms,
+with a message once per session. Its floor adds the change of the product at a 100 times
+larger cutoff and `√(cutoff·(n − 1))·σ‖x‖/‖b‖` (n sites, σ the larger of ‖Hx‖/‖x‖ and an
+estimate of ‖H‖), the weight that both products drop; near `rtol` the products are formed
+again at a smaller cutoff. It is an upper estimate, not a bound (on a 2D penalty
+Hamiltonian, ten times the product's error or more). The bond dimension of the product is
+bounded so that the check holds about as many numbers as at the bound above: where that
+bound binds, the error is unknown, `residual = Inf`, `converged = false`, the expansion
+rounds run on the bounded product (even when `x` is in fact converged), and the call
+warns. Where not even a product of bond dimension 1 fits, `residual = NaN`,
+`converged = false`, no expansion round runs, and the call warns. `residual_method` says
+which evaluation was used: `:inner`, `:exact`, `:product` or `:skipped`.
 
 `eta_path`: broadenings solved first, in order, each warm-starting the next and the
 last one `eta` (continuation in η at fixed ω). At small η a cold start can fail where
@@ -162,8 +243,8 @@ a path from a larger η converges, provided its first step converges.
   solve, where `get_green_krylov` has 600: a local solve that stops short is taken up
   by the next sweep, and the residual shows what is left.
 
-Returns `x` and `G`, the residual and its rounding floor, `converged`, the bond
-dimension of `x`, and the numbers of sweeps and expansion rounds.
+Returns `x` and `G`, the residual, its floor and how it was evaluated, `converged`, the
+bond dimension of `x`, and the numbers of sweeps and expansion rounds.
 
 **On a GPU** (CUDA.jl loaded): `get_correction_vector_gpu` takes the same arguments,
 solves on the device in ComplexF64 and returns `x` on the CPU. An operator and a probe
@@ -203,7 +284,7 @@ function get_correction_vector(H::Union{TBHamiltonian,MPO}, b::MPS, ω::Real;
     kw = (; nsweeps, gtol, rtol, rounds, solver, maxdim, cutoff, tol, krylovdim, maxiter)
     sweeps = 0
     for e in eta_path
-        r = _cv_point(Hm, b, x, ComplexF64(ω + im * e); kw...)
+        r = _cv_point(Hm, b, x, ComplexF64(ω + im * e); kw..., warn = false)
         x = r.x
         sweeps += r.sweeps
     end
@@ -242,8 +323,12 @@ function _cv_ldos_result(Gs, ress, χs, rtol, fname)
     res = reduce((a, b) -> max.(a, b), ress)
     χ   = reduce((a, b) -> max.(a, b), χs)
     bad = count(r -> !(r <= rtol), res)               # a NaN residual counts
+    unk = count(r -> !isfinite(r), res)               # NaN or Inf: not evaluated or certified
     bad > 0 && @warn "$fname: $bad of $(length(res)) frequencies not converged " *
-                     "(residual > rtol = $rtol): raise maxdim or nsweeps, or use eta_path"
+                     "(residual > rtol = $rtol): raise maxdim or nsweeps, or use eta_path" *
+                     (unk > 0 ? "; $unk of them with a residual that could not be evaluated " *
+                                "or certified (NaN or Inf, see the warnings of " *
+                                "get_correction_vector), which a larger maxdim does not cure" : "")
     return (; ldos = -imag.(G) ./ π, G, residual = res, converged = res .<= rtol,
               maxlinkdims = χ)
 end

@@ -5,6 +5,41 @@ reading of semantic versioning: before 1.0, a change in the minor number (0.1 �
 is breaking, and a change in the last number (0.1.0 → 0.1.1) adds features or fixes
 bugs without breaking the API.
 
+## [Unreleased]
+
+### Fixed
+
+- **`get_correction_vector` could return a stalled vector with no warning.** Where the
+  contraction of its residual check would hold more than 2^27 numbers (χ_x²·χ_H²·d: a bond
+  dimension of `x` beyond about 70 on an operator of bond 113), the check was skipped with a
+  message once per session, and the residual-expansion rounds with it (`NaN > rtol` is
+  false). A vector on which the two-site sweeps had stalled, with `G` no longer moving, came
+  back with `converged = false` as the only sign: on a 16×16 pair register every such solve
+  stopped at bond 128 with `G` wrong by about 2e-3. The residual is now estimated there from
+  a zip-up product of `H` and `x` and the exact sum of its terms, and the rounds run on it.
+  Its floor adds the change of the product at a 100 times larger cutoff and the weight below
+  the cutoff, which both products drop, on the scale of ‖H‖·‖x‖: an upper estimate, not a
+  bound. On an 8×8 version of the same register (bond 64) it read 0.2429 for a stalled
+  vector (true residual 0.2422) and 7e-4 for a converged one (true 8e-10), and one round
+  took `G` from 4e-4 to 4e-11 off. The product's bond dimension is bounded so that it holds
+  about as much as the check at its bound; where the bound binds, its error is unknown and
+  `residual = Inf`, and the rounds run. Where not even a product of bond dimension 1 fits,
+  `residual = NaN` and no round runs. Either way `converged = false` and the call warns, at
+  every call (on an `eta_path`, at its last point). The result gains `residual_method`
+  (`:inner`, `:exact`, `:product` or `:skipped`). The GPU twins run the same code. Test
+  `test/bugfix_cv_stall.jl`.
+
+### Changed results
+
+- **The expansion rounds of the correction vectors form `r = (z − H)x − b` with a zip-up
+  product** of `H` and `x` at the sweeps' cutoff and bond dimension 2·`maxdim` (at most the
+  bound above) and the direct sum of the terms, truncated in canonical form, instead of the
+  density-matrix `apply` and `+`, which held (χ_x·χ_H)² numbers at every bond. Where the
+  rounds converged, `G` is unchanged to about 1e-11, within the solver's accuracy (exciton
+  registers, the stall of the test). A vector still unconverged after its rounds
+  (`converged = false`) can come out different (by 5e-11 and 12 % in two such cases). No
+  golden case moves (none holds a correction vector).
+
 ## [0.3.0] — 2026-12-15
 
 Site layouts: the builders now return Hamiltonians in the site order that keeps the bonds of

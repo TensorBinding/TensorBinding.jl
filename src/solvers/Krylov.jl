@@ -290,12 +290,150 @@ function _linsolve_residual(A::MPO, b::MPS, x::MPS, a0::Number, a1::Number;
     return (; residual = sqrt((r2 + f2) / nb2), floor = sqrt(f2 / nb2), method = :inner)
 end
 
+# Ax by zip-up, as (; y, capped): x brought to its first site, then one pass from the left
+# that contracts a site of x and of A onto the remainder and splits it by an SVD truncated
+# to `cutoff` (relative, as ITensors' svd) and `maxdim`. It holds χ_out·d·χ·w numbers at a
+# time (χ, w, χ_out the bond dimensions of x, A and the product), where the density-matrix
+# `apply` holds (χ·w)² at every bond. y is the product on the site indices of x, its
+# tensors left-orthogonal up to the last one, so that ‖y‖ = ‖y[n]‖. `capped` says that
+# `maxdim` cut singular values above the cutoff at some step: y then lacks part of Ax, by
+# an amount nothing here measures. Even uncapped, the error is not known from the discarded
+# weights: the remainder to the right is not an isometry (A's tensors are not orthogonal),
+# so a step's discarded weight is measured in a norm that can be far from that of the
+# product (on a 2D penalty operator the steps' tensors were ~1e5 times larger than Ax). No
+# host tensor enters, so it runs on the device of A and x.
+function _zipup_mps(A::MPO, x::MPS; cutoff::Real, maxdim::Int)
+    n = length(x)
+    x = orthogonalize(x, 1)
+    A = sim(linkinds, A)
+    y = MPS(n)
+    R = nothing
+    lc = Index[]
+    capped = false
+    for k in 1:n
+        s = commonind(A[k], x[k])
+        T = R === nothing ? x[k] * A[k] : (R * x[k]) * A[k]
+        T = replaceind(T, prime(s), s)
+        if k == n
+            y[k] = T
+            break
+        end
+        # one value more than maxdim shows whether maxdim binds; the SVD is computed in
+        # full either way, and only a capped step is split again
+        U, S, V = svd(T, s, lc...; cutoff, maxdim = maxdim == typemax(Int) ? maxdim : maxdim + 1,
+                      lefttags = "Link,l=$k")
+        if dim(commonind(U, S)) > maxdim
+            capped = true
+            U, S, V = svd(T, s, lc...; cutoff, maxdim, lefttags = "Link,l=$k")
+        end
+        y[k] = U
+        R = S * V
+        lc = [commonind(U, S)]
+    end
+    return (; y, capped)
+end
+
+# The bond dimension md allowed to a zip-up product of A and x in a residual (that of the
+# check, _linsolve_residual_product, and that of an expansion round of the correction
+# vectors), from G = _RESIDUAL_MAX_ELEMENTS: one step holds md·χ·w·d numbers, at most G
+# (and its SVD two or three times that), and the MPS formed from the products (the product,
+# a second one, the direct sums of _linsolve_residual_product) at most about 6·n·d·md²
+# when md ≥ χ + χ_b, 3G: the order of what the inner-product check holds at its bound.
+# (On a 2D penalty operator the product needed about 4χ at every cutoff from 1e-10 to
+# 1e-14; on n = 18 qubits the bound is 1365.) 0 when not even a product of bond
+# dimension 1 fits.
+function _zipup_maxdim(A::MPO, x::MPS)
+    G = _RESIDUAL_MAX_ELEMENTS[]
+    n, d = length(x), maximum(dim, siteinds(x))
+    m = min(G / (Float64(maxlinkdim(x)) * Float64(maxlinkdim(A)) * d),
+            sqrt(G / (2 * n * d)), 2.0^40)
+    return floor(Int, m)
+end
+
+# The relative cutoff of the zip-up product in _linsolve_residual_product (ITensors' own
+# zip-up default).
+const _RESIDUAL_PRODUCT_CUTOFF = 1e-14
+
+# ‖(a0 + a1·A)x − b‖/‖b‖ where the contraction of _linsolve_residual would be too large,
+# from the product Ax of _zipup_mps at `cutoff` (bond dimension at most _zipup_maxdim) and
+# the exact direct sum of the terms, its norm read off the orthogonality centre, as
+# (; residual, floor, method = :product, estimate, maxdim): `estimate` = ρ, the norm of
+# that sum over ‖b‖. The floor adds three terms, each over ‖b‖:
+# - |a1|·‖Ax(100c) − Ax(c)‖ (an exact direct sum too), the change of the product at a 100
+#   times larger cutoff: about ten times the error of Ax(c) where the truncation error goes
+#   as √cutoff (on a 2D penalty operator, ten to thirteen times the product's error);
+# - |a1|·√(c·(n − 1))·σ‖x‖, the weight below the cutoff at n − 1 steps, which both products
+#   drop and their difference cannot show: a component of Ax under √c of the step's
+#   tensors, which the residual needs (η = 1e-7 on a two-level probe, a chain at
+#   η = 1e-3). σ is the larger of ‖Ax‖/‖x‖ and _opnorm_estimate (as in the floor of
+#   _linsolve_residual): the step's tensors carry A as a whole, so where x lies near the
+#   kernel of a large term of A (a penalty), ‖Ax‖ alone is far too small a scale (penalty
+#   Λ = 1e6 on six qubits: a vector wrong by 0.7 read 5e-6, in the builders' gauge).
+#   Neither term is a bound, since the steps do not truncate in an orthogonal gauge
+#   (_zipup_mps), so `residual` = ρ + floor is an upper estimate. At the default cutoff
+#   the second term reaches 0.02 (the default rtol) at σ‖x‖/‖b‖ = 2e5/√(n − 1);
+# - the rounding of the product and the sum, _RESIDUAL_EXACT_FLOOR_FACTOR·eps·(|a0|‖x‖ +
+#   |a1|σ‖x‖ + ‖b‖).
+# Where the floor leaves the comparison with `threshold` open and comes from the cutoff, the
+# products are formed again at the cutoff that brings those two terms to a tenth of the
+# threshold (down to 1e-30); if `maxdim` binds there, the first result stands. Where
+# `maxdim` binds in the product (`capped`), its error is not known: residual = floor = Inf,
+# and `estimate` is all there is. method = :skipped (residual NaN) where not even a product
+# of bond dimension 1 fits, or n < 2. A bond of x or b without a link index gets a
+# dimension-1 one (_with_links).
+function _linsolve_residual_product(A::MPO, b::MPS, x::MPS, a0::Number, a1::Number;
+                                    threshold::Real = Inf,
+                                    cutoff::Real = _RESIDUAL_PRODUCT_CUTOFF)
+    n  = length(x)
+    xl = n >= 2 ? _with_links(x) : x
+    bl = n >= 2 ? _with_links(b) : b
+    md = n >= 2 ? _zipup_maxdim(A, xl) : 0
+    md >= 1 || return (; residual = NaN, floor = NaN, method = :skipped, estimate = NaN,
+                         maxdim = md)
+    nb, nx = norm(bl), norm(xl)
+    σA = _opnorm_estimate(A, siteinds(xl))
+    function evaluate(c)
+        # its own variables: the function's ρ, ft, fr, capped must survive a capped retry
+        local Ax, capped, nAx, r, ρ, d, σ, ft, fr
+        Ax, capped = _zipup_mps(A, xl; cutoff = c, maxdim = md)
+        nAx = norm(Ax[n])
+        r   = iszero(a0) ? +(a1 * Ax, -1 * bl; alg = "directsum") :
+                           +(a0 * xl, a1 * Ax, -1 * bl; alg = "directsum")
+        orthogonalize!(r, 1)
+        ρ   = norm(r[1]) / nb
+        r   = nothing
+        d   = +(_zipup_mps(A, xl; cutoff = 100c, maxdim = md).y, -1 * Ax; alg = "directsum")
+        orthogonalize!(d, 1)
+        σ   = nx > 0 ? max(σA, nAx / nx) : σA
+        ft  = abs(a1) * (norm(d[1]) + sqrt(c * (n - 1)) * σ * nx) / nb
+        fr  = _RESIDUAL_EXACT_FLOOR_FACTOR * eps(Float64) *
+              (abs(a0) * nx + abs(a1) * σ * nx + nb) / nb
+        return ρ, ft, fr, capped
+    end
+    ρ, ft, fr, capped = evaluate(cutoff)
+    if !capped && isfinite(threshold) && ft > fr && ρ - ft - fr <= threshold < ρ + ft + fr
+        c1 = clamp(cutoff * (0.1 * threshold / ft)^2, 1e-30, cutoff / 100)
+        e1 = evaluate(c1)
+        e1[4] || ((ρ, ft, fr, capped) = e1)
+    end
+    f = capped ? Inf : ft + fr
+    return (; residual = ρ + f, floor = f, method = :product, estimate = ρ, maxdim = md)
+end
+
+# Writes the bound on the residual contractions: "2^27" where it is a power of 2.
+function _elements_str(G::Real)
+    p = log2(G)
+    return isinteger(p) ? "2^$(Int(p))" : string(round(Int, G))
+end
+
 # One line, once per session and function, when the residual check was skipped; `then`
 # says what the caller does about it.
 function _residual_skipped_info(fname::AbstractString, x::MPS, A::MPO, then::AbstractString)
+    G = _RESIDUAL_MAX_ELEMENTS[]
     @info "$fname: the residual check was skipped: at bond dimensions " *
           "$(maxlinkdim(x)) (solution) and $(maxlinkdim(A)) (operator) its contraction " *
-          "would hold more than 2^27 numbers (2 GiB) at a time. $then" maxlog=1 _id=Symbol(
+          "would hold more than $(_elements_str(G)) numbers " *
+          "($(round(16G / 2^30; sigdigits = 3)) GiB in ComplexF64) at a time. $then" maxlog=1 _id=Symbol(
           fname, :_residual_skipped)
     return nothing
 end

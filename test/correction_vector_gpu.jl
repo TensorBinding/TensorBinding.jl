@@ -67,11 +67,40 @@ using TensorBinding, ITensors, ITensorMPS, LinearAlgebra, Test
         badc = TB.get_correction_vector(H, b, 0.3; eta = 0.05, maxdim = 2, seed_maxdim = 2, rounds = 1)
         @test !bad.converged && bad.rounds == 1
         @test bad.residual ≈ badc.residual rtol = 1e-6
-        # the skipped residual check: NaN and not converged
+        # above the size guard: the residual from zip-up products on the device, and the
+        # expansion round on it (the stall of test/bugfix_cv_stall.jl: h·ΣZ + t·X⊗…⊗X from
+        # x0 = |0…0⟩, the operator at bond 24), also for a probe without link indices (padded
+        # on the device); a bond dimension bound that binds gives Inf, and where nothing fits,
+        # NaN; neither is converged
         old = TB._RESIDUAL_MAX_ELEMENTS[]
         try
+            sq = siteinds("Qubit", 6)
+            os = OpSum()
+            for j in 1:6
+                os += 0.5, "Z", j
+            end
+            os += (0.8, Iterators.flatten(("X", j) for j in 1:6)...)
+            Hq = +(fill(0.125 * MPO(os, sq), 8)...; alg = "directsum")
+            bq = MPS(sq, "0")
+            gq = (5.0 + 0.1im) / ((-1.0 + 0.1im) * (5.0 + 0.1im) - 0.64)
+            TB._RESIDUAL_MAX_ELEMENTS[] = 512.0
+            rq  = get_correction_vector_gpu(Hq, bq, 2.0; eta = 0.1, x0 = bq)
+            rqc = TB.get_correction_vector(Hq, bq, 2.0; eta = 0.1, x0 = bq)
+            @test rq.residual_method === :product && rq.converged && rq.rounds >= 1
+            @test rq.G ≈ rqc.G rtol = 1e-8
+            @test rq.G ≈ gq rtol = 1e-8
+            bn = MPS([state(sq[j], "0") for j in 1:6])
+            rn = get_correction_vector_gpu(Hq, bn, 2.0; eta = 0.1, x0 = bq)
+            @test rn.residual_method === :product && rn.converged
+            @test rn.G ≈ gq rtol = 1e-8
+            xq = +(gq * bq, (0.8 * gq / (5.0 + 0.1im)) * MPS(sq, "1"); alg = "directsum")
+            TB._RESIDUAL_MAX_ELEMENTS[] = 100.0                # md = 1 at χ = 2
+            ri = @test_logs (:warn, r"could not be certified") match_mode = :any get_correction_vector_gpu(
+                     Hq, bq, 2.0; eta = 0.1, x0 = xq, rounds = 0)
+            @test isinf(ri.residual) && !ri.converged
             TB._RESIDUAL_MAX_ELEMENTS[] = 1.0
-            rs = get_correction_vector_gpu(H, b, 0.3; eta = 0.05)
+            rs = @test_logs (:warn, r"could not be evaluated") match_mode = :any get_correction_vector_gpu(
+                     H, b, 0.3; eta = 0.05)
             @test isnan(rs.residual) && !rs.converged
         finally
             TB._RESIDUAL_MAX_ELEMENTS[] = old

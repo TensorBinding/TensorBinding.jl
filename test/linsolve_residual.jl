@@ -84,16 +84,17 @@ using TensorBinding: get_Hamiltonian, add_onsite!, probe_state, get_correction_v
     @test _opnorm_estimate(A20, H20.sites) ≈ 1e4 rtol=1e-3
     @test 1.9 < _opnorm_estimate(H20.mpo, H20.sites) <= 2.0 + 1e-8
 
-    # Above the size bound the check is skipped with one message, never a warning: the
-    # correction vector reports residual NaN and converged = false.
+    # Above the size bound the check is skipped with one message. The correction vector
+    # then takes its residual from a zip-up product (test/bugfix_cv_stall.jl); where not
+    # even that fits, as here, it reports residual NaN and converged = false, with a warning.
     old = _RESIDUAL_MAX_ELEMENTS[]
     try
         _RESIDUAL_MAX_ELEMENTS[] = 10.0
         r = _linsolve_residual(H.mpo, b, x, z, -1.0; threshold=0.02)
         @test r.method === :skipped && isnan(r.residual)
-        cv = @test_logs (:info, r"residual check was skipped") match_mode=:any get_correction_vector(
+        cv = @test_logs (:info, r"residual check was skipped") (:warn, r"could not be evaluated") match_mode=:any get_correction_vector(
                  H, b, 0.3; eta=0.05)
-        @test isnan(cv.residual) && !cv.converged
+        @test isnan(cv.residual) && !cv.converged && cv.residual_method === :skipped
         G = @test_logs (:info, r"residual check was skipped") match_mode=:any get_green_krylov(
                 Hg, 2.3; η=0.1)
         @test G isa MPO

@@ -346,16 +346,21 @@ function _term_cutoff(value, D::Real, fname::AbstractString; keyword::AbstractSt
     return value
 end
 
-# W with a dimension-1 link on every bond that has none (the direct sum needs them).
+# W with a dimension-1 link on every bond that has none (the direct sum needs them). The
+# padding tensor lives where W does: a host tensor on the CPU, one in W's array type for
+# tensors on a device (which does not contract a host tensor).
 function _with_links(W::Union{MPO,MPS})
     n = length(W)
     all(i -> linkind(W, i) !== nothing, 1:(n - 1)) && return W
-    V = copy(W)
+    V  = copy(W)
+    dt = NDTensors.unwrap_array_type(W[1])
+    pad(l) = (dt <: AbstractArray && !(dt <: Array)) ?
+             NDTensors.Adapt.adapt(dt, ITensor(one(eltype(dt)), l)) : ITensor(1.0, l)
     for i in 1:(n - 1)
         linkind(V, i) === nothing || continue
         l = Index(1, "Link,l=$i")
-        V[i] = V[i] * ITensor(1.0, l)
-        V[i + 1] = V[i + 1] * ITensor(1.0, l)
+        V[i] = V[i] * pad(l)
+        V[i + 1] = V[i + 1] * pad(l)
     end
     return V
 end

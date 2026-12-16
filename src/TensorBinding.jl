@@ -203,7 +203,7 @@ export chern_marker_gpu, get_bands_gpu, get_correction_vector_gpu, get_dos_stoch
 #                            → Utils, MPOTools, TBSystem
 # solvers/CorrectionVector.jl correction vectors (ω + iη − H)⁻¹|b⟩ of a probe: site and
 #                              exciton LDOS, refinement of an isolated level
-#                            → Krylov, AuxDOF, Utils, TBSystem
+#                            → Krylov, MPOTools, AuxDOF, Utils, TBSystem
 # solvers/Timeev.jl          TDVP/RK4 step and trajectory kernels, the Krylov
 #                            enlargement of the TDVP basis, propagator MPO,
 #                            density-matrix RK4 and observables
