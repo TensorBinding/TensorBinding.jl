@@ -13,8 +13,8 @@
 # Entry points: get_correction_vector, get_ldos_cv, get_exciton_ldos_cv,
 #   refine_bound_state
 # Depends on: solvers/Krylov.jl (_minres_updater, _linsolve_residual,
-#   _linsolve_residual_product, _zipup_mps, _zipup_maxdim, _residual_skipped_info,
-#   _elements_str, _RESIDUAL_MAX_ELEMENTS, _hermiticity_defect), core/MPOTools.jl
+#   _linsolve_residual_product, _zipup_mps, _zipup_maxdim, _opnorm_estimate,
+#   _residual_skipped_info, _elements_str, _RESIDUAL_MAX_ELEMENTS, _hermiticity_defect), core/MPOTools.jl
 #   (_with_links), core/AuxDOF.jl (probe_state, _aux_projection, _probe_sectors),
 #   core/Utils.jl (mpsexciton, _on_host), core/TBSystem.jl.
 
@@ -26,15 +26,78 @@
 _cv_mpo(H::TBHamiltonian) = H.mpo
 _cv_mpo(H::MPO) = H
 
+# The numbers the density-matrix `apply` of A and x holds at its peak: a left environment
+# of (χ_j·w_j)² numbers at every bond j (χ_j, w_j the bond dimensions of x and A there), all
+# n − 1 of them at a time (ITensorMPS keeps them for its backward pass), and a step: a
+# permuted copy of the environment it starts from, (χ_{j−1}·w_{j−1})², and three tensors of
+# up to d·χ_{j−1}·χ_j·w² numbers (w the larger bond of A at site j, d the largest site
+# dimension). On two random products (w = 28; χ = 128 on 14 qubits, 256 on 16) that is
+# 2.74 and 11.7 GiB in ComplexF64, for measured peaks of 3.06 and 11.5 GiB; the
+# environments alone are about half.
+function _apply_dm_elements(A::MPO, x::MPS)
+    n  = length(x)
+    bd(M, j) = (l = 1 <= j < n ? linkind(M, j) : nothing; l === nothing ? 1.0 : Float64(dim(l)))
+    d  = Float64(maximum(dim, siteinds(x)))
+    env  = sum((bd(x, j) * bd(A, j))^2 for j in 1:n-1; init = 0.0)
+    step = maximum((bd(x, j - 1) * bd(A, j - 1))^2 +
+                   3d * bd(x, j - 1) * bd(x, j) * max(bd(A, j - 1), bd(A, j))^2 for j in 1:n)
+    return env + step
+end
+
+# H·v for the Krylov seed, truncated to `cutoff` and `maxdim`: the density-matrix `apply`
+# where it holds at most 3·_RESIDUAL_MAX_ELEMENTS numbers (_apply_dm_elements; about 6 GiB
+# at the default, the order of the two or three arrays of the residual check at its bound),
+# as up to 0.3.0; beyond, the zip-up product of _zipup_mps at `cutoff`, its bond dimension
+# bounded by _zipup_maxdim only, truncated to `maxdim` in canonical form, with a message once
+# per session. A zip-up that `maxdim` caps only makes a poorer seed (the residual check
+# judges the result), so `capped` is not read. `opnorm` holds the estimate of ‖H‖₂ that the
+# zip-up's step cutoff needs, computed on its first use (NaN until then): a seed estimates
+# it once (_opnorm_estimate is itself a density-matrix product at bond 16, 256·w²·(n − 1)
+# numbers: 0.7 GiB at w = 113 on 16 qubits). `nothing` where not even a zip-up of bond
+# dimension 1 fits. `product` (:auto, :densitymatrix, :zipup) forces a branch, for the tests.
+function _cv_seed_product(Hm::MPO, v::MPS; maxdim::Int, cutoff::Real,
+                          product::Symbol = :auto, opnorm::Base.RefValue{Float64} = Ref(NaN))
+    product in (:auto, :densitymatrix, :zipup) ||
+        throw(ArgumentError("the seed product is :auto, :densitymatrix or :zipup, " *
+                            "got $(repr(product))"))
+    dm, e = product === :densitymatrix, 0.0
+    if product === :auto
+        e  = _apply_dm_elements(Hm, v)
+        dm = e <= 3 * _RESIDUAL_MAX_ELEMENTS[]
+    end
+    dm && return apply(Hm, v; maxdim, cutoff)
+    vl = length(v) >= 2 ? _with_links(v) : v
+    md = _zipup_maxdim(Hm, vl)
+    md >= 1 || return nothing
+    product === :auto &&
+        @info "get_correction_vector: the Krylov seed is built from zip-up products " *
+              "truncated to seed_maxdim: the density-matrix product of H (bond dimension " *
+              "$(maxlinkdim(Hm))) and a vector of bond dimension $(maxlinkdim(v)) would hold " *
+              "$(round(16e / 2^30; sigdigits = 2)) GiB in ComplexF64 (environments and one " *
+              "step), more than 3·$(_elements_str(_RESIDUAL_MAX_ELEMENTS[])) numbers. " *
+              "Shown once per session." maxlog = 1 _id = :cv_seed_zipup
+    isnan(opnorm[]) && (opnorm[] = _opnorm_estimate(Hm, siteinds(vl)))
+    y  = _zipup_mps(Hm, vl; cutoff, maxdim = md, opnorm = opnorm[]).y
+    ITensorMPS.truncate!(y; cutoff, maxdim)
+    return y
+end
+
 # b + Σₖ Hᵏb/‖Hᵏb‖ (k = 1…K), compressed to `maxdim`. From the probe alone, a product
 # state, the two-site sweeps stall on interleaved two-particle registers: a hop flips
 # carry bits two sites apart, outside the tangent space of the probe (residual ~1–30,
-# χ ≈ 7, G wrong). The seed spans those directions.
-function _cv_krylov_seed(Hm::MPO, b::MPS, K::Int; maxdim::Int, cutoff::Real)
+# χ ≈ 7, G wrong). The seed spans those directions. The products are those of
+# _cv_seed_product: up to 0.3.0 always the density-matrix `apply`, whose first product,
+# from a probe of large bond dimension, ran out of memory (χ_b = 162 against χ_H = 113 on a
+# 16×16 pair register: 10.8 GiB of environments). Where not even a zip-up fits, the seed
+# stops at the terms it has (out of reach in practice: χ·χ_H·d above 2^27/3).
+function _cv_krylov_seed(Hm::MPO, b::MPS, K::Int; maxdim::Int, cutoff::Real,
+                         product::Symbol = :auto)
     acc = (1.0 + 0.0im) * b
     v   = b
+    σ   = Ref(NaN)                                    # ‖H‖₂ for the zip-ups, on first use
     for _ in 1:K
-        v  = apply(Hm, v; maxdim, cutoff)
+        v  = _cv_seed_product(Hm, v; maxdim, cutoff, product, opnorm = σ)
+        v === nothing && break
         nv = norm(v)
         nv > 0 || break                               # Hᵏb = 0 (a decoupled site): nothing to add
         v   = v / nv
@@ -193,6 +256,11 @@ until `|ΔG| ≤ gtol·|G|` (at least 2, at most `nsweeps`), from
 - otherwise the Krylov seed `b + Σₖ Hᵏb/‖Hᵏb‖`, `k = 1…seed_krylov`, compressed to
   `seed_maxdim`. From the probe alone, a product state, the two-site sweeps stall on
   two-particle (interleaved) registers and return a wrong `x` that looks converged.
+  Each product `H·v` is the density-matrix `apply` where it holds at most 3·2^27 numbers
+  (about 6 GiB in ComplexF64: its environments, `Σⱼ (χ_v,j·χ_H,j)²` numbers, and one step), and
+  beyond, a zip-up product truncated to `seed_maxdim` in canonical form, with a message once
+  per session (a probe of bond dimension 162 on an operator of bond 113 needed 10.8 GiB of
+  environments in the first).
 
 Then the relative residual `‖(ω + iη − H)x − b‖/‖b‖`. Above `rtol`, up to `rounds`
 residual expansions `x ← x + 0.3‖x‖/‖r‖·r` with 3 sweeps each, keeping the best `x`:

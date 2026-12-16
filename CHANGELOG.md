@@ -33,6 +33,18 @@ bugs without breaking the API.
   Either way `converged = false` and the call warns, at every call (on an `eta_path`, at
   its last point). The result gains `residual_method` (`:inner`, `:exact`, `:product` or
   `:skipped`). The GPU twins run the same code. Test `test/bugfix_cv_stall.jl`.
+- **The cold-start Krylov seed of `get_correction_vector` ran out of memory for a probe of
+  large bond dimension.** Its products `H·v` were density-matrix `apply`s, whose
+  environments hold (χ_v·χ_H)² numbers at every bond, all at a time, and the first one
+  starts from the probe itself: for a one-bond current source on a 16×16 pair register
+  (χ_b = 162, χ_H = 113) that was 10.8 GiB, and the cold starts ran out of a 16 GB job.
+  Where a product would hold more than 3·2^27 numbers (about 6 GiB: its environments and
+  one step), it is now a zip-up, bounded as the residual's products above and truncated to
+  `seed_maxdim` in canonical form, with a message once per session; below, the seed is that
+  of 0.3.0, bit for bit. On an 8×8 version of the register, with the zip-ups forced, the
+  seed has an overlap of 1 − 4e-12 with the density-matrix one and is built 4.8 times
+  faster. The seed also starts `refine_bound_state` and the LDOS scans, and the GPU twins
+  run the same code. Test `test/bugfix_cv_seed.jl`.
 
 ### Changed results
 
@@ -44,6 +56,13 @@ bugs without breaking the API.
   registers, the stall of the test). A vector still unconverged after its rounds
   (`converged = false`) can come out different (by 5e-11 and 12 % in two such cases). No
   golden case moves (none holds a correction vector).
+- **Above 3·2^27 numbers, the Krylov seed of a cold start is built from zip-up products**
+  (the seed entry under *Fixed*). Where 0.3.0 had the memory for the density-matrix
+  products, a correction vector now starts from a slightly different seed, and the sweeps
+  can stop elsewhere within their tolerance: with the products forced on a small exciton
+  register at η = 1e-3, seeds equal to 1 − 3e-14 in overlap ended with `G` 5e-5 apart, both
+  with a residual below `rtol` (8e-5 and 6e-4). Below the bound nothing changes; no golden
+  case moves.
 
 ## [0.3.0] — 2026-12-15
 

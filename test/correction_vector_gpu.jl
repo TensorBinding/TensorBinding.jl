@@ -93,6 +93,21 @@ using TensorBinding, ITensors, ITensorMPS, LinearAlgebra, Test
             rn = get_correction_vector_gpu(Hq, bn, 2.0; eta = 0.1, x0 = bq)
             @test rn.residual_method === :product && rn.converged
             @test rn.G ≈ gq rtol = 1e-8
+            # the Krylov seed of a cold start from zip-up products on the device
+            # (test/bugfix_cv_seed.jl; 27648 numbers in the density-matrix product, above
+            # 3·4096), also from a probe without link indices
+            @test TB._apply_dm_elements(Hq, bq) > 3 * 4096
+            sc = TB._cv_krylov_seed(Hq, bq, 40; maxdim = 64, cutoff = 1e-12)
+            sg = TB._cv_krylov_seed(TB._to_gpu(Hq, ComplexF64), TB._to_gpu(bq, ComplexF64), 40;
+                                    maxdim = 64, cutoff = 1e-12)
+            @test !(TB.NDTensors.unwrap_array_type(sg[1]) <: Array)
+            sh = TB._to_cpu_mps(sg)
+            @test abs(inner(sh, sc)) / (norm(sh) * norm(sc)) ≈ 1 atol = 1e-10
+            for p in (bq, bn)
+                rs0 = get_correction_vector_gpu(Hq, p, 2.0; eta = 0.1, rounds = 0)
+                @test rs0.residual_method === :product && rs0.converged
+                @test rs0.G ≈ gq rtol = 1e-8
+            end
             xq = +(gq * bq, (0.8 * gq / (5.0 + 0.1im)) * MPS(sq, "1"); alg = "directsum")
             TB._RESIDUAL_MAX_ELEMENTS[] = 800.0                # md = 1 at χ = 2
             ri = @test_logs (:warn, r"could not be certified") match_mode = :any get_correction_vector_gpu(
