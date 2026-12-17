@@ -18,7 +18,7 @@
     get_exciton_bands(H_QFT, H, Ncheb, omega_phys_vals; Q_list=nothing, Q_groups=nothing,
                       num_q=nothing, num_avg=1, q_start=nothing, q_end=nothing,
                       kernel=:jackson, lambda=4.0, eta=0.0, m_order=4, maxdim=100,
-                      cutoff=1e-8, verbose=false, printinfo=false,
+                      cutoff=1e-8, product=:densitymatrix, verbose=false, printinfo=false,
                       q_groups=nothing, K_list=nothing, K_groups=nothing, k_groups=nothing,
                       num_k=H.N, k_start=1, k_end=H.N) -> Matrix{Float64}
 
@@ -42,6 +42,9 @@ one output column. `K_list`, `K_groups`, `k_groups`, `num_k`, `k_start`, and
 coarse cells) and in `get_exciton_continuum` differ, e.g. `[1, 4, 7, 10, 13]` and
 `[1, 5, 8, 12, 16]` for `N = 16`, `num_q = 5`: pass `Q_list` to both to compare them
 at the same momenta.
+
+`maxdim` and `cutoff` truncate each MPS recursion step, and `product` (0.3.1: `:densitymatrix`,
+the default, or `:sketch`; see [`KPM_Tn_mps`](@ref)) chooses its product.
 
 **Normalisation:** the package's KPM convention (see [`get_ldos_from_mun`](@ref)): with
 the convolution kernels the result is the spectral density per unit rescaled energy
@@ -69,9 +72,11 @@ function get_exciton_bands(H_QFT::MPO, H::TBHamiltonian, Ncheb::Int, omega_phys_
                            m_order::Int     = 4,
                            maxdim::Int      = 100,
                            cutoff::Real     = 1e-8,
+                           product::Symbol  = :densitymatrix,
                            verbose::Bool    = false,
                            printinfo::Bool  = false)
     _require_binary_position_space(H, "get_exciton_bands")
+    _check_vector_product(product, "get_exciton_bands")
     _ensure_scale!(H)
     _is_exciton_register(H) ||
         error("get_exciton_bands: H is not an exciton Hamiltonian (expected the 2L-site electron-hole register of exciton_hamiltonian).")
@@ -140,7 +145,7 @@ function get_exciton_bands(H_QFT::MPO, H::TBHamiltonian, Ncheb::Int, omega_phys_
             psi0 = mpsexcitonQ(Q, H.sites)
             last_linkdim = _run_kpm_mps!(Ham_n, psi0, Ncheb, W, valid, accum_group;
                                          weight=1.0 / length(group),
-                                         cutoff=cutoff, maxdim=maxdim)
+                                         cutoff=cutoff, maxdim=maxdim, product)
         end
 
         for iomega in 1:Nomega
@@ -160,8 +165,8 @@ end
                           Q_list=nothing, num_q=H.N, q_start=1, q_end=H.N,
                           N_sample=4, k_list=nothing, seed=42, normalize=true,
                           kernel=:jackson, lambda=4.0, eta=0.0, m_order=4,
-                          maxdim=100, cutoff=1e-8, verbose=false,
-                          printinfo=false) -> Matrix{Float64}
+                          maxdim=100, cutoff=1e-8, product=:densitymatrix,
+                          verbose=false, printinfo=false) -> Matrix{Float64}
 
 Stochastic MPS-KPM trace over the electron-hole continuum at fixed total
 momentum. For each selected total momentum `Q`, this estimates
@@ -188,6 +193,9 @@ With `normalize=true` (default), the result estimates the per-relative-momentum
 average `(1/N) * Tr_Q`. With `normalize=false`, it is multiplied by `H.N` and
 estimates the total fixed-`Q` trace `Tr_Q`.
 
+`maxdim` and `cutoff` truncate each MPS recursion step, and `product` (0.3.1: `:densitymatrix`,
+the default, or `:sketch`; see [`KPM_Tn_mps`](@ref)) chooses its product.
+
 **Normalisation:** the package's KPM convention (see [`get_ldos_from_mun`](@ref)): with
 the convolution kernels the result is the spectral density per unit rescaled energy
 `(ω − H.center)/H.scale` times `1/π`, so each state integrates to `1/π`; multiply by
@@ -209,9 +217,11 @@ function get_exciton_continuum(H_QFT::MPO, H::TBHamiltonian, Ncheb::Int, omega_p
                                m_order::Int     = 4,
                                maxdim::Int      = 100,
                                cutoff::Real     = 1e-8,
+                               product::Symbol  = :densitymatrix,
                                verbose::Bool    = false,
                                printinfo::Bool  = false)
     _require_binary_position_space(H, "get_exciton_continuum")
+    _check_vector_product(product, "get_exciton_continuum")
     _ensure_scale!(H)
     _is_exciton_register(H) ||
         error("get_exciton_continuum: H is not an exciton Hamiltonian (expected the 2L-site electron-hole register of exciton_hamiltonian).")
@@ -269,7 +279,7 @@ function get_exciton_continuum(H_QFT::MPO, H::TBHamiltonian, Ncheb::Int, omega_p
             for isample in 1:N_sample
                 psi0 = mpsexcitonQTrace(Q, H.sites; rng=rng)
                 last_linkdim = _run_kpm_mps!(Ham_n, psi0, Ncheb, W, valid, accum_Q;
-                                             weight=weight, cutoff=cutoff, maxdim=maxdim)
+                                             weight=weight, cutoff=cutoff, maxdim=maxdim, product)
                 verbose && (isample % 5 == 0 || isample == N_sample) &&
                     println("  exciton continuum Q=$Q trace probe $isample/$N_sample  maxlinkdim=$last_linkdim")
             end
@@ -280,7 +290,7 @@ function get_exciton_continuum(H_QFT::MPO, H::TBHamiltonian, Ncheb::Int, omega_p
             for (isample, k) in enumerate(ks)
                 psi0 = mpsexcitonKQ(k, Q, H.sites)
                 last_linkdim = _run_kpm_mps!(Ham_n, psi0, Ncheb, W, valid, accum_Q;
-                                             weight=weight, cutoff=cutoff, maxdim=maxdim)
+                                             weight=weight, cutoff=cutoff, maxdim=maxdim, product)
                 verbose && (isample % 15 == 0 || isample == length(ks)) &&
                     println("  exciton continuum Q=$Q basis sample $isample/$(length(ks)) (k=$k)  maxlinkdim=$last_linkdim")
             end

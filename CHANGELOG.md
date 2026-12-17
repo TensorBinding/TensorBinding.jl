@@ -34,6 +34,18 @@ bugs without breaking the API.
   as with `:densitymatrix`; on a Chern insulator of 4096 states McWeeny ran 6–10× faster than
   with `:densitymatrix`, its distance to the exact projector 11–13 % larger. CPU only: refused
   on device tensors. Test `test/sketch_solvers.jl`.
+- **`product = :sketch` for the vector Chebyshev recursions** (opt-in). `KPM_Tn_mps`,
+  `get_ldos_online`, `get_dos_stochastic`, `get_exciton_ldos`, `get_exciton_ldos_spatial`,
+  `get_exciton_ldos_separation`, `get_exciton_bands` and `get_exciton_continuum` take a new
+  keyword `product`: `:densitymatrix`, the default, is the step of 0.3 (density-matrix `apply`
+  and `+`); `:sketch` forms each step `2H̃·φ_k − φ_{k−1}` in one randomized compression,
+  truncated once in the true metric. `get_ldos_spatial` in `:mps` mode and
+  `KPM_Tn(…; mode = :mps)` take it through their `product` (its other values still leave the
+  vector step as it was). On the package's models (Chern, square and honeycomb lattices,
+  exciton registers; bond dimension of H 3–12) a step at χ = 64–128 ran up to 6× faster, and
+  at a saturated χ the error of the spectral function was 1.6–44× lower in 8 of 11 cases and
+  the same in the others; the moments of the ends and of the middle of a 2^20-site chain are
+  exact to 1e-6. CPU only.
 
 ### Fixed
 

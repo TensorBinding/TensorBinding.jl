@@ -124,4 +124,44 @@ end
     end
 end
 
+@testset "product = :sketch: vector recursions" begin
+    @testset "KPM_Tn_mps: the ends and the middle of a 2^20 chain" begin
+        L = 20; N = 2^L; s = 2.2; nmax = 30
+        H = get_Hamiltonian("chain_1d", 1.0; L, layout = :binary, scale = s)
+        Hs = open_chain(64) ./ s
+        for (X, js) in ((1, 1), (N, 1), (N ÷ 2, 32), (N ÷ 2 + 1, 32))
+            ψ = TB.probe_state(H, X)
+            φ, _, _ = KPM_Tn_mps(H, nmax, ψ; product = :sketch)
+            ref = cheb_diag(Hs, js, nmax)
+            @test maximum(abs(real(inner(ψ, φ[n + 1])) - ref[n + 1]) for n in 0:nmax) < 1e-6
+        end
+        @test_throws ArgumentError KPM_Tn_mps(H, 4, TB.probe_state(H, 1); product = :zipup)
+    end
+
+    @testset "the public functions, as with the 0.3 step" begin
+        H = get_Hamiltonian("chain_1d", 1.0; L = 5, layout = :binary, scale = 2.2)
+        ω = range(-2.0, 2.0; length = 7)
+        kw = (; cutoff = 1e-12, maxdim = 64)
+        a = get_ldos_online(H, 20, 3, ω; kw...)
+        @test get_ldos_online(H, 20, 3, ω; kw..., product = :sketch) ≈ a rtol = 1e-8
+        @test_throws ArgumentError get_ldos_online(H, 20, 3, ω; product = :zipup)
+        a = get_ldos_spatial(H, 20, ω; mode = :mps, num_x = 4, kw...)
+        @test get_ldos_spatial(H, 20, ω; mode = :mps, num_x = 4, kw..., product = :sketch) ≈ a rtol = 1e-8
+        @test get_ldos_spatial(H, 20, ω; mode = :mps, num_x = 4, kw..., product = :zipup) == a
+        a = get_dos_stochastic(H, 20, ω; N_sample = 4, kw...)
+        @test get_dos_stochastic(H, 20, ω; N_sample = 4, kw..., product = :sketch) ≈ a rtol = 1e-8
+        Hc = get_Hamiltonian("chain_1d", 1.0; L = 3)
+        Hv = get_Hamiltonian("chain_1d", 0.8; L = 3)
+        He = TB.exciton_hamiltonian(Hc, Hv, x -> -1.5; scale = 5.0)
+        ωe = range(-4.0, 4.0; length = 7)
+        a = TB.get_exciton_ldos(He, 4, ωe; Ncheb = 10, kw...)
+        @test TB.get_exciton_ldos(He, 4, ωe; Ncheb = 10, kw..., product = :sketch) ≈ a rtol = 1e-8
+        @test_throws ArgumentError TB.get_exciton_ldos(He, 4, ωe; product = :zipup)
+        @test_throws ArgumentError TB.get_exciton_bands(He.mpo, He, 10, ωe; product = :zipup)
+        @test_throws ArgumentError TB.get_exciton_continuum(He.mpo, He, 10, ωe; product = :zipup)
+        @test_throws ArgumentError TB.get_exciton_ldos_separation(He, 10, ωe; d_list = [0],
+                                                                  product = :zipup)
+    end
+end
+
 end # module

@@ -25,7 +25,7 @@
 """
     get_ldos_online(H::TBHamiltonian, Ncheb::Int, X::Int, ω_phys_vals;
                     kernel=:jackson, lambda=4.0, maxdim=100, cutoff=1e-8,
-                    verbose=false,
+                    product=:densitymatrix, verbose=false,
                     nambu_proj=false, proj_nambu=nothing, spin_proj=false,
                     proj_s=nothing, layer_proj=false, proj_layer=nothing,
                     sublat_proj=false, proj_sl=nothing)
@@ -45,6 +45,8 @@ Auxiliary DOF sectors are summed by running the recursion once per requested sec
 - `kernel`, `lambda` — KPM kernel (`:jackson`, `:lorentz` with `lambda`, `:fejer`,
   `:dirichlet`).
 - `maxdim`, `cutoff` — truncation of each MPS recursion step.
+- `product` — the product of each step (0.3.1): `:densitymatrix` (default, the 0.3 step) or
+  `:sketch`, one randomized compression per step (see [`KPM_Tn_mps`](@ref)).
 - `verbose` — print the bond dimension every 10 Chebyshev steps and at the last.
 
 **Auxiliary DOF projections** (same interface as `get_bands` and `get_ldos_spatial`):
@@ -80,6 +82,7 @@ function get_ldos_online(H::TBHamiltonian, Ncheb::Int, X::Int, ω_phys_vals;
                           lambda::Real   = 4.0,
                           maxdim::Int    = 100,
                           cutoff::Real   = 1e-8,
+                          product::Symbol = :densitymatrix,
                           verbose::Bool  = false,
                           # Auxiliary DOF projections — same interface as get_bands:
                           nambu_proj::Bool  = false,
@@ -90,6 +93,7 @@ function get_ldos_online(H::TBHamiltonian, Ncheb::Int, X::Int, ω_phys_vals;
                           proj_layer        = nothing,
                           sublat_proj::Bool = false,
                           proj_sl           = nothing)
+    _check_vector_product(product, "get_ldos_online")
     _ensure_scale!(H)
 
     Ham_n = _scaled_hamiltonian(H; cutoff=cutoff)
@@ -105,7 +109,7 @@ function get_ldos_online(H::TBHamiltonian, Ncheb::Int, X::Int, ω_phys_vals;
     # ── MPS-based Chebyshev recursion, summed over requested aux sectors ──────
     for σ in _probe_sectors(aux)
         _run_kpm_mps!(Ham_n, probe_state(H, X, σ), Ncheb, W, valid, accum;
-                      cutoff=cutoff, maxdim=maxdim,
+                      cutoff=cutoff, maxdim=maxdim, product,
                       verbose=verbose, label="get_ldos_online")
     end  # sector loop
 
@@ -219,6 +223,9 @@ sample groups of the plan: `num_x` for the default 1D sweep, `num_x × num_y` fo
   [`KPM_Tn`](@ref)). `:densitymatrix` (default since 0.3) keeps the boundary of a large
   system and reads each diagonal out at the term-sum cutoff of the site space; `:zipup` is
   the 0.2 step, which loses it (the edges of a 2^12 × 2^12 lattice).
+  In `:mps` mode `product = :sketch` (0.3.1) forms each step of the vector recursions in
+  one randomized compression (see [`KPM_Tn_mps`](@ref)); the other values leave the 0.3
+  step there.
 - `verbose` : print progress (every 15 steps in `:mpo` mode, every 15 positions in
   `:mps` mode). Default `false`.
 
@@ -434,7 +441,8 @@ function get_ldos_spatial(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
                     σ_sl = σ === nothing ? 1 : σ[4]   # the sublattice column
                     accum_loc = zeros(Float64, Nω)
                     _run_kpm_mps!(Ham_n, probe_state(H, x, σ), Ncheb, W, valid, accum_loc;
-                                  cutoff=cut, maxdim=maxdim)
+                                  cutoff=cut, maxdim=maxdim,
+                                  product = product === :sketch ? :sketch : :densitymatrix)
 
                     for iω in 1:Nω
                         valid[iω] || continue
