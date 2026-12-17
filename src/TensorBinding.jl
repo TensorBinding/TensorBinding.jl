@@ -108,6 +108,10 @@ export chern_marker_gpu, get_bands_gpu, get_correction_vector_gpu, get_dos_stoch
 #                            adders (_sum_terms, _dsum, _sum_cutoff, _term_cutoff), the MPO × MPO
 #                            products (_mpo_product; _lean_product, the zip-up in slices)
 #                            → Utils, gpu/device*
+# core/Sketch.jl             randomized compression (SRC) of sums of MPO–MPS and MPO–MPO
+#                            products (_sketch_sum, _sketch_mpo_sum, _sketch_apply,
+#                            _sketch_product), deterministic test vectors
+#                            → Utils
 # lattice/automata.jl        exact carry-automaton MPOs of lattice operators (_automaton_mpo:
 #                            per-register carry transducers, direct sum, exact minimisation),
 #                            the row-major digit order, a dense reference
@@ -280,6 +284,7 @@ export chern_marker_gpu, get_bands_gpu, get_correction_vector_gpu, get_dos_stoch
 
 include("core/Utils.jl")
 include("core/MPOTools.jl")
+include("core/Sketch.jl")
 include("lattice/automata.jl")
 include("core/Hamiltonian.jl")
 include("core/Register.jl")

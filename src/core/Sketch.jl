@@ -1,0 +1,405 @@
+# Sketch.jl — randomized compression of sums of MPO–MPS and MPO–MPO products (0.3.1).
+#
+# Contents: successive randomized compression (SRC; Camaño, Epperly and Tropp, Quantum 10,
+# 2022 (2026), arXiv:2504.06475), which forms
+#
+#     y ≈ Σᵢ cᵢ·Wᵢ·xᵢ        (Wᵢ an MPO or the identity, xᵢ an MPS or an MPO)
+#
+# in one pass at bond dimension ~χ_y, without the bond χ_W·χ_x of the exact product, and
+# truncates it in the true metric: _sketch_sum (an MPS), _sketch_mpo_sum (an MPO), and the
+# single products _sketch_apply (W·x) and _sketch_product (A·B, B acting first, as
+# ITensorMPS's apply(A, B)). The test vectors come from a counter-based generator
+# (_sketch_vectors), so a seed gives the same vectors in every Julia version.
+#
+# The three sweeps (Algorithm 1 of the paper; its sums, Sec. 3.6; its oversampling
+# max(1.5χ, χ + 10), Sec. 3.4):
+#   1. left → right: S_j[a, k, l], the contraction of sites 1..j of every term with l random
+#      product states, normalised by one common factor per site;
+#   2. right → left: at site j the samples Y = Σᵢ Mᵢᵀ·S_{j−1,i} of the sum with the basis
+#      already kept on its right; the core is the Q of a QR of Y, and every term's carry is
+#      projected on it. The result is right-orthonormal from site 2;
+#   3. left → right: an SVD sweep to `maxdim` and `cutoff` (relative to ‖y‖², ITensors' rule),
+#      which leaves the orthogonality centre at the last site.
+# Two choices follow the implementation in dmrgpy (2026), whose notes say why: the test
+# vectors are uniform on the sphere of radius √d instead of Gaussian (on a long chain a
+# product of Gaussian vectors has a norm spread over orders of magnitude), and the last SVD
+# sweep brings the sketch down to (maxdim, cutoff) (without it the error of the sketch
+# accumulates in a recursion). The sketch starts at `growth` times the largest bond of the
+# inputs and doubles while a bond the truncation keeps is not covered with its oversampling.
+#
+# Cost per site O(d·w·χ·s·(χ + s + d·w)) for a state of bond χ, an MPO of bond w and a sketch
+# of s ≈ 1.5χ_y vectors: linear in w, where the exact product is quadratic. Dense CPU arrays
+# only (no QN blocks, no device arrays).
+#
+# Main entry points (internal): _sketch_sum, _sketch_mpo_sum, _sketch_apply, _sketch_product.
+#
+# Depends on: Utils (_mpo_ket_sites).
+
+# ============================================================
+# 1. Test vectors
+# ============================================================
+
+# SplitMix64's output function (Steele, Lea and Flood 2014): a bijective mix of 64 bits.
+@inline function _splitmix64(z::UInt64)
+    z += 0x9e3779b97f4a7c15
+    z = (z ⊻ (z >> 30)) * 0xbf58476d1ce4e5b9
+    z = (z ⊻ (z >> 27)) * 0x94d049bb133111eb
+    return z ⊻ (z >> 31)
+end
+
+# A number uniform in (0, 1] from the top 53 bits of a word.
+@inline _sketch_unit(z::UInt64) = Float64((z >> 11) + 1) * 0x1p-53
+
+# The test vectors of site j: a d × m matrix whose column l is a normal vector (Box–Muller on
+# the counter (seed, j, entry)) scaled to the norm √d. Column l does not depend on m, so a
+# larger sketch extends a smaller one. Real for every element type.
+function _sketch_vectors(::Type{T}, d::Int, m::Int, seed::Integer, j::Int) where {T}
+    key = _splitmix64(_splitmix64(seed % UInt64) + UInt64(j))
+    G = Matrix{Float64}(undef, d, m)
+    @inbounds for l in 1:m
+        acc = 0.0
+        for s in 1:d
+            i  = UInt64(2 * ((l - 1) * d + s - 1))
+            u1 = _sketch_unit(_splitmix64(key + i))
+            u2 = _sketch_unit(_splitmix64(key + i + 0x1))
+            g  = sqrt(-2 * log(u1)) * cospi(2 * u2)
+            G[s, l] = g
+            acc += g * g
+        end
+        if acc > 0
+            f = sqrt(d / acc)
+            for s in 1:d
+                G[s, l] *= f
+            end
+        else
+            G[1, l] = sqrt(d)
+        end
+    end
+    return Matrix{T}(G)
+end
+
+# ============================================================
+# 2. Dense arrays of the terms
+# ============================================================
+
+_sketch_link(M, j) = (1 <= j < length(M)) ? linkind(M, j) : nothing
+_sketch_dim(i) = i === nothing ? 1 : dim(i)
+
+function _sketch_check_tensor(t::ITensor, legs, what::AbstractString, j::Int)
+    hasqns(t) && throw(ArgumentError("the sketched products take dense tensors, " *
+                                     "not QN blocks ($what, site $j)"))
+    NDTensors.unwrap_array_type(t) <: Array ||
+        throw(ArgumentError("the sketched products run on the CPU; $what has a device " *
+                            "tensor at site $j"))
+    (length(inds(t)) == length(legs) && hasinds(t, legs...)) ||
+        throw(ArgumentError("$what does not live on the site indices of the first term at " *
+                            "site $j: it has $(inds(t)), expected $(Tuple(legs))"))
+    return nothing
+end
+
+# x[a, s, b] on the site indices s, or on the leg pairs (s[j], t[j]), s fast.
+function _sketch_state_arrays(x, s::AbstractVector{<:Index}, ::Type{T};
+                              t = nothing, what = "a state") where {T}
+    return map(eachindex(s)) do j
+        a, b = _sketch_link(x, j - 1), _sketch_link(x, j)
+        legs = Index[i for i in (t === nothing ? (a, s[j], b) : (a, s[j], t[j], b))
+                     if i !== nothing]
+        _sketch_check_tensor(x[j], legs, what, j)
+        A  = Array{T}(array(x[j], legs...))
+        dS = t === nothing ? dim(s[j]) : dim(s[j]) * dim(t[j])
+        reshape(A, _sketch_dim(a), dS, _sketch_dim(b))
+    end
+end
+
+# w[k, o, m, r] with o the out leg s' and m the in leg s.
+function _sketch_mpo_arrays(W::MPO, s::AbstractVector{<:Index}, ::Type{T}) where {T}
+    length(W) == length(s) ||
+        throw(ArgumentError("the MPO has $(length(W)) sites, the state $(length(s))"))
+    return map(eachindex(s)) do j
+        k, r = _sketch_link(W, j - 1), _sketch_link(W, j)
+        legs = Index[i for i in (k, prime(s[j]), s[j], r) if i !== nothing]
+        _sketch_check_tensor(W[j], legs, "the MPO", j)
+        A = Array{T}(array(W[j], legs...))
+        reshape(A, _sketch_dim(k), dim(s[j]), dim(s[j]), _sketch_dim(r))
+    end
+end
+
+_sketch_eltype(x) = mapreduce(eltype, promote_type, x; init = Bool)
+_sketch_eltype(::Nothing) = Bool
+
+# ============================================================
+# 3. Kernels
+# ============================================================
+
+# One site of the left sketch of a term: S[a, k, l] → S'[b, r, l], with the state tensor
+# x[a, (m, e), b] (m fast, the leg the MPO acts on), the MPO tensor w[k, o, m, r] (or nothing:
+# the identity) and the test vectors Ω[(o, e), l].
+function _sketch_left(S::Array{T,3}, w, x::Array{T,3}, Ω::Matrix{T}) where {T}
+    a, k, L = size(S)
+    _, d, b = size(x)
+    T1 = transpose(reshape(x, a, d * b)) * reshape(S, a, k * L)        # [(m,e), b, (k, l)]
+    if w === nothing
+        T1r = reshape(T1, d, b, L)
+        out = Array{T}(undef, b, 1, L)
+        @inbounds for l in 1:L, bb in 1:b
+            acc = zero(T)
+            for s in 1:d
+                acc += Ω[s, l] * T1r[s, bb, l]
+            end
+            out[bb, 1, l] = acc
+        end
+        return out
+    end
+    K, O, M, R = size(w)
+    E   = d ÷ M
+    T1p = permutedims(reshape(T1, M, E, b, k, L), (1, 2, 4, 3, 5))      # [m,e,k,b,l]
+    W2  = reshape(permutedims(w, (2, 1, 3, 4)), O, K * M * R)            # [o,(k,m,r)]
+    OW  = transpose(reshape(Ω, O, E * L)) * W2                          # [(e,l),(k,m,r)]
+    OWp = permutedims(reshape(OW, E, L, K, M, R), (4, 1, 3, 5, 2))       # [m,e,k,r,l]
+    T1v = reshape(T1p, M * E * K, b, L)
+    OWv = reshape(OWp, M * E * K, R, L)
+    out = Array{T}(undef, b, R, L)
+    for l in 1:L
+        mul!(view(out, :, :, l), transpose(view(T1v, :, :, l)), view(OWv, :, :, l))
+    end
+    return out
+end
+
+# One site of a term with its right carry P[b, r, c]: the matrix M[(a, k), (o, e, c)].
+function _sketch_carry(w, x::Array{T,3}, P::Array{T,3}) where {T}
+    a, d, b = size(x)
+    _, R, c = size(P)
+    w === nothing && return reshape(reshape(x, a * d, b) * reshape(P, b, c), a, d * c)
+    K, O, M, _ = size(w)
+    E   = d ÷ M
+    XP  = reshape(x, a * d, b) * reshape(P, b, R * c)                   # [a,m,e,r,c]
+    XPp = reshape(permutedims(reshape(XP, a, M, E, R, c), (2, 4, 1, 3, 5)), M * R, a * E * c)
+    W2  = reshape(permutedims(w, (3, 4, 1, 2)), M * R, K * O)            # [(m,r),(k,o)]
+    KO  = transpose(W2) * XPp                                           # [k,o,a,e,c]
+    return reshape(permutedims(reshape(KO, K, O, a, E, c), (3, 1, 2, 4, 5)), a * K, O * E * c)
+end
+
+# ITensors' rule (NDTensors.truncate!, relative cutoff, mindim 1): keep at most maxdim, then
+# drop the smallest values while the discarded weight stays at most cutoff·Σs².
+function _sketch_keep(S::AbstractVector, maxdim::Int, cutoff::Real)
+    p   = abs2.(S)
+    tot = sum(p)
+    tot == 0 && return 1
+    keep = min(length(S), maxdim)
+    disc = sum(@view(p[(keep + 1):end]); init = zero(eltype(p)))
+    while keep > 1 && disc + p[keep] <= cutoff * tot
+        disc += p[keep]
+        keep -= 1
+    end
+    return keep
+end
+
+function _sketch_svd(M::AbstractMatrix)
+    try
+        return svd(M)
+    catch e
+        e isa LinearAlgebra.LAPACKException || rethrow()
+        return svd(M; alg = LinearAlgebra.QRIteration())
+    end
+end
+
+_sketch_size(m::Integer) = max(ceil(Int, 1.5 * m), m + 10)
+
+# The exact rank bound of every bond of the sum: the site spaces on either side and the sum
+# of the terms' bonds.
+function _sketch_rank_bounds(terms, dout::Vector{Int})
+    n = length(dout)
+    out = Int[]
+    for j in 1:(n - 1)
+        lft = min(prod(Float64, dout[1:j]), 2.0^40)
+        rgt = min(prod(Float64, dout[(j + 1):n]), 2.0^40)
+        bnd = sum(size(t[3][j], 3) * (t[2] === nothing ? 1 : size(t[2][j], 4)) for t in terms)
+        push!(out, Int(min(lft, rgt, bnd)))
+    end
+    return out
+end
+
+# One pass at sketch size `sz` (`number[j]` vectors at bond j). Returns the cores y[α, (o,e), c]
+# and whether a kept bond was not covered by its oversampling.
+function _sketch_pass(terms, sz::Int, number::Vector{Int}, rank::Vector{Int}, maxdim::Int,
+                      cutoff::Real, dout::Vector{Int}, seed::Integer, ::Type{T}) where {T}
+    n  = length(dout)
+    nt = length(terms)
+    # 1. sketches of the left blocks: sk[j + 1] for sites 1..j
+    sk = Vector{Vector{Array{T,3}}}(undef, n)
+    sk[1] = [ones(T, 1, 1, sz) for _ in 1:nt]
+    for j in 1:(n - 1)
+        Ω   = _sketch_vectors(T, dout[j], sz, seed, j)
+        new = [_sketch_left(sk[j][i], terms[i][2] === nothing ? nothing : terms[i][2][j],
+                            terms[i][3][j], Ω) for i in 1:nt]
+        tot = sum(sum(abs2, s) for s in new)
+        f   = (tot > 0 && isfinite(tot)) ? inv(sqrt(tot)) : one(tot)
+        foreach(s -> (s .*= f), new)
+        sk[j + 1] = new
+    end
+    # 2. the range, right to left
+    cores   = Vector{Array{T,3}}(undef, n)
+    carries = [fill(T(terms[i][1]), 1, 1, 1) for i in 1:nt]
+    for j in n:-1:1
+        mats = [_sketch_carry(terms[i][2] === nothing ? nothing : terms[i][2][j],
+                              terms[i][3][j], carries[i]) for i in 1:nt]
+        c = size(carries[1], 3)
+        if j == 1
+            cores[1] = reshape(sum(mats), 1, dout[1], c)
+            break
+        end
+        num = number[j - 1]
+        Y   = sum(transpose(mats[i]) * reshape(view(sk[j][i], :, :, 1:num), :, num) for i in 1:nt)
+        Q   = Matrix(qr(Y).Q)
+        q   = size(Q, 2)
+        cores[j] = reshape(Matrix(transpose(Q)), q, dout[j], c)
+        Qc = conj(Q)
+        for i in 1:nt
+            kdim = terms[i][2] === nothing ? 1 : size(terms[i][2][j], 1)
+            carries[i] = reshape(mats[i] * Qc, size(mats[i], 1) ÷ kdim, kdim, q)
+        end
+    end
+    # 3. truncation, left to right from the centre at site 1
+    short = false
+    C = ones(T, 1, 1)
+    for j in 1:(n - 1)
+        α, D, c = size(cores[j])
+        F    = _sketch_svd(reshape(C * reshape(cores[j], α, D * c), size(C, 1) * D, c))
+        keep = _sketch_keep(F.S, maxdim, cutoff)
+        number[j] < rank[j] && _sketch_size(keep) > number[j] && (short = true)
+        cores[j] = reshape(F.U[:, 1:keep], size(C, 1), D, keep)
+        C = Diagonal(F.S[1:keep]) * F.Vt[1:keep, :]
+    end
+    α, D, c = size(cores[n])
+    cores[n] = reshape(C * reshape(cores[n], α, D * c), size(C, 1), D, c)
+    return cores, short
+end
+
+# The passes: from a sketch of `guess` (oversampled), doubled while short, up to the full size
+# that `maxdim` or the rank bounds allow.
+function _sketch_compress(terms, dout::Vector{Int}, ::Type{T}; maxdim, cutoff, seed, guess,
+                          info) where {T}
+    rank = _sketch_rank_bounds(terms, dout)
+    top  = maximum(rank; init = 1)
+    md   = maxdim === nothing ? typemax(Int) : Int(maxdim)
+    full = min(top, _sketch_size(min(top, md)))
+    sz   = max(1, min(full, _sketch_size(min(top, guess))))
+    passes = 0
+    while true
+        passes += 1
+        number = Int[min(sz, r) for r in rank]
+        cores, short = _sketch_pass(terms, sz, number, rank, md, cutoff, dout, seed, T)
+        if !short || sz >= full
+            info === nothing || (info[] = (; sketch = sz, passes))
+            return cores
+        end
+        sz = min(full, 2 * sz)
+    end
+end
+
+# ============================================================
+# 4. Entry points
+# ============================================================
+
+function _sketch_args(terms, maxdim, cutoff, ::Type{X}) where {X}
+    isempty(terms) && throw(ArgumentError("the sketched sum needs at least one term"))
+    for t in terms
+        length(t) == 3 || throw(ArgumentError("a term is (c, W, x), got $(length(t)) entries"))
+        t[3] isa X || throw(ArgumentError("the sketched sum takes $X terms, got $(typeof(t[3]))"))
+        t[2] === nothing || t[2] isa MPO ||
+            throw(ArgumentError("an operator of the sum is an MPO or nothing, got $(typeof(t[2]))"))
+    end
+    maxdim === nothing || maxdim >= 1 ||
+        throw(ArgumentError("maxdim must be at least 1, got $maxdim"))
+    isfinite(cutoff) || throw(ArgumentError("the cutoff must be finite, got $cutoff"))
+    return nothing
+end
+
+function _sketch_type(terms)
+    T = mapreduce(t -> promote_type(typeof(t[1]), _sketch_eltype(t[2]), _sketch_eltype(t[3])),
+                  promote_type, terms; init = Bool)
+    return float(T)
+end
+
+function _sketch_guess(terms, guess, growth)
+    guess === nothing || return Int(guess)
+    χ = maximum(t -> length(t[3]) > 1 ? maxlinkdim(t[3]) : 1, terms)
+    return max(1, ceil(Int, growth * χ))
+end
+
+function _sketch_links(cores)
+    return [Index(size(cores[j], 3), "Link,l=$j") for j in 1:(length(cores) - 1)]
+end
+
+#     _sketch_sum(terms; cutoff, maxdim = nothing, seed = 0, growth = 2, guess = nothing,
+#                 info = nothing) -> MPS
+#
+# `Σᵢ cᵢ·Wᵢ·xᵢ` for `terms` `(cᵢ, Wᵢ, xᵢ)`, `Wᵢ` an MPO (in legs the site indices of `xᵢ`, out
+# legs their primes; the result is unprimed, as `apply`'s) or `nothing` (the identity), by
+# successive randomized compression, truncated to `maxdim` and `cutoff` (relative to ‖y‖², as
+# ITensors). Every `xᵢ` lives on the site indices of the first; the result does too, with its
+# orthogonality centre at the last site. `seed` fixes the test vectors (the same vectors for
+# the same seed, in every Julia version); `guess` (default `growth` times the largest bond of
+# the `xᵢ`) is the bond dimension the first sketch is sized for. `info`, a `Ref`, receives
+# `(; sketch, passes)`, the final sketch size and the number of passes.
+function _sketch_sum(terms; cutoff::Real, maxdim = nothing, seed::Integer = 0,
+                     growth::Real = 2.0, guess = nothing, info = nothing)
+    terms = collect(terms)
+    _sketch_args(terms, maxdim, cutoff, MPS)
+    s = siteinds(terms[1][3])
+    T = _sketch_type(terms)
+    arrs = map(terms) do (c, W, x)
+        length(x) == length(s) ||
+            throw(ArgumentError("the states have $(length(s)) and $(length(x)) sites"))
+        (T(c), W === nothing ? nothing : _sketch_mpo_arrays(W, s, T),
+         _sketch_state_arrays(x, s, T))
+    end
+    cores = _sketch_compress(arrs, dim.(s), T; maxdim, cutoff, seed,
+                             guess = _sketch_guess(terms, guess, growth), info)
+    n = length(cores)
+    links = _sketch_links(cores)
+    y = MPS(map(1:n) do j
+        legs = Index[i for i in (j > 1 ? links[j - 1] : nothing, s[j],
+                                 j < n ? links[j] : nothing) if i !== nothing]
+        ITensor(reshape(cores[j], Tuple(dim.(legs))), legs...)
+    end)
+    ITensorMPS.set_ortho_lims!(y, n:n)
+    return y
+end
+
+#     _sketch_mpo_sum(terms; cutoff, maxdim = nothing, seed = 0, growth = 2, guess = nothing,
+#                     info = nothing) -> MPO
+#
+# `Σᵢ cᵢ·Aᵢ·Bᵢ` for `terms` `(cᵢ, Aᵢ, Bᵢ)`, `Aᵢ` an MPO or `nothing` (the identity) and `Bᵢ` an
+# MPO, `Bᵢ` acting first (`apply(A, B)`), by successive randomized compression of the `Bᵢ` read
+# as states of their leg pairs (s', s). Every `Aᵢ` and `Bᵢ` lives on the site indices of the
+# first `Bᵢ`, and the result does too. Keywords as `_sketch_sum`; the cutoff is relative to the
+# squared Frobenius norm of the sum.
+function _sketch_mpo_sum(terms; cutoff::Real, maxdim = nothing, seed::Integer = 0,
+                         growth::Real = 2.0, guess = nothing, info = nothing)
+    terms = collect(terms)
+    _sketch_args(terms, maxdim, cutoff, MPO)
+    s = _mpo_ket_sites(terms[1][3])
+    T = _sketch_type(terms)
+    arrs = map(terms) do (c, A, B)
+        length(B) == length(s) ||
+            throw(ArgumentError("the MPOs have $(length(s)) and $(length(B)) sites"))
+        (T(c), A === nothing ? nothing : _sketch_mpo_arrays(A, s, T),
+         _sketch_state_arrays(B, prime.(s), T; t = s, what = "an MPO of the sum"))
+    end
+    cores = _sketch_compress(arrs, dim.(s) .^ 2, T; maxdim, cutoff, seed,
+                             guess = _sketch_guess(terms, guess, growth), info)
+    n = length(cores)
+    links = _sketch_links(cores)
+    P = MPO(map(1:n) do j
+        legs = Index[i for i in (j > 1 ? links[j - 1] : nothing, prime(s[j]), s[j],
+                                 j < n ? links[j] : nothing) if i !== nothing]
+        ITensor(reshape(cores[j], Tuple(dim.(legs))), legs...)
+    end)
+    ITensorMPS.set_ortho_lims!(P, n:n)
+    return P
+end
+
+# W·x and A·B (B acting first) alone.
+_sketch_apply(W::MPO, x::MPS; kwargs...) = _sketch_sum(((1, W, x),); kwargs...)
+_sketch_product(A::MPO, B::MPO; kwargs...) = _sketch_mpo_sum(((1, A, B),); kwargs...)

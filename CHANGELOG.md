@@ -7,6 +7,23 @@ bugs without breaking the API.
 
 ## [Unreleased]
 
+### Added
+
+- **Randomized compression of sums of products** (internal; no solver calls it yet).
+  `_sketch_sum` forms Σᵢ cᵢ·Wᵢ·xᵢ (`Wᵢ` an MPO or the identity, `xᵢ` states) and
+  `_sketch_mpo_sum` Σᵢ cᵢ·Aᵢ·Bᵢ (MPOs, `Bᵢ` acting first), with `_sketch_apply` and
+  `_sketch_product` for one term, by successive randomized compression (Camaño, Epperly and
+  Tropp, arXiv:2504.06475): a random sketch of about 1.5 times the bond dimension of the
+  result, then one SVD sweep to `maxdim` and `cutoff`, relative to the norm of the result as
+  in ITensors. It never forms the bond χ_W·χ_x of the exact product, its cost is linear in
+  the bond dimension of the MPO, and it truncates in the true metric, which the zip-up does
+  not. The test vectors come from a counter-based generator of the package, so a seed gives
+  the same vectors in every Julia version, and the same call the same bits. Where nothing
+  is cut the result is exact to 1e-12; at a cutoff it keeps the bonds of the SVD truncation
+  of the exact product, with the same error; at a `maxdim` below the rank, on random
+  operators, its error is within 1.2 times that truncation's. Dense tensors on the CPU only.
+  Test `test/sketch_products.jl`.
+
 ### Fixed
 
 - **`get_correction_vector` could return a stalled vector with no warning.** Where the
