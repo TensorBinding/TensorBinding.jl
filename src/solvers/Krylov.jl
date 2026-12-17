@@ -487,10 +487,13 @@ end
 #   floor anyway.
 # An upper estimate, not a bound, and only where the sketch sees every bond it does not cover:
 # deeper than its product test vectors see (_sketch_visible_bits, `blind`), a product component
-# of r (a basis state: what a stalled carry hop leaves) can drop out of the bases whatever its
-# weight, and ρ reads low with a small floor (a residual of 1.0 read 6e-9 on 80 qubits, the
+# of r that is not a basis state (the phase vectors see those, and so what a stalled carry hop
+# leaves, at any depth) can drop out of the bases even far above the flat part of r, and ρ
+# reads low with a small floor (|+⟩ on 100 qubits at weight 0.03 read 6e-11; real test
+# vectors, which missed basis states too, read a residual of 1.0 as 6e-9 on 80 qubits, the
 # Fable review of 17 Dec 2026). There a residual that would be certified goes to the zip-up
-# estimate instead (_linsolve_residual_product, method :product), which keeps such components;
+# estimate instead
+# (_linsolve_residual_product, method :product), which keeps such components;
 # one above `threshold` is not certified either way and stays, possibly low. The test vectors
 # are those of `_RESIDUAL_SKETCH_SEED`, not those of the round residuals. Without a finite
 # `threshold` the cutoff is relative,

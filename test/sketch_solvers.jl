@@ -274,45 +274,57 @@ end
 end
 
 # Deeper than the test vectors see (the Fable review of 17 Dec 2026): r = −β·b plus a flat tail
-# of rank χ(w + 1) and weight 8c (c the per-bond cutoff of the check), on 100 qubits. The
-# product component b, what a stalled hop leaves, drops out of the sketch whatever its weight
-# (the raw sketch read 3e-11 for 0.03 and certified it); the check sees that the sketch is
-# blind there and lets the zip-up estimate decide.
+# of rank χ(w + 1) and weight 8c (c the per-bond cutoff of the check), on 100 qubits. With real
+# test vectors a basis state b, what a stalled hop leaves, dropped out of the sketch (it read
+# 3e-11 for 0.03 and certified it); the phase vectors keep it, and a component they do not see,
+# |+⟩ on every site, sends the check to the zip-up estimate.
 @testset "product = :sketch: a residual deeper than the test vectors see" begin
+    # r = x + A·x − b = −β·b + ε(ξ + A·ξ) on 100 qubits (A·b = 0): a product component of weight
+    # β behind a flat bulk at the level of truncation noise. The phase vectors keep a basis
+    # state at any depth; |+⟩ on every site drops out of the raw sketch, the bond is flagged
+    # `blind`, and the check goes to the zip-up estimate.
     n, χ, w, β, thr = 100, 4, 16, 0.03, 0.02
-    rng = Random.Xoshiro(204)
-    s = siteinds("Qubit", n)
-    b = MPS(s, "0")
-    ξ = random_mps(rng, s; linkdims = χ)
-    l = [Index(w, "Link,l=$j") for j in 1:(n - 1)]
-    A = MPO(map(1:n) do j                       # Σ of w product rotations, Proj1 on site n
-        legs = Index[i for i in (j > 1 ? l[j - 1] : nothing, prime(s[j]), s[j],
-                                 j < n ? l[j] : nothing) if i !== nothing]
-        arr = zeros(j > 1 ? w : 1, 2, 2, j < n ? w : 1)
-        for k in 1:w
-            θ = 2π * rand(rng)
-            U = [cos(θ) -sin(θ); sin(θ) cos(θ)]
-            j == n && (U = U * [0.0 0.0; 0.0 1.0])
-            arr[j > 1 ? k : 1, :, :, j < n ? k : 1] .= U
+    for (state, v) in (("0", [1.0, 0.0]), ("+", [1.0, 1.0] / sqrt(2)))
+        rng = Random.Xoshiro(204)
+        s = siteinds("Qubit", n)
+        b = MPS(s, state)
+        ξ = random_mps(rng, s; linkdims = χ)
+        l = [Index(w, "Link,l=$j") for j in 1:(n - 1)]
+        A = MPO(map(1:n) do j                   # Σ of w product rotations, I − v·v' on site n
+            legs = Index[i for i in (j > 1 ? l[j - 1] : nothing, prime(s[j]), s[j],
+                                     j < n ? l[j] : nothing) if i !== nothing]
+            arr = zeros(j > 1 ? w : 1, 2, 2, j < n ? w : 1)
+            for k in 1:w
+                θ = 2π * rand(rng)
+                U = [cos(θ) -sin(θ); sin(θ) cos(θ)]
+                j == n && (U = U * (I - v * v'))
+                arr[j > 1 ? k : 1, :, :, j < n ? k : 1] .= U
+            end
+            ITensor(reshape(arr, dim.(legs)...), legs...)
+        end)
+        c   = (0.01 * thr)^2 / (n - 1)
+        nt2 = 1 + real(inner(A, ξ, A, ξ)) + 2real(inner(ξ', A, ξ))
+        ε   = sqrt(8c / nt2)
+        x   = +((1 - β) * b, ε * ξ; alg = "directsum")
+        tr  = sqrt(β^2 + ε^2 * nt2 - 2β * ε * real(inner(b, ξ) + inner(b', A, ξ)))
+        info = Ref{Any}()
+        r = TB._sketch_sum(((1.0, nothing, x), (1.0, A, x), (-1, nothing, b)); cutoff = c,
+                           maxdim = TB._sketch_maxdim(A, x), info, absolute = true,
+                           seed = TB._RESIDUAL_SKETCH_SEED)
+        @test info[].blind
+        pr = TB._linsolve_residual_sketch(A, b, x, 1.0, 1.0; threshold = thr)
+        @test pr.residual >= tr
+        @test pr.residual > thr
+        if state == "0"
+            @test norm(r[n]) ≈ tr rtol = 1e-4          # kept by the phase vectors
+            @test pr.method === :sketch
+            @test pr.residual ≈ tr rtol = 0.05
+        else
+            @test norm(r[n]) < 1e-6                     # the raw sketch misses −β·b
+            @test pr.method === :product
+            @test pr.residual ≈ tr rtol = 1e-3
         end
-        ITensor(reshape(arr, dim.(legs)...), legs...)
-    end)
-    c   = (0.01 * thr)^2 / (n - 1)
-    nt2 = 1 + real(inner(A, ξ, A, ξ)) + 2real(inner(ξ', A, ξ))
-    ε   = sqrt(8c / nt2)
-    x   = +((1 - β) * b, ε * ξ; alg = "directsum")
-    tr  = sqrt(β^2 + ε^2 * nt2 - 2β * ε * real(inner(b, ξ) + inner(b', A, ξ)))
-    info = Ref{Any}()
-    r = TB._sketch_sum(((1.0, nothing, x), (1.0, A, x), (-1, nothing, b)); cutoff = c,
-                       maxdim = TB._sketch_maxdim(A, x), info, absolute = true,
-                       seed = TB._RESIDUAL_SKETCH_SEED)
-    @test info[].blind
-    @test norm(r[n]) < 1e-6                     # the raw sketch misses −β·b
-    pr = TB._linsolve_residual_sketch(A, b, x, 1.0, 1.0; threshold = thr)
-    @test pr.method === :product
-    @test pr.residual >= tr
-    @test pr.residual ≈ tr rtol = 1e-3
-    @test pr.residual > thr
+    end
 end
 
 @testset "product = :sketch: haydock_cf and the TDVP expansion" begin

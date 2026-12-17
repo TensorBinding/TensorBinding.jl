@@ -21,11 +21,14 @@
 #   3. left → right: an SVD sweep to `maxdim` and `cutoff` (relative to ‖y‖², ITensors' rule),
 #      which leaves the orthogonality centre at the last site.
 # Two choices follow the implementation in dmrgpy (2026), whose notes say why: the test
-# vectors are uniform on the sphere of radius √d instead of Gaussian (on a long chain a
-# product of Gaussian vectors has a norm spread over orders of magnitude), and the last SVD
-# sweep brings the sketch down to (maxdim, cutoff) (without it the error of the sketch
-# accumulates in a recursion). The sketch starts at `growth` times the largest bond of the
-# inputs and doubles while a bond the truncation keeps is not covered with its oversampling.
+# vectors have the norm √d instead of a Gaussian one (on a long chain a product of Gaussian
+# vectors has a norm spread over orders of magnitude), and the last SVD sweep brings the
+# sketch down to (maxdim, cutoff) (without it the error of the sketch accumulates in a
+# recursion). A third is ours: the vectors are complex, every fourth a phase vector, so that a
+# product component deep in the register is not lost (_sketch_vectors, _sketch_visible_bits);
+# a real sum takes their real and imaginary parts as two real vectors. The sketch starts at
+# `growth` times the largest bond of the inputs and doubles while a bond the truncation keeps
+# is not covered with its oversampling.
 #
 # Cost per site O(d·w·χ·s·(χ + s + d·w)) for a state of bond χ, an MPO of bond w and a sketch
 # of s ≈ 1.5χ_y vectors: linear in w, where the exact product is quadratic. Dense CPU arrays
@@ -50,32 +53,44 @@ end
 # A number uniform in (0, 1] from the top 53 bits of a word.
 @inline _sketch_unit(z::UInt64) = Float64((z >> 11) + 1) * 0x1p-53
 
-# The test vectors of site j: a d × m matrix whose column l is a normal vector (Box–Muller on
-# the counter (seed, j, entry)) scaled to the norm √d. Column l does not depend on m, so a
-# larger sketch extends a smaller one. Real for every element type.
+# The test vectors of site j: a d × m complex matrix of norm-√d columns from a counter-based
+# generator (SplitMix64 on (seed, j, entry), Box–Muller), column l independent of m, so a larger
+# sketch extends a smaller one. Every fourth column, the first included, is a phase vector
+# (entries e^{iθ}); the others are complex normal vectors scaled to the norm √d. Both have
+# E[ωω†] = I. A product component φ of the sketched sum enters a column with the weight
+# Π_k |<ω_k|φ_k>|², of mean 1 per site and a spread that grows with the depth: complex vectors
+# halve the loss per qubit of real ones (E log = −0.31 against −0.69, the same for every φ), and
+# phase vectors give a basis state (a probe, a carry, a matrix unit of an MPO) the weight 1
+# exactly, at any depth: enough for up to about s/4 basis states at a bond (s/4 phase vectors
+# of s), and with more the sketch widened in every test (the Fable review of 17 Dec 2026). A
+# real sum takes the real and imaginary parts of these columns as two
+# real test vectors (_sketch_left), so its result stays real.
 function _sketch_vectors(::Type{T}, d::Int, m::Int, seed::Integer, j::Int) where {T}
     key = _splitmix64(_splitmix64(seed % UInt64) + UInt64(j))
-    G = Matrix{Float64}(undef, d, m)
+    G = Matrix{ComplexF64}(undef, d, m)
     @inbounds for l in 1:m
+        phase = mod(l - 1, 4) == 0
         acc = 0.0
         for s in 1:d
             i  = UInt64(2 * ((l - 1) * d + s - 1))
             u1 = _sketch_unit(_splitmix64(key + i))
             u2 = _sketch_unit(_splitmix64(key + i + 0x1))
-            g  = sqrt(-2 * log(u1)) * cospi(2 * u2)
-            G[s, l] = g
-            acc += g * g
+            ρ  = phase ? 1.0 : sqrt(-2 * log(u1))
+            G[s, l] = complex(ρ * cospi(2 * u2), ρ * sinpi(2 * u2))
+            acc += ρ * ρ
         end
-        if acc > 0
-            f = sqrt(d / acc)
-            for s in 1:d
-                G[s, l] *= f
+        if !phase
+            if acc > 0
+                f = sqrt(d / acc)
+                for s in 1:d
+                    G[s, l] *= f
+                end
+            else
+                G[1, l] = sqrt(d)
             end
-        else
-            G[1, l] = sqrt(d)
         end
     end
-    return Matrix{T}(G)
+    return Matrix{Complex{real(T)}}(G)
 end
 
 # ============================================================
@@ -185,6 +200,52 @@ function _sketch_left(S::Array{T,3}, w, x::Array{T,3}, Ω::Matrix{T}) where {T}
     return out
 end
 
+# A real term and complex test vectors Ω[(o, e), l]: S[a, k, c] holds the real and imaginary
+# parts of the complex sketch of vector l in the columns c = 2l − 1 and 2l, so the samples of
+# the range finder stay real (the two parts of a complex Khatri–Rao vector). The contraction
+# with the state costs what 2L real columns cost; the one with the MPO, twice that.
+function _sketch_left(S::Array{T,3}, w, x::Array{T,3}, Ω::Matrix{Complex{T}}) where {T<:Real}
+    a, k, C = size(S)
+    L = C ÷ 2
+    _, d, b = size(x)
+    T1 = transpose(reshape(x, a, d * b)) * reshape(S, a, k * C)        # [(m,e), b, (k, c)]
+    if w === nothing
+        T1r = reshape(T1, d, b, 2, L)                                   # k = 1
+        out = Array{T}(undef, b, 1, C)
+        @inbounds for l in 1:L, bb in 1:b
+            re, im = zero(T), zero(T)
+            for s in 1:d
+                ωr, ωi = reim(Ω[s, l])
+                p, q = T1r[s, bb, 1, l], T1r[s, bb, 2, l]
+                re += ωr * p - ωi * q
+                im += ωr * q + ωi * p
+            end
+            out[bb, 1, 2l - 1] = re
+            out[bb, 1, 2l]     = im
+        end
+        return out
+    end
+    K, O, M, R = size(w)
+    E   = d ÷ M
+    T1p = permutedims(reshape(T1, M, E, b, k, C), (1, 2, 4, 3, 5))      # [m,e,k,b,c]
+    W2  = reshape(permutedims(w, (2, 1, 3, 4)), O, K * M * R)            # [o,(k,m,r)]
+    OW  = transpose(reshape(Ω, O, E * L)) * W2                          # [(e,l),(k,m,r)]
+    OWp = permutedims(reshape(OW, E, L, K, M, R), (4, 1, 3, 5, 2))       # [m,e,k,r,l]
+    T1v = reshape(T1p, M * E * K, b, C)
+    OWr = reshape(real.(OWp), M * E * K, R, L)
+    OWi = reshape(imag.(OWp), M * E * K, R, L)
+    out = Array{T}(undef, b, R, C)
+    for l in 1:L
+        p, q   = view(T1v, :, :, 2l - 1), view(T1v, :, :, 2l)
+        re, im = view(out, :, :, 2l - 1), view(out, :, :, 2l)
+        mul!(re, transpose(p), view(OWr, :, :, l))
+        mul!(re, transpose(q), view(OWi, :, :, l), -1, 1)
+        mul!(im, transpose(p), view(OWi, :, :, l))
+        mul!(im, transpose(q), view(OWr, :, :, l), 1, 1)
+    end
+    return out
+end
+
 # One site of a term with its right carry P[b, r, c]: the matrix M[(a, k), (o, e, c)].
 function _sketch_carry(w, x::Array{T,3}, P::Array{T,3}) where {T}
     a, d, b = size(x)
@@ -251,11 +312,14 @@ function _sketch_pass(terms, sz::Int, number::Vector{Int}, rank::Vector{Int}, ma
                       absolute::Bool = false) where {T}
     n  = length(dout)
     nt = length(terms)
-    # 1. sketches of the left blocks: sk[j + 1] for sites 1..j
+    # 1. sketches of the left blocks: sk[j + 1] for sites 1..j. A real sum carries ⌈sz/2⌉
+    #    complex vectors as their real and imaginary parts (columns 2l − 1, 2l).
+    nv = T <: Real ? cld(sz, 2) : sz
     sk = Vector{Vector{Array{T,3}}}(undef, n)
-    sk[1] = [ones(T, 1, 1, sz) for _ in 1:nt]
+    sk[1] = [T <: Real ? reshape(repeat(T[1, 0], nv), 1, 1, 2nv) : ones(T, 1, 1, sz)
+             for _ in 1:nt]
     for j in 1:(n - 1)
-        Ω   = _sketch_vectors(T, dout[j], sz, seed, j)
+        Ω   = _sketch_vectors(T, dout[j], nv, seed, j)
         new = [_sketch_left(sk[j][i], terms[i][2] === nothing ? nothing : terms[i][2][j],
                             terms[i][3][j], Ω) for i in 1:nt]
         tot = sum(sum(abs2, s) for s in new)
@@ -305,18 +369,24 @@ function _sketch_pass(terms, sz::Int, number::Vector{Int}, rank::Vector{Int}, ma
     return cores, short, dropped, capped
 end
 
-# The depth, in qubits to the left of a bond, that s product test vectors see a product
-# component at. Such a component (a left Schmidt vector that is a product: a basis state, a
-# probe, a carry) enters test vector l with the weight Π_k d·|ω_kl[1]|², one factor per site,
-# of mean 1 and median about 2^-1 per qubit (real Gaussian vectors). The range finder is scale
-# invariant, so it keeps the component while the bond's spectrum has fewer directions than the
-# sketch; behind a flat spectrum of more directions (the truncation noise of a converged
-# residual) it keeps it only if the largest of its s weights is not small, and that falls off
-# exponentially with the depth: the largest weight over s = 27 / 300 / 1200 vectors was 12 / 110
-# / 110 at 20 qubits, 1e-3 / 580 / 580 at 30, 4e-7 / 1.5 / 130 at 40 and 5e-13 / 1.3e-5 / 1.5e-2
-# at 70 (the Fable review of 17 Dec 2026). 4·log2(s) stays below the depth where it falls
-# under 1 (19 / 33 / 41 qubits). An MPO's site counts its two legs (d² states).
-_sketch_visible_bits(s::Integer) = 4 * log2(max(s, 2))
+# The depth, in qubits to the left of a bond, that s test vectors see a product component at.
+# Such a component (a left Schmidt vector that is a product state) enters vector l with the
+# weight Π_k |<ω_kl|φ_k>|², one factor per site, of mean 1 and a spread that grows with the
+# depth (_sketch_vectors). The range finder is scale invariant, so it keeps the component while
+# the bond's spectrum has fewer directions than the sketch; behind a flat spectrum of more
+# directions (the truncation noise of a converged residual) it keeps it only if the largest of
+# its s weights is not small (what it loses goes as 1/(1 + SNR·Σw), Σw its summed weights and
+# SNR its weight over the flat part's), and that falls off exponentially with the depth.
+# Simulated (17 Dec 2026), the 10th percentile of the largest weight of |+> (the worst case:
+# plane waves follow it; random products, Bell pairs and the vectorised identity are seen
+# deeper) stays above 0.1 to 23 / 31 / 41 / 51 / 63 / 84 qubits at s = 16 / 32 / 64 / 128 /
+# 300 / 1000 for a complex sum, and to 17 / 25 / 34 / 44 / 55 / 74 for a real one (half as many
+# complex vectors); real vectors of norm √d reach 10 / 10 / 20 / 20 / 30 / 40 by a coarser
+# count. The rule stays 6–12 qubits below (the residual's fixed seed draws low: at s = 128 its
+# largest weight is at the 1st–2nd percentile). Basis states, which the phase vectors see with
+# weight 1, have no such limit (_sketch_vectors). An MPO's site counts its two legs (d² states).
+_sketch_visible_bits(s::Integer, complex::Bool) =
+    max(0.0, 10 * log2(max(s, 1)) - (complex ? 25 : 35))
 
 # The passes: from a sketch of `guess` (oversampled), doubled while short, up to the full size
 # that `maxdim` or the rank bounds allow. A pass ends short only below the full size: there
@@ -340,7 +410,8 @@ function _sketch_compress(terms, dout::Vector{Int}, ::Type{T}; maxdim, cutoff, s
                 tails = sum((number[j] >= rank[j] ? 0.0 : max(1.0, rank[j] / number[j])
                              for j in eachindex(rank)); init = 0.0)
                 bits  = cumsum(log2.(Float64.(dout)))
-                blind = any(number[j] < rank[j] && bits[j] > _sketch_visible_bits(number[j])
+                blind = any(number[j] < rank[j] &&
+                            bits[j] > _sketch_visible_bits(number[j], T <: Complex)
                             for j in eachindex(rank))
                 info[] = (; sketch = sz, passes, dropped, capped, tails, blind)
             end
@@ -393,8 +464,8 @@ end
 # ITensors; with `absolute = true` the discarded weight Σs² of each bond is at most `cutoff`).
 # Every `xᵢ` lives on the site indices of the first; the result does too, with its
 # orthogonality centre at the last site. `seed` fixes the test vectors (the same vectors for
-# the same seed, to rounding, in every Julia version: they come from Base's `log` and
-# `cospi`); `guess` (default `growth` times the largest bond of the `xᵢ`) is the bond
+# the same seed, to rounding, in every Julia version: they come from Base's `log`, `cospi` and
+# `sinpi`); `guess` (default `growth` times the largest bond of the `xᵢ`) is the bond
 # dimension the first sketch is sized for. `info`, a `Ref`, receives
 # `(; sketch, passes, dropped, capped, tails, blind)`: the final sketch size, the number of
 # passes, the weight the truncation dropped (Σ s² over the bonds, absolute), whether `maxdim`
@@ -403,7 +474,7 @@ end
 # is about the weight the cutoff drops at each such bond, and up to Rⱼ/sⱼ times that on a flat
 # spectrum, whose many small values a narrow sketch sees too little of to widen), and `blind`:
 # whether such a bond is deeper than the test vectors see (_sketch_visible_bits), where a
-# product component can be missed whatever its weight, and `tails` says nothing.
+# product component can be missed even far above the flat part, and `tails` says nothing.
 function _sketch_sum(terms; cutoff::Real, maxdim = nothing, seed::Integer = 0,
                      growth::Real = 2.0, guess = nothing, info = nothing,
                      absolute::Bool = false)

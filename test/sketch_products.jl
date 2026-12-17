@@ -24,15 +24,33 @@ using TensorBinding: _sketch_sum, _sketch_mpo_sum, _sketch_apply, _sketch_produc
 
     @testset "test vectors" begin
         G = _sketch_vectors(Float64, 4, 7, 0, 3)
+        @test eltype(G) == ComplexF64                                  # complex for real sums too
         @test all(c -> norm(c) ≈ 2, eachcol(G))
+        @test all(abs.(G[:, [1, 5]]) .≈ 1)                             # every 4th: phase vectors
+        @test !any(c -> all(abs.(c) .≈ 1), eachcol(G[:, [2, 3, 4, 6, 7]]))
         @test _sketch_vectors(Float64, 4, 12, 0, 3)[:, 1:7] == G      # nested
         @test _sketch_vectors(Float64, 4, 7, 1, 3) != G                # seeded
         @test _sketch_vectors(Float64, 4, 7, 0, 4) != G                # per site
         @test _sketch_vectors(ComplexF64, 4, 7, 0, 3) == G
+        @test eltype(_sketch_vectors(Float32, 4, 7, 0, 3)) == ComplexF32
         # the generator is the package's own, not Julia's RNG: pinned values
         @test _sketch_vectors(Float64, 2, 3, 0, 1) ≈
-              [-1.413308818967371 0.19907436043679197 0.19537625786674087; -0.050578475946345555 -1.4001319220047383 -1.400652747065449] rtol = 1e-13
+              [-0.4691862691251514-0.8830992270772413im 0.1381420267451494-0.9245882628466524im 0.16074545672844076+0.16744439847225606im;
+               -0.05896604679108816-0.9982599888435032im -0.9715819806826794+0.42671041640165525im -1.1523844708835942-0.7862145399493495im] rtol = 1e-13
         @test _sketch_size(10) == 20 && _sketch_size(40) == 60
+
+        # a real term carries the real and imaginary parts of the complex sketch (columns
+        # 2l − 1, 2l): the same numbers as the complex method on the complexified arrays
+        Ω  = _sketch_vectors(Float64, 2, 4, 0, 1)
+        x  = randn(3, 2, 5)
+        for w in (nothing, randn(2, 2, 2, 3))
+            S  = randn(3, w === nothing ? 1 : 2, 8)
+            Sc = complex.(S[:, :, 1:2:end], S[:, :, 2:2:end])
+            y  = TensorBinding._sketch_left(S, w, x, Ω)
+            yc = TensorBinding._sketch_left(Sc, w === nothing ? nothing : complex(w), complex(x), Ω)
+            @test y[:, :, 1:2:end] ≈ real(yc) rtol = 1e-13
+            @test y[:, :, 2:2:end] ≈ imag(yc) rtol = 1e-13
+        end
     end
 
     @testset "exact where nothing is cut ($T)" for T in (Float64, ComplexF64)

@@ -355,12 +355,14 @@ a path from a larger η converges, provided its first step converges.
   bonds, Rⱼ the rank bound of `r` and sⱼ the sketch, 0 where it covers the bond: a few
   hundredths of `rtol`, up to about 0.1·rtol on wide operators), the weight the truncation
   dropped and the rounding of the terms; where the bound binds, `residual = Inf`, as for the
-  products. The sketch's test vectors are products of random vectors on the sites, which see
-  a component of `r` that is itself a product state (the hop image of a stalled sweep, a
-  basis state) with a weight that falls off about as 2^-j with j qubits to the left of a
-  bond: on a register deeper than they see (about 4·log2(s) qubits at a bond the sketch does
-  not cover, 33 at s = 300), such a component can drop out whatever its weight. There a
-  residual that would pass `rtol` is evaluated by the zip-up estimate instead
+  products. The sketch's test vectors are products of random vectors on the sites. They see
+  a basis-state component of `r` (a probe, the hop image of a stalled sweep) at any depth, up
+  to about s/4 of them at a bond (s the sketch size), but another component that is itself a
+  product state with a weight that falls off with the number of qubits to the left of a bond:
+  on a register deeper than they see (about 10·log2(s) − 25 qubits at a bond the sketch does
+  not cover: 57 at s = 300; 10 fewer for a real `r`), such a component can drop out even far
+  above the rest of `r`. There a residual
+  that would pass `rtol` is evaluated by the zip-up estimate instead
   (`residual_method = :product`), and one above `rtol` may read low. The seed and the rounds
   are sketched in the same way and can miss the same components: on long registers, prefer
   `:auto`. Below the size bound the check is the same. CPU only.

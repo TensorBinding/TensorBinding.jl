@@ -22,11 +22,15 @@ bugs without breaking the API.
   Where nothing is cut the result is exact to 1e-12; at a cutoff it keeps the bonds of the
   SVD truncation of the exact product, with the same error; at a `maxdim` below the rank, on
   random operators, its error is within 1.2 times that truncation's. The test vectors are
-  products of random vectors on the sites, which see a component that is itself a product
-  state (a basis state, a carry) with a weight that falls off about as 2^-j with j qubits to
-  the left of a bond: where a bond's spectrum has more directions than the sketch, such a
-  component can be lost on registers deeper than about 4·log2(s) qubits (s the sketch size),
-  whatever its weight. Dense tensors on the CPU only, Diag tensors included.
+  products of complex random vectors on the sites, every fourth a phase vector (a real sum
+  takes their real and imaginary parts, so its result stays real). They see a basis state (a
+  probe, a carry, a matrix unit of an operator) with weight 1 at any depth (up to about s/4
+  of them at a bond, s the sketch size), and another component that is itself a product state
+  with a weight that falls off with the number of qubits to the left of a bond: where a bond's
+  spectrum has more directions than the sketch, such a component can be lost on registers
+  deeper than about 10·log2(s) − 25 qubits (10 fewer for a real sum), even far above the rest
+  of the sum. Real product test vectors lose such components, basis states included, from 10
+  to 40 qubits at s = 16 to 1000. Dense tensors on the CPU only, Diag tensors included.
   Test `test/sketch_products.jl`.
 - **`product = :sketch` for the operator recursions and the purifications** (opt-in; the
   defaults do not change). The KPM operator recursions (`KPM_Tn`, `get_dos_trace`,
@@ -63,15 +67,15 @@ bugs without breaking the API.
   the bonds it does not cover exactly, the weight it dropped and the rounding of the terms:
   an upper estimate, not a bound. Where its bond dimension bound binds, `residual = Inf`, as
   for the products. On registers deeper than its test vectors see (above), the sketch can
-  miss the hop image a stalled sweep leaves and read a residual of 1.0 as 1e-3 (found on 60
-  to 110 qubits): there a residual that would pass `rtol` is evaluated by the zip-up estimate
+  miss a product-state component of r and read the residual low (|+⟩ on 100 qubits, weight
+  0.03, read as 6e-11): there a residual that would pass `rtol` is evaluated by the zip-up estimate
   instead (`residual_method = :product`). The seed and the rounds can miss the same
   components there; on long registers `:auto` is the safer choice. `get_ldos_cv`, `get_exciton_ldos_cv` and `refine_bound_state` pass it on.
-  On the 2D exciton register (2^24 states, MPO bond 12), the seed took 3.5 s, against 6.1 s
-  (density matrix) and 19.7 s (zip-up), with an overlap of 1 − 7e-14. The round residual of a
-  vector of bond 64 (residual 3.05) was 5–6× faster and had an error of 0.73 / 0.27 of ‖r‖ at
-  `maxdim` 64 / 128, against 0.98 / 0.66. Its residual estimate, 3.0546 (exact 3.0546), took
-  6.9 s against 12.6 s for the zip-up estimate. CPU only. Test `test/sketch_solvers.jl`.
+  On the 2D exciton register (2^24 states, MPO bond 12), the seed took 4.3 s, against 7.4 s
+  (density matrix) and 23.2 s (zip-up), with an overlap of 1 − 7e-14. The round residual of a
+  vector of bond 64 (residual 2.92) was 5–7× faster and had an error of 0.72 / 0.27 of ‖r‖ at
+  `maxdim` 64 / 128, against 0.98 / 0.67. Its residual estimate, 2.9239 (exact 2.9238), took
+  6.8 s against 13.3 s for the zip-up estimate. CPU only. Test `test/sketch_solvers.jl`.
 - **`product = :sketch` for `haydock_cf` and the Krylov basis expansion of TDVP** (opt-in).
   `haydock_cf` takes `product`: `:zipup`, the default, is the step of 0.3 (`apply`, then two
   truncated sums); `:sketch` takes aₙ = Tr[Φₙ† H Φₙ] from an exact contraction and forms
