@@ -9,7 +9,7 @@
 # truncates it in the true metric: _sketch_sum (an MPS), _sketch_mpo_sum (an MPO), and the
 # single products _sketch_apply (W·x) and _sketch_product (A·B, B acting first, as
 # ITensorMPS's apply(A, B)). The test vectors come from a counter-based generator
-# (_sketch_vectors), so a seed gives the same vectors in every Julia version.
+# (_sketch_vectors), so a seed gives the same vectors, to rounding, in every Julia version.
 #
 # The three sweeps (Algorithm 1 of the paper; its sums, Sec. 3.6; its oversampling
 # max(1.5χ, χ + 10), Sec. 3.4):
@@ -88,7 +88,7 @@ _sketch_dim(i) = i === nothing ? 1 : dim(i)
 function _sketch_check_tensor(t::ITensor, legs, what::AbstractString, j::Int)
     hasqns(t) && throw(ArgumentError("the sketched products take dense tensors, " *
                                      "not QN blocks ($what, site $j)"))
-    NDTensors.unwrap_array_type(t) <: Array ||
+    _sketch_on_device(t) &&
         throw(ArgumentError("the sketched products run on the CPU; $what has a device " *
                             "tensor at site $j"))
     (length(inds(t)) == length(legs) && hasinds(t, legs...)) ||
@@ -105,7 +105,7 @@ function _sketch_state_arrays(x, s::AbstractVector{<:Index}, ::Type{T};
         legs = Index[i for i in (t === nothing ? (a, s[j], b) : (a, s[j], t[j], b))
                      if i !== nothing]
         _sketch_check_tensor(x[j], legs, what, j)
-        A  = Array{T}(array(x[j], legs...))
+        A  = Array{T}(array(dense(x[j]), legs...))
         dS = t === nothing ? dim(s[j]) : dim(s[j]) * dim(t[j])
         reshape(A, _sketch_dim(a), dS, _sketch_dim(b))
     end
@@ -119,9 +119,17 @@ function _sketch_mpo_arrays(W::MPO, s::AbstractVector{<:Index}, ::Type{T}) where
         k, r = _sketch_link(W, j - 1), _sketch_link(W, j)
         legs = Index[i for i in (k, prime(s[j]), s[j], r) if i !== nothing]
         _sketch_check_tensor(W[j], legs, "the MPO", j)
-        A = Array{T}(array(W[j], legs...))
+        A = Array{T}(array(dense(W[j]), legs...))
         reshape(A, _sketch_dim(k), dim(s[j]), dim(s[j]), _sketch_dim(r))
     end
+end
+
+# Whether a tensor lives on a device: its storage wraps an array type other than Array. A
+# delta or Diag tensor on the CPU unwraps to its element type, not to an array, and is on the
+# host (`interleave_mpo` writes such tensors; they were refused as device tensors before).
+function _sketch_on_device(t::ITensor)
+    dt = NDTensors.unwrap_array_type(t)
+    return dt <: AbstractArray && !(dt <: Array)
 end
 
 # The solvers' `product = :sketch` on device tensors: refused before any work, with the
@@ -129,7 +137,7 @@ end
 function _check_sketch_host(Ws...)
     for W in Ws
         W === nothing && continue
-        NDTensors.unwrap_array_type(W[1]) <: Array ||
+        !_sketch_on_device(W[1]) ||
             throw(ArgumentError("product = :sketch runs on the CPU only; these tensors are on " *
                                 "a device (on the GPU, pass another product)"))
     end
@@ -297,8 +305,23 @@ function _sketch_pass(terms, sz::Int, number::Vector{Int}, rank::Vector{Int}, ma
     return cores, short, dropped, capped
 end
 
+# The depth, in qubits to the left of a bond, that s product test vectors see a product
+# component at. Such a component (a left Schmidt vector that is a product: a basis state, a
+# probe, a carry) enters test vector l with the weight Π_k d·|ω_kl[1]|², one factor per site,
+# of mean 1 and median about 2^-1 per qubit (real Gaussian vectors). The range finder is scale
+# invariant, so it keeps the component while the bond's spectrum has fewer directions than the
+# sketch; behind a flat spectrum of more directions (the truncation noise of a converged
+# residual) it keeps it only if the largest of its s weights is not small, and that falls off
+# exponentially with the depth: the largest weight over s = 27 / 300 / 1200 vectors was 12 / 110
+# / 110 at 20 qubits, 1e-3 / 580 / 580 at 30, 4e-7 / 1.5 / 130 at 40 and 5e-13 / 1.3e-5 / 1.5e-2
+# at 70 (the Fable review of 17 Dec 2026). 4·log2(s) stays below the depth where it falls
+# under 1 (19 / 33 / 41 qubits). An MPO's site counts its two legs (d² states).
+_sketch_visible_bits(s::Integer) = 4 * log2(max(s, 2))
+
 # The passes: from a sketch of `guess` (oversampled), doubled while short, up to the full size
-# that `maxdim` or the rank bounds allow.
+# that `maxdim` or the rank bounds allow. A pass ends short only below the full size: there
+# every bond the sketch does not cover has `full` vectors, at least the oversampling of what
+# `maxdim` lets it keep.
 function _sketch_compress(terms, dout::Vector{Int}, ::Type{T}; maxdim, cutoff, seed, guess,
                           info, absolute::Bool = false) where {T}
     rank = _sketch_rank_bounds(terms, dout)
@@ -313,10 +336,14 @@ function _sketch_compress(terms, dout::Vector{Int}, ::Type{T}; maxdim, cutoff, s
         cores, short, dropped, capped = _sketch_pass(terms, sz, number, rank, md, cutoff, dout,
                                                      seed, T, absolute)
         if !short || sz >= full
-            tails = sum((number[j] >= rank[j] ? 0.0 : max(1.0, rank[j] / number[j])
-                         for j in eachindex(rank)); init = 0.0)
-            info === nothing ||
-                (info[] = (; sketch = sz, passes, dropped, capped = capped || short, tails))
+            if info !== nothing
+                tails = sum((number[j] >= rank[j] ? 0.0 : max(1.0, rank[j] / number[j])
+                             for j in eachindex(rank)); init = 0.0)
+                bits  = cumsum(log2.(Float64.(dout)))
+                blind = any(number[j] < rank[j] && bits[j] > _sketch_visible_bits(number[j])
+                            for j in eachindex(rank))
+                info[] = (; sketch = sz, passes, dropped, capped, tails, blind)
+            end
             return cores
         end
         sz = min(full, 2 * sz)
@@ -366,15 +393,17 @@ end
 # ITensors; with `absolute = true` the discarded weight Σs² of each bond is at most `cutoff`).
 # Every `xᵢ` lives on the site indices of the first; the result does too, with its
 # orthogonality centre at the last site. `seed` fixes the test vectors (the same vectors for
-# the same seed, in every Julia version); `guess` (default `growth` times the largest bond of
-# the `xᵢ`) is the bond dimension the first sketch is sized for. `info`, a `Ref`, receives
-# `(; sketch, passes, dropped, capped, tails)`: the final sketch size, the number of passes,
-# the weight the truncation dropped (Σ s² over the bonds, absolute), whether `maxdim` bound
-# the result (a bond the cutoff alone would have kept larger, or a sketch that could not
-# cover the kept rank at its largest size), and `tails` = Σⱼ max(1, Rⱼ/sⱼ) over the bonds
-# whose sketch sⱼ is below their rank bound Rⱼ: what the sketch can miss is about the weight
-# the cutoff drops at each such bond, and up to Rⱼ/sⱼ times that on a flat spectrum, whose
-# many small values a narrow sketch sees too little of to widen.
+# the same seed, to rounding, in every Julia version: they come from Base's `log` and
+# `cospi`); `guess` (default `growth` times the largest bond of the `xᵢ`) is the bond
+# dimension the first sketch is sized for. `info`, a `Ref`, receives
+# `(; sketch, passes, dropped, capped, tails, blind)`: the final sketch size, the number of
+# passes, the weight the truncation dropped (Σ s² over the bonds, absolute), whether `maxdim`
+# bound the result (a bond the cutoff alone would have kept larger), `tails` = Σⱼ max(1, Rⱼ/sⱼ)
+# over the bonds whose sketch sⱼ is below their rank bound Rⱼ (what the sketch can miss there
+# is about the weight the cutoff drops at each such bond, and up to Rⱼ/sⱼ times that on a flat
+# spectrum, whose many small values a narrow sketch sees too little of to widen), and `blind`:
+# whether such a bond is deeper than the test vectors see (_sketch_visible_bits), where a
+# product component can be missed whatever its weight, and `tails` says nothing.
 function _sketch_sum(terms; cutoff::Real, maxdim = nothing, seed::Integer = 0,
                      growth::Real = 2.0, guess = nothing, info = nothing,
                      absolute::Bool = false)

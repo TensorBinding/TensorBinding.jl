@@ -485,10 +485,20 @@ end
 #   (σ = _opnorm_estimate), as for the products. A cancellation of the terms below their
 #   rounding also blurs the bases the sketch finds; that happens only where r is at this
 #   floor anyway.
-# An upper estimate, not a bound. Without a finite `threshold` the cutoff is relative,
+# An upper estimate, not a bound, and only where the sketch sees every bond it does not cover:
+# deeper than its product test vectors see (_sketch_visible_bits, `blind`), a product component
+# of r (a basis state: what a stalled carry hop leaves) can drop out of the bases whatever its
+# weight, and ρ reads low with a small floor (a residual of 1.0 read 6e-9 on 80 qubits, the
+# Fable review of 17 Dec 2026). There a residual that would be certified goes to the zip-up
+# estimate instead (_linsolve_residual_product, method :product), which keeps such components;
+# one above `threshold` is not certified either way and stays, possibly low. The test vectors
+# are those of `_RESIDUAL_SKETCH_SEED`, not those of the round residuals. Without a finite
+# `threshold` the cutoff is relative,
 # `_RESIDUAL_PRODUCT_CUTOFF` of ‖r‖², and the first term is √(3c·tails)·ρ. Where `maxdim`
 # binds (the cutoff alone would keep more), residual = floor = Inf and `estimate` is all there
 # is; method = :skipped (NaN) where not even md = 1 fits, or n < 2.
+const _RESIDUAL_SKETCH_SEED = 7919
+
 function _linsolve_residual_sketch(A::MPO, b::MPS, x::MPS, a0::Number, a1::Number;
                                    threshold::Real = Inf)
     n  = length(x)
@@ -502,12 +512,14 @@ function _linsolve_residual_sketch(A::MPO, b::MPS, x::MPS, a0::Number, a1::Numbe
     absolute = isfinite(threshold)
     c    = absolute ? (0.01 * threshold * nb)^2 / (n - 1) : _RESIDUAL_PRODUCT_CUTOFF
     info = Ref{Any}()
-    r  = _sketch_sum(terms; cutoff = c, maxdim = md, info, absolute)
+    r  = _sketch_sum(terms; cutoff = c, maxdim = md, info, absolute, seed = _RESIDUAL_SKETCH_SEED)
     ρ  = norm(r[n]) / nb
     ft = sqrt(3 * c * info[].tails) * (absolute ? 1 / nb : ρ) + sqrt(info[].dropped) / nb
     fr = _RESIDUAL_EXACT_FLOOR_FACTOR * eps(Float64) *
          (abs(a0) * nx + abs(a1) * σA * nx + nb) / nb
     f  = info[].capped ? Inf : ft + fr
+    info[].blind && ρ + f <= threshold &&
+        return _linsolve_residual_product(A, b, x, a0, a1; threshold)
     return (; residual = ρ + f, floor = f, method = :sketch, estimate = ρ, maxdim = md)
 end
 

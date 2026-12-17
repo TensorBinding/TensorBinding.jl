@@ -18,10 +18,15 @@ bugs without breaking the API.
   in ITensors. It never forms the bond χ_W·χ_x of the exact product, its cost is linear in
   the bond dimension of the MPO, and it truncates in the true metric, which the zip-up does
   not. The test vectors come from a counter-based generator of the package, so a seed gives
-  the same vectors in every Julia version, and the same call the same bits. Where nothing
-  is cut the result is exact to 1e-12; at a cutoff it keeps the bonds of the SVD truncation
-  of the exact product, with the same error; at a `maxdim` below the rank, on random
-  operators, its error is within 1.2 times that truncation's. Dense tensors on the CPU only.
+  the same vectors, to rounding, in every Julia version, and the same call the same bits.
+  Where nothing is cut the result is exact to 1e-12; at a cutoff it keeps the bonds of the
+  SVD truncation of the exact product, with the same error; at a `maxdim` below the rank, on
+  random operators, its error is within 1.2 times that truncation's. The test vectors are
+  products of random vectors on the sites, which see a component that is itself a product
+  state (a basis state, a carry) with a weight that falls off about as 2^-j with j qubits to
+  the left of a bond: where a bond's spectrum has more directions than the sketch, such a
+  component can be lost on registers deeper than about 4·log2(s) qubits (s the sketch size),
+  whatever its weight. Dense tensors on the CPU only, Diag tensors included.
   Test `test/sketch_products.jl`.
 - **`product = :sketch` for the operator recursions and the purifications** (opt-in; the
   defaults do not change). The KPM operator recursions (`KPM_Tn`, `get_dos_trace`,
@@ -44,7 +49,7 @@ bugs without breaking the API.
   vector step as it was). On the package's models (Chern, square and honeycomb lattices,
   exciton registers; bond dimension of H 3–12) a step at χ = 64–128 ran up to 6× faster, and
   at a saturated χ the error of the spectral function was 1.6–44× lower in 8 of 11 cases and
-  the same in the others; the moments of the ends and of the middle of a 2^20-site chain are
+  within 7 % in the others; the moments of the ends and of the middle of a 2^20-site chain are
   exact to 1e-6. CPU only.
 - **`product = :sketch` for the correction vectors** (opt-in). `get_correction_vector` takes
   `product`: `:auto`, the default, is the behaviour of 0.3; `:sketch` forms the products and
@@ -57,7 +62,11 @@ bugs without breaking the API.
   orthogonal projection of `r`, so it can only read low; its floor adds what it can miss on
   the bonds it does not cover exactly, the weight it dropped and the rounding of the terms:
   an upper estimate, not a bound. Where its bond dimension bound binds, `residual = Inf`, as
-  for the products. `get_ldos_cv`, `get_exciton_ldos_cv` and `refine_bound_state` pass it on.
+  for the products. On registers deeper than its test vectors see (above), the sketch can
+  miss the hop image a stalled sweep leaves and read a residual of 1.0 as 1e-3 (found on 60
+  to 110 qubits): there a residual that would pass `rtol` is evaluated by the zip-up estimate
+  instead (`residual_method = :product`). The seed and the rounds can miss the same
+  components there; on long registers `:auto` is the safer choice. `get_ldos_cv`, `get_exciton_ldos_cv` and `refine_bound_state` pass it on.
   On the 2D exciton register (2^24 states, MPO bond 12), the seed took 3.5 s, against 6.1 s
   (density matrix) and 19.7 s (zip-up), with an overlap of 1 − 7e-14. The round residual of a
   vector of bond 64 (residual 3.05) was 5–6× faster and had an error of 0.73 / 0.27 of ‖r‖ at

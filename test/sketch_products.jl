@@ -134,4 +134,17 @@ using TensorBinding: _sketch_sum, _sketch_mpo_sum, _sketch_apply, _sketch_produc
         @test_throws ArgumentError _sketch_sum([(1.0, W, W)]; cutoff = 0.0)
         @test_throws ArgumentError _sketch_mpo_sum([(1.0, W, x)]; cutoff = 0.0)
     end
+
+    # delta (Diag) tensors on the CPU, as interleave_mpo writes them: on the host, not on a
+    # device (they were refused as device tensors)
+    @testset "Diag storage" begin
+        s  = siteinds("Qubit", 5)
+        Iδ = MPO([delta(s[j]', s[j]) for j in 1:5])
+        W  = randmpo(Float64, s, 3)
+        @test TensorBinding._check_sketch_host(Iδ) === nothing
+        @test rel(densem(_sketch_product(W, Iδ; cutoff = 0.0), s), densem(W, s)) < 1e-12
+        @test rel(densem(_sketch_product(Iδ, W; cutoff = 0.0), s), densem(W, s)) < 1e-12
+        x  = random_mps(s; linkdims = 3)
+        @test rel(densev(_sketch_apply(Iδ, x; cutoff = 0.0), s), densev(x, s)) < 1e-12
+    end
 end

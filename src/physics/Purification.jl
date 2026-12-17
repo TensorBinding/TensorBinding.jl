@@ -419,7 +419,7 @@ function _mcweeny_iterate(ρ::MPO; maxiters::Int, maxdim::Int, cutoff::Real, tol
     reason = "maxiters = $maxiters reached"
     for iter in 1:(maxiters + 1)
         if true_metric
-            ρ2  = _mpo_product(ρ, ρ; alg = product, cutoff, maxdim)
+            ρ2  = _mpo_product(ρ, ρ; alg = product, cutoff, maxdim, seed = 2iter)
             err, res = _idempotency_distances(ρ, ρ2)
         else
             ρ2  = _mpo_sq(ρ; maxdim, cutoff, trunc, product)
@@ -445,7 +445,7 @@ function _mcweeny_iterate(ρ::MPO; maxiters::Int, maxdim::Int, cutoff::Real, tol
             T = eltype(ρ[1])
             ρ_inte = _dsum(T(3) * ρ, T(-2) * ρ2)
             ITensorMPS.truncate!(ρ_inte; cutoff, maxdim = 2maxdim)
-            ρ = _mpo_product(ρ, ρ_inte; alg = product, cutoff, maxdim)
+            ρ = _mpo_product(ρ, ρ_inte; alg = product, cutoff, maxdim, seed = 2iter + 1)
         else
             ρ_inte = +(3.0 * ρ , -2.0 * ρ2; cutoff)
             ρ  = _zipup_apply(ρ, ρ_inte; maxdim, cutoff, product)
@@ -550,7 +550,7 @@ function _sp2_iterate(ρ::MPO, Nel::Real; maxiters::Int, maxdim::Int, cutoff::Re
     best, best_err = ρ, Inf
     for iter in 1:maxiters
         if true_metric
-            ρ2  = _mpo_product(ρ, ρ; alg = product, cutoff, maxdim)
+            ρ2  = _mpo_product(ρ, ρ; alg = product, cutoff, maxdim, seed = iter)
             err = first(_idempotency_distances(ρ, ρ2))
         else
             ρ2  = _mpo_sq(ρ; maxdim, cutoff, trunc, product)

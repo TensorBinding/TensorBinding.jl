@@ -59,11 +59,12 @@ end
 # `:sketch` (0.3.1, the opt-in of get_correction_vector) is one randomized compression of H·v
 # at (`cutoff`, `maxdim`) in the true metric (_sketch_apply), with no environments.
 function _cv_seed_product(Hm::MPO, v::MPS; maxdim::Int, cutoff::Real,
-                          product::Symbol = :auto, opnorm::Base.RefValue{Float64} = Ref(NaN))
+                          product::Symbol = :auto, opnorm::Base.RefValue{Float64} = Ref(NaN),
+                          seed::Integer = 0)
     product in (:auto, :densitymatrix, :zipup, :sketch) ||
         throw(ArgumentError("the seed product is :auto, :densitymatrix, :zipup or :sketch, " *
                             "got $(repr(product))"))
-    product === :sketch && return _sketch_apply(Hm, v; maxdim, cutoff)
+    product === :sketch && return _sketch_apply(Hm, v; maxdim, cutoff, seed)
     dm, e = product === :densitymatrix, 0.0
     if product === :auto
         e  = _apply_dm_elements(Hm, v)
@@ -99,8 +100,8 @@ function _cv_krylov_seed(Hm::MPO, b::MPS, K::Int; maxdim::Int, cutoff::Real,
     acc = (1.0 + 0.0im) * b
     v   = b
     σ   = Ref(NaN)                                    # ‖H‖₂ for the zip-ups, on first use
-    for _ in 1:K
-        v  = _cv_seed_product(Hm, v; maxdim, cutoff, product, opnorm = σ)
+    for k in 1:K
+        v  = _cv_seed_product(Hm, v; maxdim, cutoff, product, opnorm = σ, seed = k)
         v === nothing && break
         nv = norm(v)
         nv > 0 || break                               # Hᵏb = 0 (a decoupled site): nothing to add
@@ -158,10 +159,12 @@ _cv_residual_key(info) =
 # to `cutoff` and `maxdim` in canonical form (relative to ‖r‖, not to its terms). With
 # `product = :sketch` (0.3.1), r in one randomized compression of its three terms, truncated
 # once at (`cutoff`, `maxdim`) relative to ‖r‖: no zip-up of H·x on the scale of its terms.
+# Each round passes its own `seed`, so that the rounds do not miss the same directions.
 function _cv_round_residual(Hm::MPO, b::MPS, x::MPS, z::Complex; cutoff::Real, maxdim::Int,
-                            product::Symbol = :auto)
+                            product::Symbol = :auto, seed::Integer = 0)
     product === :sketch &&
-        return _sketch_sum(((z, nothing, x), (-1, Hm, x), (-1, nothing, b)); cutoff, maxdim)
+        return _sketch_sum(((z, nothing, x), (-1, Hm, x), (-1, nothing, b));
+                           cutoff, maxdim, seed)
     x, b = _with_links(x), _with_links(b)
     Hx = _zipup_mps(Hm, x; cutoff, maxdim).y
     r  = +(z * x, -1.0 * Hx, -1.0 * b; alg = "directsum")
@@ -208,7 +211,8 @@ function _cv_point(Hm::MPO, b::MPS, x::MPS, z::Complex; nsweeps::Int, gtol::Real
         md = _cv_double(kw[:maxdim])
         mr = min(md, product === :sketch ? _sketch_maxdim(Hm, x) : _zipup_maxdim(Hm, x))
         mr >= 1 || break                              # no product fits: nothing to expand by
-        r  = _cv_round_residual(Hm, b, x, z; cutoff = kw[:cutoff], maxdim = mr, product)
+        r  = _cv_round_residual(Hm, b, x, z; cutoff = kw[:cutoff], maxdim = mr, product,
+                                seed = k + 1)
         nr = norm(r)
         nr > 0 || break
         k += 1
@@ -347,10 +351,19 @@ a path from a larger η converges, provided its first step converges.
   `(0.01·rtol·‖b‖)²/(n − 1)` of weight (n sites; an absolute cutoff, since near convergence
   `r` is truncation noise that a relative one would keep in full), and its bond dimension is
   bounded so that the sketch holds about 3·2^27 numbers. Its floor adds what the sketch can
-  miss on the bonds it does not cover exactly (about `0.02·rtol`, more where it is narrow
-  next to the rank bound of `r`), the weight the truncation dropped and the rounding of the
-  terms; where the bound binds, `residual = Inf`, as for the products. Below the bound the
-  check is the same. CPU only.
+  miss on the bonds it does not cover exactly (`0.017·rtol·√m`, m the mean of Rⱼ/sⱼ over the
+  bonds, Rⱼ the rank bound of `r` and sⱼ the sketch, 0 where it covers the bond: a few
+  hundredths of `rtol`, up to about 0.1·rtol on wide operators), the weight the truncation
+  dropped and the rounding of the terms; where the bound binds, `residual = Inf`, as for the
+  products. The sketch's test vectors are products of random vectors on the sites, which see
+  a component of `r` that is itself a product state (the hop image of a stalled sweep, a
+  basis state) with a weight that falls off about as 2^-j with j qubits to the left of a
+  bond: on a register deeper than they see (about 4·log2(s) qubits at a bond the sketch does
+  not cover, 33 at s = 300), such a component can drop out whatever its weight. There a
+  residual that would pass `rtol` is evaluated by the zip-up estimate instead
+  (`residual_method = :product`), and one above `rtol` may read low. The seed and the rounds
+  are sketched in the same way and can miss the same components: on long registers, prefer
+  `:auto`. Below the size bound the check is the same. CPU only.
 
 Returns `x` and `G`, the residual, its floor and how it was evaluated, `converged`, the
 bond dimension of `x`, and the numbers of sweeps and expansion rounds.

@@ -526,7 +526,7 @@ vectors, so a run is reproducible. It holds no environments and its cost is line
 bond dimension of H; CPU only. On the package's models (Chern, square and honeycomb lattices,
 exciton registers; bond dimension of H 3–12), a step at χ = 64–128 ran up to 6× faster, and
 at a saturated χ the error of the spectral function was 1.6–44× lower in 8 of 11 cases and
-the same in the others. The functions that run this recursion (`get_ldos_online`,
+within 7 % in the others. The functions that run this recursion (`get_ldos_online`,
 `get_ldos_spatial` in `:mps` mode, `get_dos_stochastic`, the exciton LDOS and spectra) take
 the same keyword.
 Returns `(Tn_mps_list, scale, center)` where `Tn_mps_list[n+1]` = |φ_n⟩.
