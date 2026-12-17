@@ -15,7 +15,7 @@
 #
 # Entry points: get_green_krylov, haydock_cf, eval_haydock_cf, haydock_resolve_mpo
 # Depends on: core/Utils.jl (custom_mpo), core/MPOTools.jl (interleave_mpo),
-#   core/TBSystem.jl (TBHamiltonian).
+#   core/TBSystem.jl (TBHamiltonian), core/Sketch.jl (the sketched residual).
 #
 # Section 2 moved here from physics/rpa/bubble.jl in Tier 1.
 
@@ -446,6 +446,68 @@ function _linsolve_residual_product(A::MPO, b::MPS, x::MPS, a0::Number, a1::Numb
     end
     f = capped ? Inf : ft + fr
     return (; residual = ρ + f, floor = f, method = :product, estimate = ρ, maxdim = md)
+end
+
+# The bond dimension md allowed to a sketched sum of A·x and states (the residual check and
+# the expansion rounds of the correction vectors with `product = :sketch`, 0.3.1), from
+# G = _RESIDUAL_MAX_ELEMENTS: the sketch keeps the left sketches of every site, about
+# n·χ·(w + 2)·s numbers for s ≈ 1.5·md test vectors, a step of about 3·d·χ·w·s and the cores,
+# about 2·n·d·s²; together at most 3G, the budget of the zip-up path (_zipup_maxdim). Unlike
+# the zip-up's bound it falls with the number of sites. 0 when not even md = 1 fits.
+function _sketch_maxdim(A::MPO, x::MPS)
+    G = 3 * _RESIDUAL_MAX_ELEMENTS[]
+    n, d = length(x), maximum(dim, siteinds(x))
+    a = 2.0 * n * d
+    c = (n + 3d) * Float64(maxlinkdim(x)) * (Float64(maxlinkdim(A)) + 2)
+    s = (-c + sqrt(c^2 + 4a * G)) / (2a)
+    return floor(Int, min(s / 1.5, 2.0^40))
+end
+
+# ‖(a0 + a1·A)x − b‖/‖b‖ from a sketched sum (`product = :sketch` of the correction vectors,
+# 0.3.1) where the contraction of _linsolve_residual would be too large, as
+# (; residual, floor, method = :sketch, estimate, maxdim). r is formed in one randomized
+# compression of its terms (_sketch_sum), with bond dimension at most _sketch_maxdim, and its
+# norm read at the orthogonality centre: `estimate` = ρ. The truncation is absolute: each
+# bond drops at most c = (0.01·threshold·‖b‖)²/(n − 1) of weight, so that the estimate is good
+# to a few hundredths of `threshold`. A relative cutoff would not do: near convergence r is
+# the truncation noise of x, of flat spectrum, which a cutoff relative to ‖r‖ keeps in full
+# (and the zip-up of _linsolve_residual_product truncates against ‖A‖·‖x‖, far larger than r).
+# The sketch is the orthogonal projection of r on the bases it found, so ρ can only read low;
+# what it misses is about what the cutoff drops at each bond, since the sketch doubles until
+# it covers the kept rank with its oversampling, or on a flat spectrum (many values each below
+# the cutoff, which a narrow sketch sees too little of to widen) up to R/s times that at a bond
+# of rank bound R and sketch s. The floor adds, over ‖b‖:
+# - √(3c·tails), tails = Σⱼ max(1, Rⱼ/sⱼ) over the bonds the sketch does not cover exactly
+#   (_sketch_sum's `info`): what the sketch can miss (0.01·threshold·√(3·tails/(n − 1)));
+# - the square root of the weight the truncation dropped (known; at most 0.01·threshold);
+# - the rounding of the sum, _RESIDUAL_EXACT_FLOOR_FACTOR·eps·(|a0|‖x‖ + |a1|σ‖x‖ + ‖b‖)
+#   (σ = _opnorm_estimate), as for the products. A cancellation of the terms below their
+#   rounding also blurs the bases the sketch finds; that happens only where r is at this
+#   floor anyway.
+# An upper estimate, not a bound. Without a finite `threshold` the cutoff is relative,
+# `_RESIDUAL_PRODUCT_CUTOFF` of ‖r‖², and the first term is √(3c·tails)·ρ. Where `maxdim`
+# binds (the cutoff alone would keep more), residual = floor = Inf and `estimate` is all there
+# is; method = :skipped (NaN) where not even md = 1 fits, or n < 2.
+function _linsolve_residual_sketch(A::MPO, b::MPS, x::MPS, a0::Number, a1::Number;
+                                   threshold::Real = Inf)
+    n  = length(x)
+    md = n >= 2 ? _sketch_maxdim(A, x) : 0
+    md >= 1 || return (; residual = NaN, floor = NaN, method = :skipped, estimate = NaN,
+                         maxdim = md)
+    nb, nx = norm(b), norm(x)
+    σA = _opnorm_estimate(A, siteinds(x))
+    terms = iszero(a0) ? ((a1, A, x), (-1, nothing, b)) :
+                         ((a0, nothing, x), (a1, A, x), (-1, nothing, b))
+    absolute = isfinite(threshold)
+    c    = absolute ? (0.01 * threshold * nb)^2 / (n - 1) : _RESIDUAL_PRODUCT_CUTOFF
+    info = Ref{Any}()
+    r  = _sketch_sum(terms; cutoff = c, maxdim = md, info, absolute)
+    ρ  = norm(r[n]) / nb
+    ft = sqrt(3 * c * info[].tails) * (absolute ? 1 / nb : ρ) + sqrt(info[].dropped) / nb
+    fr = _RESIDUAL_EXACT_FLOOR_FACTOR * eps(Float64) *
+         (abs(a0) * nx + abs(a1) * σA * nx + nb) / nb
+    f  = info[].capped ? Inf : ft + fr
+    return (; residual = ρ + f, floor = f, method = :sketch, estimate = ρ, maxdim = md)
 end
 
 # Writes the bound on the residual contractions: "2^27" where it is a power of 2.

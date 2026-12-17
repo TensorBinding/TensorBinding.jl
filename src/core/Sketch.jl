@@ -191,12 +191,15 @@ function _sketch_carry(w, x::Array{T,3}, P::Array{T,3}) where {T}
     return reshape(permutedims(reshape(KO, K, O, a, E, c), (3, 1, 2, 4, 5)), a * K, O * E * c)
 end
 
-# ITensors' rule (NDTensors.truncate!, relative cutoff, mindim 1): keep at most maxdim, then
-# drop the smallest values while the discarded weight stays at most cutoff·Σs².
-function _sketch_keep(S::AbstractVector, maxdim::Int, cutoff::Real)
+# ITensors' rule (NDTensors.truncate!, mindim 1): keep at most maxdim, then drop the smallest
+# values while the discarded weight stays at most cutoff·Σs² (relative), or at most `cutoff`
+# with `absolute = true`: a bound on the sum of the dropped weights, where ITensors'
+# use_absolute_cutoff compares each weight on its own.
+function _sketch_keep(S::AbstractVector, maxdim::Int, cutoff::Real, absolute::Bool = false)
     p   = abs2.(S)
     tot = sum(p)
     tot == 0 && return 1
+    absolute && (tot = one(tot))
     keep = min(length(S), maxdim)
     disc = sum(@view(p[(keep + 1):end]); init = zero(eltype(p)))
     while keep > 1 && disc + p[keep] <= cutoff * tot
@@ -231,10 +234,13 @@ function _sketch_rank_bounds(terms, dout::Vector{Int})
     return out
 end
 
-# One pass at sketch size `sz` (`number[j]` vectors at bond j). Returns the cores y[α, (o,e), c]
-# and whether a kept bond was not covered by its oversampling.
+# One pass at sketch size `sz` (`number[j]` vectors at bond j). Returns the cores y[α, (o,e), c],
+# whether a kept bond was not covered by its oversampling (`short`), the weight the
+# truncation dropped (Σ s², absolute) and whether `maxdim` bound a bond (the cutoff alone would
+# have kept more: `capped`).
 function _sketch_pass(terms, sz::Int, number::Vector{Int}, rank::Vector{Int}, maxdim::Int,
-                      cutoff::Real, dout::Vector{Int}, seed::Integer, ::Type{T}) where {T}
+                      cutoff::Real, dout::Vector{Int}, seed::Integer, ::Type{T},
+                      absolute::Bool = false) where {T}
     n  = length(dout)
     nt = length(terms)
     # 1. sketches of the left blocks: sk[j + 1] for sites 1..j
@@ -272,25 +278,29 @@ function _sketch_pass(terms, sz::Int, number::Vector{Int}, rank::Vector{Int}, ma
         end
     end
     # 3. truncation, left to right from the centre at site 1
-    short = false
+    short, capped, dropped = false, false, 0.0
     C = ones(T, 1, 1)
     for j in 1:(n - 1)
         α, D, c = size(cores[j])
         F    = _sketch_svd(reshape(C * reshape(cores[j], α, D * c), size(C, 1) * D, c))
-        keep = _sketch_keep(F.S, maxdim, cutoff)
+        keep = _sketch_keep(F.S, maxdim, cutoff, absolute)
+        p    = abs2.(F.S)
+        dropped += Float64(sum(@view(p[(keep + 1):end]); init = zero(eltype(p))))
+        length(p) > maxdim && keep == maxdim &&
+            sum(@view(p[(maxdim + 1):end])) > cutoff * (absolute ? 1 : sum(p)) && (capped = true)
         number[j] < rank[j] && _sketch_size(keep) > number[j] && (short = true)
         cores[j] = reshape(F.U[:, 1:keep], size(C, 1), D, keep)
         C = Diagonal(F.S[1:keep]) * F.Vt[1:keep, :]
     end
     α, D, c = size(cores[n])
     cores[n] = reshape(C * reshape(cores[n], α, D * c), size(C, 1), D, c)
-    return cores, short
+    return cores, short, dropped, capped
 end
 
 # The passes: from a sketch of `guess` (oversampled), doubled while short, up to the full size
 # that `maxdim` or the rank bounds allow.
 function _sketch_compress(terms, dout::Vector{Int}, ::Type{T}; maxdim, cutoff, seed, guess,
-                          info) where {T}
+                          info, absolute::Bool = false) where {T}
     rank = _sketch_rank_bounds(terms, dout)
     top  = maximum(rank; init = 1)
     md   = maxdim === nothing ? typemax(Int) : Int(maxdim)
@@ -300,9 +310,13 @@ function _sketch_compress(terms, dout::Vector{Int}, ::Type{T}; maxdim, cutoff, s
     while true
         passes += 1
         number = Int[min(sz, r) for r in rank]
-        cores, short = _sketch_pass(terms, sz, number, rank, md, cutoff, dout, seed, T)
+        cores, short, dropped, capped = _sketch_pass(terms, sz, number, rank, md, cutoff, dout,
+                                                     seed, T, absolute)
         if !short || sz >= full
-            info === nothing || (info[] = (; sketch = sz, passes))
+            tails = sum((number[j] >= rank[j] ? 0.0 : max(1.0, rank[j] / number[j])
+                         for j in eachindex(rank)); init = 0.0)
+            info === nothing ||
+                (info[] = (; sketch = sz, passes, dropped, capped = capped || short, tails))
             return cores
         end
         sz = min(full, 2 * sz)
@@ -344,18 +358,26 @@ function _sketch_links(cores)
 end
 
 #     _sketch_sum(terms; cutoff, maxdim = nothing, seed = 0, growth = 2, guess = nothing,
-#                 info = nothing) -> MPS
+#                 info = nothing, absolute = false) -> MPS
 #
 # `Σᵢ cᵢ·Wᵢ·xᵢ` for `terms` `(cᵢ, Wᵢ, xᵢ)`, `Wᵢ` an MPO (in legs the site indices of `xᵢ`, out
 # legs their primes; the result is unprimed, as `apply`'s) or `nothing` (the identity), by
 # successive randomized compression, truncated to `maxdim` and `cutoff` (relative to ‖y‖², as
-# ITensors). Every `xᵢ` lives on the site indices of the first; the result does too, with its
+# ITensors; with `absolute = true` the discarded weight Σs² of each bond is at most `cutoff`).
+# Every `xᵢ` lives on the site indices of the first; the result does too, with its
 # orthogonality centre at the last site. `seed` fixes the test vectors (the same vectors for
 # the same seed, in every Julia version); `guess` (default `growth` times the largest bond of
 # the `xᵢ`) is the bond dimension the first sketch is sized for. `info`, a `Ref`, receives
-# `(; sketch, passes)`, the final sketch size and the number of passes.
+# `(; sketch, passes, dropped, capped, tails)`: the final sketch size, the number of passes,
+# the weight the truncation dropped (Σ s² over the bonds, absolute), whether `maxdim` bound
+# the result (a bond the cutoff alone would have kept larger, or a sketch that could not
+# cover the kept rank at its largest size), and `tails` = Σⱼ max(1, Rⱼ/sⱼ) over the bonds
+# whose sketch sⱼ is below their rank bound Rⱼ: what the sketch can miss is about the weight
+# the cutoff drops at each such bond, and up to Rⱼ/sⱼ times that on a flat spectrum, whose
+# many small values a narrow sketch sees too little of to widen.
 function _sketch_sum(terms; cutoff::Real, maxdim = nothing, seed::Integer = 0,
-                     growth::Real = 2.0, guess = nothing, info = nothing)
+                     growth::Real = 2.0, guess = nothing, info = nothing,
+                     absolute::Bool = false)
     terms = collect(terms)
     _sketch_args(terms, maxdim, cutoff, MPS)
     s = siteinds(terms[1][3])
@@ -367,7 +389,7 @@ function _sketch_sum(terms; cutoff::Real, maxdim = nothing, seed::Integer = 0,
          _sketch_state_arrays(x, s, T))
     end
     cores = _sketch_compress(arrs, dim.(s), T; maxdim, cutoff, seed,
-                             guess = _sketch_guess(terms, guess, growth), info)
+                             guess = _sketch_guess(terms, guess, growth), info, absolute)
     n = length(cores)
     links = _sketch_links(cores)
     y = MPS(map(1:n) do j
@@ -388,7 +410,8 @@ end
 # first `Bᵢ`, and the result does too. Keywords as `_sketch_sum`; the cutoff is relative to the
 # squared Frobenius norm of the sum.
 function _sketch_mpo_sum(terms; cutoff::Real, maxdim = nothing, seed::Integer = 0,
-                         growth::Real = 2.0, guess = nothing, info = nothing)
+                         growth::Real = 2.0, guess = nothing, info = nothing,
+                         absolute::Bool = false)
     terms = collect(terms)
     _sketch_args(terms, maxdim, cutoff, MPO)
     s = _mpo_ket_sites(terms[1][3])
@@ -400,7 +423,7 @@ function _sketch_mpo_sum(terms; cutoff::Real, maxdim = nothing, seed::Integer = 
          _sketch_state_arrays(B, prime.(s), T; t = s, what = "an MPO of the sum"))
     end
     cores = _sketch_compress(arrs, dim.(s) .^ 2, T; maxdim, cutoff, seed,
-                             guess = _sketch_guess(terms, guess, growth), info)
+                             guess = _sketch_guess(terms, guess, growth), info, absolute)
     n = length(cores)
     links = _sketch_links(cores)
     P = MPO(map(1:n) do j

@@ -46,6 +46,23 @@ bugs without breaking the API.
   at a saturated χ the error of the spectral function was 1.6–44× lower in 8 of 11 cases and
   the same in the others; the moments of the ends and of the middle of a 2^20-site chain are
   exact to 1e-6. CPU only.
+- **`product = :sketch` for the correction vectors** (opt-in). `get_correction_vector` takes
+  `product`: `:auto`, the default, is the behaviour of 0.3; `:sketch` forms the products and
+  sums outside the sweeps by randomized compression: the products `H·v` of the cold-start
+  seed, the residual `r` of an expansion round (its three terms at once, truncated relative
+  to ‖r‖ rather than the product relative to ‖Hx‖), and, above the size bound of the residual
+  check, the estimate of the residual (`residual_method = :sketch`). That estimate truncates
+  at an absolute cutoff, `(0.01·rtol·‖b‖)²/(n − 1)` per bond, since a converged `r` is
+  truncation noise of flat spectrum that a relative cutoff keeps in full. The sketch is an
+  orthogonal projection of `r`, so it can only read low; its floor adds what it can miss on
+  the bonds it does not cover exactly, the weight it dropped and the rounding of the terms:
+  an upper estimate, not a bound. Where its bond dimension bound binds, `residual = Inf`, as
+  for the products. `get_ldos_cv`, `get_exciton_ldos_cv` and `refine_bound_state` pass it on.
+  On the 2D exciton register (2^24 states, MPO bond 12), the seed took 3.5 s, against 6.1 s
+  (density matrix) and 19.7 s (zip-up), with an overlap of 1 − 7e-14. The round residual of a
+  vector of bond 64 (residual 3.05) was 5–6× faster and had an error of 0.73 / 0.27 of ‖r‖ at
+  `maxdim` 64 / 128, against 0.98 / 0.66. Its residual estimate, 3.0546 (exact 3.0546), took
+  6.9 s against 12.6 s for the zip-up estimate. CPU only. Test `test/sketch_solvers.jl`.
 
 ### Fixed
 

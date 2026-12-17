@@ -4,7 +4,7 @@
 # boundary of a large system, which a truncation in a non-orthonormal basis loses.
 module SketchSolverTests
 
-using Test, TensorBinding, ITensors, ITensorMPS, LinearAlgebra, SparseArrays, Logging
+using Test, TensorBinding, ITensors, ITensorMPS, LinearAlgebra, SparseArrays, Logging, Random
 const TB = TensorBinding
 
 quiet(f) = with_logger(f, NullLogger())
@@ -161,6 +161,115 @@ end
         @test_throws ArgumentError TB.get_exciton_continuum(He.mpo, He, 10, ωe; product = :zipup)
         @test_throws ArgumentError TB.get_exciton_ldos_separation(He, 10, ωe; d_list = [0],
                                                                   product = :zipup)
+    end
+end
+
+@testset "product = :sketch: correction vectors" begin
+    dmat(M, s) = (D = prod(dim.(s)); reshape(Array(prod(M), prime.(s)..., s...), D, D))
+    dvec(ψ, s) = vec(Array(prod(ψ), s...))
+    guarded(f, G) = (old = TB._RESIDUAL_MAX_ELEMENTS[];
+                     try TB._RESIDUAL_MAX_ELEMENTS[] = G; f() finally TB._RESIDUAL_MAX_ELEMENTS[] = old end)
+    # H = h·ΣZ + t·X⊗…⊗X couples |0…0⟩ to |1…1⟩ only: from x0 = b = |0…0⟩ the sweeps stall
+    # (bugfix_cv_stall.jl), and one expansion round finishes the vector
+    n, h, t = 6, 0.5, 0.8
+    s  = siteinds("Qubit", n)
+    os = OpSum()
+    for j in 1:n
+        os += h, "Z", j
+    end
+    Hz = MPO(os, s)
+    os += (t, Iterators.flatten(("X", j) for j in 1:n)...)
+    H0 = MPO(os, s)
+    Hw = +(fill(0.125 * H0, 8)...; alg = "directsum")      # bond 24
+    Hw2 = +(fill(0.0625 * H0, 16)...; alg = "directsum")   # bond 48
+    b  = MPS(s, "0")
+    E0, E1 = h * n, -h * n
+    gexact(z) = (z - E1) / ((z - E0) * (z - E1) - t^2)
+    Hd, bv = dmat(H0, s), dvec(b, s)
+    truth(x, z) = norm((z * I - Hd) * dvec(x, s) - bv) / norm(bv)
+    xexact(z) = +(gexact(z) * b, (t * gexact(z) / (z - E1)) * MPS(s, "1"); alg = "directsum")
+    rs(A, bb, x, z) = TB._linsolve_residual_sketch(A, bb, x, z, -1.0; threshold = 0.02)
+
+    @testset "the sketched residual" begin
+        ψ = random_mps(Random.Xoshiro(1), ComplexF64, s; linkdims = 4)
+        z = 2.0 + 0.1im
+        pr = rs(Hw, b, ψ, z)
+        @test pr.method === :sketch && isfinite(pr.residual)
+        @test pr.estimate ≈ truth(ψ, z) rtol = 1e-6
+        @test truth(ψ, z) <= pr.residual <= truth(ψ, z) + 2e-3
+        xe = xexact(z)
+        pe = rs(Hw, b, xe, z)
+        @test pe.estimate < 1e-8 && pe.residual <= 0.02
+        cp = guarded(() -> rs(Hw, b, ψ, z), 1000.0)      # md = 1 binds on a rank-100 r
+        @test cp.maxdim == 1 && isinf(cp.residual) && isfinite(cp.estimate)
+        # a residual of relative weight 1e-16 next to its terms (a two-level probe at η = 1e-8):
+        # the wrong vector is not certified, the exact one is
+        p0, p1 = MPS(s, "0"), MPS(s, "1")
+        bg = +(p0, p1; alg = "directsum") / sqrt(2)
+        Hzd, bgv = dmat(Hz, s), dvec(bg, s)
+        for η in (1e-7, 1e-8)
+            z = ComplexF64(E0 + im * η)
+            α = (1 / sqrt(2)) / (z - E0)
+            for (β, exact) in (((1 / sqrt(2)) / (z - E1), true), ((1 / sqrt(2)) / z, false))
+                x  = +(α * p0, β * p1; alg = "directsum")
+                tr = norm((z * I - Hzd) * dvec(x, s) - bgv) / norm(bgv)
+                pr = rs(Hz, bg, x, z)
+                @test pr.residual >= tr
+                @test (pr.residual <= 0.02) == exact
+            end
+        end
+        # a penalty Λ·Proj0₁(1 − Z₂Z₃)/2, with x in its kernel and a leak into a penalised state
+        opK(terms...) = (o = OpSum(); o += terms; MPO(o, s))
+        pl  = MPS(s, [j == 2 ? "1" : "0" for j in 1:n])
+        z   = ComplexF64(E0 + 0.1im)
+        α   = (1 / sqrt(2)) / (z - E0)
+        xex = +(α * p0, ((1 / sqrt(2)) / (z - E1)) * p1; alg = "directsum")
+        for Λ in (320.0, 1e6)
+            Ap  = TB._sum_terms(Hz, (Λ / 2) * opK(1.0, "Proj0", 1),
+                                (-Λ / 2) * opK(1.0, "Proj0", 1, "Z", 2, "Z", 3); cutoff = 1e-30)
+            Apd = dmat(Ap, s)
+            for x in (xex, +(α * p0, ((1 / sqrt(2)) / z) * p1; alg = "directsum"),
+                      +(xex, (3e-8 * norm(xex)) * pl; alg = "directsum"))
+                tr = norm((z * I - Apd) * dvec(x, s) - bgv) / norm(bgv)
+                pr = rs(Ap, bg, x, z)
+                @test pr.residual >= tr
+                @test (pr.residual <= 0.02) == (tr <= 0.02)
+            end
+        end
+    end
+
+    @testset "the seed and the round residual" begin
+        z  = 2.0 + 0.1im
+        ψ  = random_mps(Random.Xoshiro(2), ComplexF64, s; linkdims = 4)
+        r  = TB._cv_round_residual(Hw, b, ψ, z; cutoff = 1e-14, maxdim = 400, product = :sketch)
+        @test dvec(r, s) ≈ (z * I - Hd) * dvec(ψ, s) - bv rtol = 1e-10
+        sk = TB._cv_krylov_seed(H0, b, 6; maxdim = 64, cutoff = 1e-14, product = :sketch)
+        dm = TB._cv_krylov_seed(H0, b, 6; maxdim = 64, cutoff = 1e-14, product = :densitymatrix)
+        @test abs(inner(sk, dm)) / (norm(sk) * norm(dm)) ≈ 1 atol = 1e-10
+    end
+
+    @testset "get_correction_vector(product = :sketch)" begin
+        for (ω, η) in ((2.0, 0.1), (-1.0, 0.05))
+            z = ω + im * η
+            g = gexact(z)
+            r = get_correction_vector(H0, b, ω; eta = η, x0 = b, product = :sketch)
+            @test r.residual_method === :inner && r.converged && r.rounds >= 1
+            @test r.G ≈ g rtol = 1e-10
+            r = get_correction_vector(H0, b, ω; eta = η, product = :sketch)    # its seed
+            @test r.converged
+            @test r.G ≈ g rtol = 1e-10
+            guarded(4096.0) do      # the check, χ²w²d = 4608 at χ = 1, is above the bound
+                st = get_correction_vector(Hw2, b, ω; eta = η, x0 = b, rounds = 0, product = :sketch)
+                @test st.residual_method === :sketch && !st.converged
+                @test st.residual >= truth(st.x, z)
+                @test st.residual ≈ truth(st.x, z) rtol = 1e-3
+                r = get_correction_vector(Hw2, b, ω; eta = η, x0 = b, product = :sketch)
+                @test r.residual_method === :sketch && r.converged && r.rounds >= 1
+                @test r.G ≈ g rtol = 1e-10
+                @test truth(r.x, z) <= r.residual <= 0.02
+            end
+        end
+        @test_throws ArgumentError get_correction_vector(H0, b, 1.0; product = :zipup)
     end
 end
 
