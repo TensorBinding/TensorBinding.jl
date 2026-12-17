@@ -652,7 +652,7 @@ profile, and `rms_error` is that residual. `history` holds one
 `max_scf_iter` must be at least 1.
 
 **`cutoff` and `product` (0.3).** `product` is the MPO × MPO product of the purification
-(`:zipup`, the default, `:lean`, `:densitymatrix`, `:exact` or `:wide`; see
+(`:zipup`, the default, `:lean`, `:densitymatrix`, `:exact`, `:wide` or `:sketch`; see
 [`mcweeny_purify`](@ref); the `:kpm` density takes `:zipup` only). `cutoff = nothing` (the
 default) is `get_density`'s default for the purification: `1e-8` with `:zipup` or `:lean`,
 `min(1e-8, 1e-4/D)` with a true-metric product; a value you set is passed on. The mean-field
@@ -801,7 +801,7 @@ and one
 `(; iter, rms_error, rms_up, rms_dn, particle_error)` per iteration in `history`.
 
 **`cutoff` and `product` (0.3).** `product` is the MPO × MPO product of the purification
-(`:zipup`, the default, `:lean`, `:densitymatrix`, `:exact` or `:wide`; see
+(`:zipup`, the default, `:lean`, `:densitymatrix`, `:exact`, `:wide` or `:sketch`; see
 [`mcweeny_purify`](@ref)). `cutoff = nothing` (the default) is `get_density`'s default for
 the purification: `1e-8` with `:zipup` or `:lean`, `min(1e-8, 1e-4/D)` with a true-metric
 product; a value you set is passed on. The mean-field Hamiltonians, the Hartree coefficients
@@ -978,7 +978,7 @@ term-sum rule of the position register, a value you set is used as given (with a
 above `0.3/D`). The solver's `cutoff` does not reach the readouts.
 
 **`cutoff` and `product` (0.3).** `product` is the MPO × MPO product of the purification
-(`:zipup`, the default, `:lean`, `:densitymatrix`, `:exact` or `:wide`; see
+(`:zipup`, the default, `:lean`, `:densitymatrix`, `:exact`, `:wide` or `:sketch`; see
 [`mcweeny_purify`](@ref)). `cutoff = nothing` (the default) is `get_density`'s default for
 the purification: `1e-8` with `:zipup` or `:lean`, `min(1e-8, 1e-4/D)` with a true-metric
 product; and `1e-8` for the gap seed's QTCI tolerance. A value you set is used for both. The
@@ -1194,7 +1194,7 @@ term-sum rule of the position register, a value you set is used as given (with a
 above `0.3/D`). The solver's `cutoff` does not reach the readouts.
 
 **`cutoff` and `product` (0.3).** `product` is the MPO × MPO product of the purification
-(`:zipup`, the default, `:lean`, `:densitymatrix`, `:exact` or `:wide`; see
+(`:zipup`, the default, `:lean`, `:densitymatrix`, `:exact`, `:wide` or `:sketch`; see
 [`mcweeny_purify`](@ref)). `cutoff = nothing` (the default) is `get_density`'s default for
 the purification: `1e-8` with `:zipup` or `:lean`, `min(1e-8, 1e-4/D)` with a true-metric
 product; and `1e-8` for the gap seeds' QTCI tolerance. A value you set is used for both. The

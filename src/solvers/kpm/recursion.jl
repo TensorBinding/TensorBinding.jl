@@ -124,8 +124,11 @@ not a Chebyshev recursion: it rides on the `T_n` of this one inside `f!`
     T_{n+1} = truncate!(_dsum(two * _mpo_product(H̃, T_n; alg = product, cutoff, maxdim),
                               -T_{n−1}); cutoff, maxdim)
 
-an exact sum and one truncation, both in the true metric; `apply_trunc`, `add_trunc` and
-`post_trunc` are then not used, and the default `T1` is `_mpo_product(H̃, T₀; …)`. The
+an exact sum and one truncation, both in the true metric; `:sketch` (0.3.1) forms the
+same sum `two·H̃·T_n − T_{n−1}` in one randomized compression (`_sketch_mpo_sum`,
+core/Sketch.jl), truncated once in the true metric, with the order `n` as its seed.
+`apply_trunc`, `add_trunc` and `post_trunc` are then not used, and the default `T1` is
+`_mpo_product(H̃, T₀; …)`. The
 zip-up truncates in a non-orthonormal basis and loses the boundary of a large system (the
 ends of a 2^20 chain at 1e-8, the edges of a 2^12 × 2^12 lattice); see `_kpm_cutoff` for
 the cutoff that goes with the other products. A vector recursion (`T₀` an MPS) ignores
@@ -156,7 +159,8 @@ function chebyshev_foreach(f!, Htilde::MPO, T0::Union{MPO,MPS}, N::Integer;
     f!(1, Tn)
     for n in 2:N-1
         Tnext = true_metric ?
-            _chebyshev_step_product(Htilde, Tn, Tnm1; product, cutoff, maxdim, two, negone) :
+            _chebyshev_step_product(Htilde, Tn, Tnm1; product, cutoff, maxdim, two, negone,
+                                    seed = n) :
             _chebyshev_step(Htilde, Tn, Tnm1; apply_kwargs, add_kwargs, post_kwargs,
                             two, negone)
         Tnm1 = Tn
@@ -189,10 +193,18 @@ function _chebyshev_step(Htilde::MPO, Tn, Tnm1;
 end
 
 # One step of an operator recursion with a true-metric product (`product` ≠ :zipup): the
-# product at (cutoff, maxdim), the exact sum, one truncate! at (cutoff, maxdim).
+# product at (cutoff, maxdim), the exact sum, one truncate! at (cutoff, maxdim). With
+# `product = :sketch` (0.3.1) the step is one sketched sum two·H̃·T_n + negone·T_{n−1},
+# truncated once at (cutoff, maxdim) in the true metric, with the test vectors of `seed`
+# (the recursion passes the order n).
 function _chebyshev_step_product(Htilde::MPO, Tn::MPO, Tnm1::MPO; product::Symbol,
                                  cutoff::Real, maxdim, two::Number = 2,
-                                 negone::Union{Nothing,Number} = nothing)
+                                 negone::Union{Nothing,Number} = nothing, seed::Integer = 0)
+    if product === :sketch
+        _check_sketch_host(Htilde, Tn, Tnm1)
+        c = negone === nothing ? -1 : negone
+        return _sketch_mpo_sum(((two, Htilde, Tn), (c, nothing, Tnm1)); cutoff, maxdim, seed)
+    end
     P = _mpo_product(Htilde, Tn; alg = product, cutoff, maxdim)
     Tnext = _dsum(two * P, negone === nothing ? -Tnm1 : negone * Tnm1)
     ITensorMPS.truncate!(Tnext; cutoff, (maxdim === nothing ? (;) : (; maxdim))...)
@@ -275,7 +287,10 @@ Build the list of Chebyshev MPOs `T_n((H−center·I)/scale)` for `n = 0…N`.
   `:zipup` is the 0.2 step, ITensorMPS's zip-up `apply`, which truncates in a
   non-orthonormal basis and loses the boundary of a large system (the ends of an open 2^20
   chain at `1e-8`). `:exact` and `:wide` are the other choices of `_mpo_product`
-  (core/MPOTools.jl §8).
+  (core/MPOTools.jl §8). `:sketch` (0.3.1) forms each step `2H̃·T_n − T_{n−1}` in one
+  randomized compression (core/Sketch.jl), truncated once in the true metric: no
+  environments and a cost linear in χ_H; CPU only. Its test vectors are fixed (the order n
+  is the seed), so a run is reproducible.
 - `verbose` : print the bond dimension every 5 orders and at the last. Default `true`.
 
 ## High-level overload

@@ -124,6 +124,18 @@ function _sketch_mpo_arrays(W::MPO, s::AbstractVector{<:Index}, ::Type{T}) where
     end
 end
 
+# The solvers' `product = :sketch` on device tensors: refused before any work, with the
+# alternative named.
+function _check_sketch_host(Ws...)
+    for W in Ws
+        W === nothing && continue
+        NDTensors.unwrap_array_type(W[1]) <: Array ||
+            throw(ArgumentError("product = :sketch runs on the CPU only; these tensors are on " *
+                                "a device (on the GPU, pass another product)"))
+    end
+    return nothing
+end
+
 _sketch_eltype(x) = mapreduce(eltype, promote_type, x; init = Bool)
 _sketch_eltype(::Nothing) = Bool
 

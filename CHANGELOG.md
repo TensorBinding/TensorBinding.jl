@@ -9,7 +9,7 @@ bugs without breaking the API.
 
 ### Added
 
-- **Randomized compression of sums of products** (internal; no solver calls it yet).
+- **Randomized compression of sums of products** (internal: the kernel of `product = :sketch`).
   `_sketch_sum` forms Σᵢ cᵢ·Wᵢ·xᵢ (`Wᵢ` an MPO or the identity, `xᵢ` states) and
   `_sketch_mpo_sum` Σᵢ cᵢ·Aᵢ·Bᵢ (MPOs, `Bᵢ` acting first), with `_sketch_apply` and
   `_sketch_product` for one term, by successive randomized compression (Camaño, Epperly and
@@ -23,6 +23,17 @@ bugs without breaking the API.
   of the exact product, with the same error; at a `maxdim` below the rank, on random
   operators, its error is within 1.2 times that truncation's. Dense tensors on the CPU only.
   Test `test/sketch_products.jl`.
+- **`product = :sketch` for the operator recursions and the purifications** (opt-in; the
+  defaults do not change). The KPM operator recursions (`KPM_Tn`, `get_dos_trace`,
+  `get_ldos_spatial` in `:mpo` mode, `get_bands`, `get_qpi`) form each step
+  2H̃·T_n − T_{n−1} in one randomized compression, truncated once in the true metric; the
+  purifications (`mcweeny_purify`, `sp2_purify`, `get_density`, `sign_mpo`, the SCF loops, the
+  markers' projector) multiply with it. It holds no environments and its cost is linear in
+  the bond dimension of the first factor. On the open 2^20-site chain and the 2^12 × 2^12
+  square lattice of the true-metric test, the ends, edges and corners of `T_n` hold to 1e-6,
+  as with `:densitymatrix`; on a Chern insulator of 4096 states McWeeny ran 6–10× faster than
+  with `:densitymatrix`, its distance to the exact projector 11–13 % larger. CPU only: refused
+  on device tensors. Test `test/sketch_solvers.jl`.
 
 ### Fixed
 

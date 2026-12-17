@@ -85,9 +85,9 @@ end
 
 # The MPO × MPO products a purification takes (`product`; core/MPOTools.jl §8).
 function _check_purification_product(product::Symbol, fname::AbstractString)
-    product in (:zipup, :lean, :exact, :densitymatrix, :wide) ||
-        throw(ArgumentError("$fname: product is :zipup, :lean, :exact, :densitymatrix or " *
-                            ":wide, got $(repr(product))"))
+    product in (:zipup, :lean, :exact, :densitymatrix, :wide, :sketch) ||
+        throw(ArgumentError("$fname: product is :zipup, :lean, :exact, :densitymatrix, " *
+                            ":wide or :sketch, got $(repr(product))"))
     return product
 end
 
@@ -322,8 +322,8 @@ quietly; a warning comes when the bond is at `maxdim`, or the residual is above 
 - `tol`      : convergence threshold on ‖ρ²−ρ‖/‖ρ‖
 - `verbose`  : print the residual every 15 iterations
 - `product`  : the MPO × MPO product (0.3). `:zipup` (default) is the 0.2 loop.
-               `:densitymatrix`, `:exact` or `:wide` truncate in the true metric
-               (core/MPOTools.jl §8): exact sums, the residual from the exact
+               `:densitymatrix`, `:exact`, `:wide` or `:sketch` (0.3.1) truncate in the
+               true metric (core/MPOTools.jl §8): exact sums, the residual from the exact
                difference and the size-aware cutoff above. `:lean` is the 0.2 loop
                with the zip-up assembled slice by slice (`_lean_product`): the same
                products to rounding, without the zip-up's d²χ³ intermediate (8.6 GB
@@ -346,8 +346,11 @@ of an error and carries a rotation of the occupied subspace unchanged.
 hold up to 4χ⁴ numbers per bond in the update product, whose second factor has bond 2χ
 (~0.3 GB per bond at χ = 48 in ComplexF64, 1 GB at χ = 64; it warns above half the free
 memory): χ ≈ 50–64 in 2D. `:exact` holds the full product (bond χ²): small systems only.
-At χ in the hundreds no true-metric product fits (`:wide` at 4·`maxdim` costs ~16× the
-zip-up): there the zip-up runs (`:lean` where its intermediate does not fit in memory),
+`:sketch` (0.3.1) truncates each product in the true metric by randomized compression
+(core/Sketch.jl), with no environments and a cost linear in χ: on a Chern insulator of 4096
+states, at χ = 32 and 48, it ran 6–10× faster than `:densitymatrix`, its distance to the
+exact projector 11–13 % larger and its largest diagonal error smaller. Without it, at χ in the hundreds no true-metric product fits (`:wide` at 4·`maxdim`
+costs ~16× the zip-up): there the zip-up runs (`:lean` where its intermediate does not fit in memory),
 with the stop at the residual minimum, and the boundary
 content of the projector (edges, domain walls) is not reliable. For a local Chern marker
 evaluate the columns of P (`chern_marker(…; evaluation = :columns)`, or `sequential = true`)
@@ -754,7 +757,7 @@ method, Fermi level, `Nel` and order).
 - `tol`     : Idempotency convergence tolerance (purification). Default `1e-5`.
 - `verbose` : Print iteration progress. Default `false`.
 - `product` : The MPO × MPO product of the purifications (0.3; `:zipup`, the default,
-  `:lean`, `:densitymatrix`, `:exact` or `:wide`; see `mcweeny_purify`). The `:kpm` density
+  `:lean`, `:densitymatrix`, `:exact`, `:wide` or `:sketch`; see `mcweeny_purify`). The `:kpm` density
   takes `:zipup` only: it expands the cached Chebyshev list, which `KPM_Tn(H, N;
   product)` builds with the product of your choice.
 

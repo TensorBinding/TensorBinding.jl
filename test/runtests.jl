@@ -166,6 +166,7 @@ include("bugfix_cv_gpu.jl")
 include("correction_vector_gpu.jl")      # GPU twins of the correction vectors (0.3)
 include("rpa_column.jl")
 include("sketch_products.jl")            # randomized compression of products (0.3.1)
+include("sketch_solvers.jl")             # the solvers with product = :sketch (0.3.1)
 
 # Regression tests for the bugs found in the 2026-09 code audit
 # (docs/dev/REORGANISATION_TODO.md, "Bugs").

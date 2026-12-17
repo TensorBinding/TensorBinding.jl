@@ -138,7 +138,7 @@ _marker_cutoffs(cutoff, product::Symbol) =
 const _MARKER_PRODUCT_DOC = """
 `product` (0.3) is the MPO × MPO product of the purification of `P` (`method = :mcweeny` or
 `:sp2`; `:kpm` takes `:zipup` only): `:zipup` (default, the 0.2 loop), `:lean`, or a
-true-metric `:densitymatrix`, `:exact` or `:wide`, which keep the boundary of `P` (the ends
+true-metric `:densitymatrix`, `:exact`, `:wide` or `:sketch`, which keep the boundary of `P` (the ends
 of a chain, edges, domain walls) that the zip-up loop loses (see `mcweeny_purify`), at
 10–30× the time. With a true-metric product `cutoff = nothing` purifies at the size-aware
 min(1e-8, 1e-4/D), D the dimension of the site space; the marker's own products keep the
