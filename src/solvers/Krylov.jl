@@ -11,11 +11,12 @@
 # KrylovKit's GMRES or MINRES (_minres_shifted, _minres_updater) as the local solver
 # of the sweeps; and the operator-level Haydock (Lanczos) recursion with its
 # continued fraction and resolvent MPO (haydock_cf, eval_haydock_cf,
-# haydock_resolve_mpo) with its Hilbert-Schmidt inner product _hs_inner.
+# haydock_resolve_mpo) with its Hilbert-Schmidt inner product _hs_inner (and
+# _hs_sandwich, Tr[A† H B], for its sketched steps).
 #
 # Entry points: get_green_krylov, haydock_cf, eval_haydock_cf, haydock_resolve_mpo
 # Depends on: core/Utils.jl (custom_mpo), core/MPOTools.jl (interleave_mpo),
-#   core/TBSystem.jl (TBHamiltonian), core/Sketch.jl (the sketched residual).
+#   core/TBSystem.jl (TBHamiltonian), core/Sketch.jl (the sketched residual and steps).
 #
 # Section 2 moved here from physics/rpa/bubble.jl in Tier 1.
 
@@ -862,9 +863,25 @@ end
 # the seed norm threw a DomainError), with the product truncated before the trace.
 _hs_inner(A::MPO, B::MPO) = inner(A, B)
 
+# Tr[A† H B] of MPOs on the same sites, H acting on B from the left (H·B as `apply` forms
+# it), contracted exactly site by site without forming H·B: an environment of χ_A·χ_H·χ_B
+# numbers. The Rayleigh quotient aₙ of haydock_cf with `product = :sketch` (0.3.1), which
+# forms HΦₙ only inside the sketched sum of the next vector.
+function _hs_sandwich(A::MPO, H::MPO, B::MPO)
+    Ad = sim(linkinds, dag(A))
+    Hp = prime(H)                                  # legs (s'', s'), links primed
+    E  = ITensor(one(ComplexF64))
+    for j in eachindex(B)
+        _, bra = _mpo_site_pair(Ad, j)
+        E = E * B[j] * Hp[j]                       # B's s' with H's s: legs (s'', s)
+        E = E * replaceind(Ad[j], bra, prime(bra))
+    end
+    return scalar(E)
+end
+
 """
     haydock_cf(H_mpo::MPO, seed::MPO, N_steps::Int; maxdim=200, cutoff=1e-8,
-               verbose=false)
+               verbose=false, product=:zipup)
         -> (a, b, basis, norm0)
 
 Haydock (Lanczos) recursion with H_mpo acting on MPO vectors from the left.
@@ -887,11 +904,24 @@ recovered via `haydock_resolve_mpo(a, b, basis, z)`.
 
 `H_mpo` must be Hermitian (then H· is Hermitian for Tr[A† B] and every aₙ is real);
 the seed may be any MPO on the same sites, real or complex.
+
+`product` sets how each step is formed. `:zipup` (the default) is the step of 0.3: the
+product H·Φₙ by ITensors' `apply` (its zip-up for two MPOs) at `maxdim` and `cutoff`,
+aₙ from it, and the two sums, each truncated. `:sketch` (0.3.1, opt-in) takes aₙ =
+Tr[Φₙ† H Φₙ] from an exact contraction and forms H·Φₙ − aₙΦₙ − bₙΦₙ₋₁ in one randomized
+compression (successive randomized compression, Camaño, Epperly and Tropp,
+arXiv:2504.06475), truncated once at `maxdim` and `cutoff` relative to its norm: no
+environments, and a cost linear in the bond dimension of `H_mpo`. Its random test vectors
+are fixed for each step, so a call gives the same result every time. CPU only.
 """
 function haydock_cf(H_mpo::MPO, seed::MPO, N_steps::Int;
-                    maxdim::Int   = 200,
-                    cutoff::Real  = 1e-8,
-                    verbose::Bool = false)
+                    maxdim::Int     = 200,
+                    cutoff::Real    = 1e-8,
+                    verbose::Bool   = false,
+                    product::Symbol = :zipup)
+    product in (:zipup, :sketch) || throw(ArgumentError(
+        "haydock_cf: product is :zipup or :sketch, got $(repr(product))"))
+    product === :sketch && _check_sketch_host(H_mpo, seed)
 
     a     = zeros(Float64, N_steps)
     b     = zeros(Float64, N_steps)
@@ -906,14 +936,22 @@ function haydock_cf(H_mpo::MPO, seed::MPO, N_steps::Int;
     for n in 1:N_steps
         basis[n] = Phi_curr
 
-        HPhi = apply(H_mpo, Phi_curr; maxdim=maxdim, cutoff=cutoff)
-        a[n] = real(_hs_inner(Phi_curr, HPhi))
+        if product === :sketch
+            a[n]  = real(_hs_sandwich(Phi_curr, H_mpo, Phi_curr))
+            terms = n > 1 ?
+                ((1, H_mpo, Phi_curr), (-a[n], nothing, Phi_curr), (-b[n], nothing, Phi_prev)) :
+                ((1, H_mpo, Phi_curr), (-a[n], nothing, Phi_curr))
+            r = _sketch_mpo_sum(terms; cutoff, maxdim, seed = n)
+        else
+            HPhi = apply(H_mpo, Phi_curr; maxdim=maxdim, cutoff=cutoff)
+            a[n] = real(_hs_inner(Phi_curr, HPhi))
 
-        r = +(HPhi, (-a[n]) * Phi_curr; maxdim=maxdim)
-        ITensorMPS.truncate!(r; cutoff=cutoff)
-        if n > 1
-            r = +(r, (-b[n]) * Phi_prev; maxdim=maxdim)
+            r = +(HPhi, (-a[n]) * Phi_curr; maxdim=maxdim)
             ITensorMPS.truncate!(r; cutoff=cutoff)
+            if n > 1
+                r = +(r, (-b[n]) * Phi_prev; maxdim=maxdim)
+                ITensorMPS.truncate!(r; cutoff=cutoff)
+            end
         end
 
         b_next = sqrt(max(0.0, real(_hs_inner(r, r))))

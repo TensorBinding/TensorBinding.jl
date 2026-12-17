@@ -273,4 +273,84 @@ end
     end
 end
 
+@testset "product = :sketch: haydock_cf and the TDVP expansion" begin
+    dmat(M, s) = (D = prod(dim.(s)); reshape(Array(prod(M), prime.(s)..., s...), D, D))
+    # sums of products of Paulis and projectors (traces not zero): Hermitian with real
+    # coefficients
+    function pauli_mpo(rng, s, nterms; cplx = false)
+        o = OpSum()
+        for _ in 1:nterms
+            i, j = rand(rng, 1:length(s)), rand(rng, 1:length(s))
+            c = cplx ? randn(rng, ComplexF64) : randn(rng)
+            ops = ("X", "Y", "Z", "Proj0", "Proj1")
+            o += i == j ? (c, rand(rng, ops), i) : (c, rand(rng, ops), i, rand(rng, ops), j)
+        end
+        return MPO(o, s)
+    end
+    rng = Random.Xoshiro(7)
+    s   = siteinds("Qubit", 5)
+    Hm  = pauli_mpo(rng, s, 12)
+    A, B = pauli_mpo(rng, s, 6; cplx = true), pauli_mpo(rng, s, 6; cplx = true)
+    Hd, Ad, Bd = dmat(Hm, s), dmat(A, s), dmat(B, s)
+    @test abs(tr(Ad' * Hd * Bd)) > 1 && abs(tr(Bd' * Hd * Bd)) > 1
+    @test TB._hs_sandwich(A, Hm, B) ≈ tr(Ad' * Hd * Bd) rtol = 1e-12
+    @test TB._hs_sandwich(B, Hm, B) ≈ tr(Bd' * Hd * Bd) rtol = 1e-12
+
+    # the recursion against a dense Lanczos in the Frobenius inner product
+    S, Sd = B, Bd
+    nst = 10
+    ad, bd = zeros(nst), zeros(nst)
+    Φ, Φp  = Sd / norm(Sd), zero(Sd)
+    bd[1]  = norm(Sd)
+    for k in 1:nst
+        HΦ    = Hd * Φ
+        ad[k] = real(tr(Φ' * HΦ))
+        r     = HΦ - ad[k] * Φ - (k > 1 ? bd[k] : 0.0) * Φp
+        k < nst && (bd[k + 1] = norm(r))
+        Φp, Φ = Φ, r / norm(r)
+    end
+    @test norm(ad) > 1
+    for p in (:zipup, :sketch)
+        a, b, basis, norm0 = TB.haydock_cf(Hm, S, nst; maxdim = 256, cutoff = 1e-14, product = p)
+        @test norm0 ≈ norm(Sd)
+        @test a ≈ ad rtol = 1e-8
+        @test b ≈ bd rtol = 1e-8
+    end
+    a1, b1, _, _ = TB.haydock_cf(Hm, S, 6; maxdim = 4, cutoff = 1e-10, product = :sketch)
+    a2, b2, _, _ = TB.haydock_cf(Hm, S, 6; maxdim = 4, cutoff = 1e-10, product = :sketch)
+    @test a1 == a2 && b1 == b2                       # fixed test vectors
+    @test_throws ArgumentError TB.haydock_cf(Hm, S, 2; product = :densitymatrix)
+
+    # the TDVP expansion (bugfix_tdvp_expand.jl): from 100…0 the hop to 011…1 flips every
+    # bit, which two-site TDVP at a finite cutoff never generates; the sketched Krylov vectors
+    # supply it as the density-matrix ones do
+    L, dt, nsteps = 6, 0.05, 40
+    H  = get_Hamiltonian("aah", (V = 0.5, phi = 0.3, t = 1.0); L = L)
+    G  = -im * H.mpo
+    Hc = TB._mpo_dense_matrix(H.mpo)
+    F  = eigen(Hermitian((Hc + Hc') / 2))
+    exact(v0, t) = F.vectors * (exp.(-im * t .* F.values) .* (F.vectors' * v0))
+    dense(ψ) = TB._mps_dense_vector(ψ, H.sites)
+    basis(n0) = (TB.binary_to_MPS(n0, L, H.sites), (v = zeros(ComplexF64, H.N); v[n0 + 1] = 1; v))
+    n0 = H.N ÷ 2
+    ψ0, v0 = basis(n0)
+    for ψ in (ψ0, evolve_with_tdvp(G, ψ0, 10, dt; maxdim = 8, expand_basis = true)[end])
+        ψe = TB._krylov_expand(G, ψ; krylovdim = 2, expand_cutoff = 1e-10, maxdim = 8,
+                               cutoff = 1e-10, product = :sketch)
+        @test norm(dense(ψe) - dense(ψ)) < 1e-12
+        @test maxlinkdim(ψe) > maxlinkdim(ψ)
+    end
+    st = evolve_with_tdvp(G, ψ0, nsteps, dt; maxdim = 8, expand_basis = true, expand_product = :sketch)
+    @test norm(dense(st[end]) - exact(v0, nsteps * dt)) < 5e-3
+    ψ3, v3 = basis(n0 + 3)
+    every = evolve_with_tdvp(H, ψ3, nsteps, dt; maxdim = 8, expand_basis = true, expand_product = :sketch)
+    @test norm(dense(every[end]) - exact(v3, nsteps * dt)) < 5e-3
+    U1 = exact(v0, dt)
+    a_exp = dense(TB.tdvp_evolve(G, ψ0, dt; maxdim = 8, expand_basis = true, expand_product = :sketch))[n0]
+    @test abs(a_exp - U1[n0]) < 1e-6
+    @test_throws ArgumentError evolve_with_tdvp(G, ψ0, 1, dt; expand_basis = true, expand_product = :zipup)
+    @test_throws ArgumentError TB.tdvp_evolve(G, ψ0, dt; expand_basis = true, expand_product = :zipup)
+    @test length(evolve_with_tdvp(G, ψ0, 1, dt; expand_product = :zipup)) == 2   # ignored without expand_basis
+end
+
 end # module

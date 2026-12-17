@@ -63,6 +63,15 @@ bugs without breaking the API.
   vector of bond 64 (residual 3.05) was 5–6× faster and had an error of 0.73 / 0.27 of ‖r‖ at
   `maxdim` 64 / 128, against 0.98 / 0.66. Its residual estimate, 3.0546 (exact 3.0546), took
   6.9 s against 12.6 s for the zip-up estimate. CPU only. Test `test/sketch_solvers.jl`.
+- **`product = :sketch` for `haydock_cf` and the Krylov basis expansion of TDVP** (opt-in).
+  `haydock_cf` takes `product`: `:zipup`, the default, is the step of 0.3 (`apply`, then two
+  truncated sums); `:sketch` takes aₙ = Tr[Φₙ† H Φₙ] from an exact contraction and forms
+  HΦₙ − aₙΦₙ − bₙΦₙ₋₁ in one randomized compression, truncated once in the true metric.
+  `tdvp_evolve` and `evolve_with_tdvp` take `expand_product` for the Krylov vectors of
+  `expand_basis`: `:densitymatrix` (the default) or `:sketch`. On a 5-qubit operator space the
+  sketched recursion matches a dense Lanczos to 1e-8, and the sketched expansion recovers the
+  carry hop of a 64-site chain as the density-matrix one does. CPU only. Test
+  `test/sketch_solvers.jl`.
 
 ### Fixed
 
