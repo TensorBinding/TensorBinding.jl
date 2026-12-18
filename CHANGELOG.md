@@ -44,7 +44,12 @@ bugs without breaking the API.
   χ = 64–128 on 2^12 and 2^16 states ran 1.5–5× faster than with `:densitymatrix`, its error
   within 1.04 times that of the best truncation (density matrix: 1.05–1.43), and McWeeny at
   χ = 32–48 on 4096 states ran 7–20× faster, its distance to the exact projector 4–7 %
-  smaller (4 cores each). CPU only: refused on device tensors. Test `test/sketch_solvers.jl`.
+  smaller (4 cores each). On a deep register in the binary layout it loses accuracy inside the
+  lattice at a saturated bond: on a 2^20 × 2^20 square lattice at χ = 64, the bulk and carry
+  elements of `T_n` were 2.5–15× further from exact than with `:densitymatrix` (the corners
+  closer). The `:auto` layout showed no such loss, and at equal time the sketch at χ = 64
+  was closer than `:densitymatrix` at χ = 32 on every element. CPU only: refused on device
+  tensors. Test `test/sketch_solvers.jl`.
 - **`product = :sketch` for the vector Chebyshev recursions** (opt-in). `KPM_Tn_mps`,
   `get_ldos_online`, `get_dos_stochastic`, `get_exciton_ldos`, `get_exciton_ldos_spatial`,
   `get_exciton_ldos_separation`, `get_exciton_bands` and `get_exciton_continuum` take a new
@@ -54,10 +59,11 @@ bugs without breaking the API.
   `KPM_Tn(…; mode = :mps)` take it through their `product` (its other values still leave the
   vector step as it was). On the package's models (Chern, square and honeycomb lattices,
   exciton registers; bond dimension of H 3–12; 2^20 to 2^50 states) a step at χ = 64–256 ran
-  1.9–6.8× faster on 4 cores, and at a saturated χ the error of the spectral function was
-  1.9–43× lower in 8 of 11 cases and within 7 % in the others. From the end, the middle, a cat
-  state and a standing wave of chains of 2^24 to 2^60 sites, the moments (N = 100) are within
-  2e-6 of exact (`:densitymatrix`: 3e-5). CPU only.
+  1.9–6.8× faster on 4 cores. At χ = 64–128 the error of the spectral function was 1.9–43×
+  lower in 9 of 12 cases, the same in one and 7–20 % higher in two (2D exciton); at χ = 256,
+  near convergence, the two products were within 25 % of each other. From the end, the
+  middle, a cat state and a standing wave of chains of 2^24 to 2^60 sites, the moments
+  (N = 100) are within 2e-6 of exact (`:densitymatrix`: 3e-5). CPU only.
 - **`product = :sketch` for the correction vectors** (opt-in). `get_correction_vector` takes
   `product`: `:auto`, the default, is the behaviour of 0.3; `:sketch` forms the products and
   sums outside the sweeps by randomized compression: the products `H·v` of the cold-start
