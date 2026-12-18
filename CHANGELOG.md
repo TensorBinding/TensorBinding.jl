@@ -43,8 +43,8 @@ bugs without breaking the API.
   as with `:densitymatrix`. On a Chern insulator (bond dimension of H 8), a single step at
   χ = 64–128 on 2^12 and 2^16 states ran 1.5–5× faster than with `:densitymatrix`, its error
   within 1.04 times that of the best truncation (density matrix: 1.05–1.43), and McWeeny at
-  χ = 32–48 on 4096 states ran 7–20× faster, its distance to the exact projector 4–7 %
-  smaller (4 cores each). On a deep register in the binary layout it loses accuracy inside the
+  χ = 32–64 on 2^12 and 2^14 states ran 7–50× faster, its distance to the exact projector
+  4–28 % smaller (4 cores each). On a deep register in the binary layout it loses accuracy inside the
   lattice at a saturated bond: on a 2^20 × 2^20 square lattice at χ = 64, the bulk and carry
   elements of `T_n` were 2.5–15× further from exact than with `:densitymatrix` (the corners
   closer). The `:auto` layout showed no such loss, and at equal time the sketch at χ = 64
@@ -60,10 +60,10 @@ bugs without breaking the API.
   vector step as it was). On the package's models (Chern, square and honeycomb lattices,
   exciton registers; bond dimension of H 3–12; 2^20 to 2^50 states) a step at χ = 64–256 ran
   1.9–6.8× faster on 4 cores. At χ = 64–128 the error of the spectral function was 1.9–43×
-  lower in 9 of 12 cases, the same in one and 7–20 % higher in two (2D exciton); at χ = 256,
-  near convergence, the two products were within 25 % of each other. From the end, the
-  middle, a cat state and a standing wave of chains of 2^24 to 2^60 sites, the moments
-  (N = 100) are within 2e-6 of exact (`:densitymatrix`: 3e-5). CPU only.
+  lower in 9 of 12 cases, the same in one and 7–20 % higher in two (2D exciton); at χ = 256
+  the two products were within 25 % of each other. From the end, the middle, a cat state and
+  a standing wave of chains of 2^24 to 2^60 sites, the moments (N = 100) are within 2e-6 of
+  exact (`:densitymatrix`: 3e-5). CPU only.
 - **`product = :sketch` for the correction vectors** (opt-in). `get_correction_vector` takes
   `product`: `:auto`, the default, is the behaviour of 0.3; `:sketch` forms the products and
   sums outside the sweeps by randomized compression: the products `H·v` of the cold-start
