@@ -24,7 +24,7 @@
                              X_list=nothing, X_groups=nothing, x_groups=nothing,
                              num_x=H.N, num_avg=1, x_start=1, x_end=H.N,
                              kernel=:jackson, lambda=4.0, eta=0.0, m_order=4,
-                             maxdim=100, cutoff=1e-8, product=:densitymatrix,
+                             maxdim=100, cutoff=1e-8, product=nothing,
                              verbose=false, printinfo=false, return_maxlinkdim=false)
         -> Matrix{Float64}, or (; ldos, maxlinkdims) with return_maxlinkdim=true
 
@@ -41,8 +41,9 @@ are generated over `x_start:x_end`, with `num_avg` subpositions per group.
 `kernel=:hodc` uses the HODC reconstruction (`eta`, `m_order`; `eta=0` means
 `1/(Ncheb+1)`); otherwise the standard KPM kernels are available (`:jackson`,
 `:lorentz` with `lambda`, `:fejer`, `:dirichlet`). `maxdim` and `cutoff` truncate
-each MPS recursion step, and `product` (0.3.1: `:densitymatrix`, the default, or `:sketch`;
-see [`KPM_Tn_mps`](@ref)) chooses its product; `verbose` or `printinfo` prints progress
+each MPS recursion step, and `product` (0.3.1: `:densitymatrix` or `:sketch`; `nothing`, the
+default, is the vector recursions' default `:densitymatrix`; see [`KPM_Tn_mps`](@ref))
+chooses its product; `verbose` or `printinfo` prints progress
 every 5 columns.
 
 `return_maxlinkdim=true` returns `(; ldos = result, maxlinkdims)` instead of just
@@ -71,11 +72,11 @@ function get_exciton_ldos_spatial(H::TBHamiltonian, Ncheb::Int, omega_phys_vals;
                                   m_order::Int     = 4,
                                   maxdim::Int      = 100,
                                   cutoff::Real     = 1e-8,
-                                  product::Symbol  = :densitymatrix,
+                                  product::Union{Nothing,Symbol} = nothing,
                                   verbose::Bool    = false,
                                   printinfo::Bool  = false,
                                   return_maxlinkdim::Bool = false)
-    _check_vector_product(product, "get_exciton_ldos_spatial")
+    product = _vector_product(product, "get_exciton_ldos_spatial", H.mpo)
     _ensure_scale!(H)
     _is_exciton_register(H) ||
         error("get_exciton_ldos_spatial: H is not an exciton Hamiltonian (expected the 2L-site electron-hole register of exciton_hamiltonian).")
@@ -149,7 +150,7 @@ end
 """
     get_exciton_ldos(H::TBHamiltonian, X::Int, omega_phys::Real; Ncheb=200,
                      kernel=:jackson, lambda=4.0, eta=0.0, m_order=4, maxdim=40,
-                     cutoff=1e-8, product=:densitymatrix, verbose=false) -> Float64
+                     cutoff=1e-8, product=nothing, verbose=false) -> Float64
     get_exciton_ldos(H::TBHamiltonian, X::Int, omega_phys_vals; <same keywords>)
         -> Vector{Float64}
 
@@ -168,7 +169,7 @@ function get_exciton_ldos(H::TBHamiltonian, X::Int, omega_phys::Real;
                           m_order::Int   = 4,
                           maxdim::Int    = 40,
                           cutoff::Real   = 1e-8,
-                          product::Symbol = :densitymatrix,
+                          product::Union{Nothing,Symbol} = nothing,
                           verbose::Bool  = false)
     ldos = get_exciton_ldos_spatial(H, Ncheb, [omega_phys];
                                     X_list=[X], kernel=kernel,
@@ -186,7 +187,7 @@ function get_exciton_ldos(H::TBHamiltonian, X::Int, omega_phys_vals;
                           m_order::Int   = 4,
                           maxdim::Int    = 40,
                           cutoff::Real   = 1e-8,
-                          product::Symbol = :densitymatrix,
+                          product::Union{Nothing,Symbol} = nothing,
                           verbose::Bool  = false)
     ldos = get_exciton_ldos_spatial(H, Ncheb, omega_phys_vals;
                                     X_list=[X], kernel=kernel,
@@ -204,7 +205,7 @@ end
 """
     get_exciton_ldos_separation(H, Ncheb, omega_phys_vals; d_list, R_list=1:H.N,
                                 boundary=:open, kernel=:jackson, lambda=4.0, eta=0.0,
-                                m_order=4, maxdim=100, cutoff=1e-8, product=:densitymatrix,
+                                m_order=4, maxdim=100, cutoff=1e-8, product=nothing,
                                 verbose=false, printinfo=false) -> Array{Float64,3}
 
 Relative-separation-resolved exciton LDOS
@@ -238,10 +239,10 @@ function get_exciton_ldos_separation(H::TBHamiltonian, Ncheb::Int, omega_phys_va
                                      m_order::Int     = 4,
                                      maxdim::Int      = 100,
                                      cutoff::Real     = 1e-8,
-                                     product::Symbol  = :densitymatrix,
+                                     product::Union{Nothing,Symbol} = nothing,
                                      verbose::Bool    = false,
                                      printinfo::Bool  = false)
-    _check_vector_product(product, "get_exciton_ldos_separation")
+    product = _vector_product(product, "get_exciton_ldos_separation", H.mpo)
     _ensure_scale!(H)
     _is_exciton_register(H) ||
         error("get_exciton_ldos_separation: H is not an exciton Hamiltonian (expected the 2L-site electron-hole register of exciton_hamiltonian).")

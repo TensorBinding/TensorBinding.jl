@@ -896,7 +896,7 @@ end
 
 """
     haydock_cf(H_mpo::MPO, seed::MPO, N_steps::Int; maxdim=200, cutoff=1e-8,
-               verbose=false, product=:zipup)
+               verbose=false, product=nothing)
         -> (a, b, basis, norm0)
 
 Haydock (Lanczos) recursion with H_mpo acting on MPO vectors from the left.
@@ -920,9 +920,9 @@ recovered via `haydock_resolve_mpo(a, b, basis, z)`.
 `H_mpo` must be Hermitian (then H· is Hermitian for Tr[A† B] and every aₙ is real);
 the seed may be any MPO on the same sites, real or complex.
 
-`product` sets how each step is formed. `:zipup` (the default) is the step of 0.3: the
-product H·Φₙ by ITensors' `apply` (its zip-up for two MPOs) at `maxdim` and `cutoff`,
-aₙ from it, and the two sums, each truncated. `:sketch` (0.3.1, opt-in) takes aₙ =
+`product` sets how each step is formed. `nothing` (the default, 0.3.1) is the Haydock
+default, `:zipup`, the step of 0.3: the product H·Φₙ by ITensors' `apply` (its zip-up for
+two MPOs) at `maxdim` and `cutoff`, aₙ from it, and the two sums, each truncated. `:sketch` (0.3.1, opt-in) takes aₙ =
 Tr[Φₙ† H Φₙ] from an exact contraction and forms H·Φₙ − aₙΦₙ − bₙΦₙ₋₁ in one randomized
 compression (successive randomized compression, Camaño, Epperly and Tropp,
 arXiv:2504.06475), truncated once at `maxdim` and `cutoff` relative to its norm: no
@@ -933,7 +933,8 @@ function haydock_cf(H_mpo::MPO, seed::MPO, N_steps::Int;
                     maxdim::Int     = 200,
                     cutoff::Real    = 1e-8,
                     verbose::Bool   = false,
-                    product::Symbol = :zipup)
+                    product::Union{Nothing,Symbol} = nothing)
+    product = _resolve_product(:haydock, product, H_mpo, seed)
     product in (:zipup, :sketch) || throw(ArgumentError(
         "haydock_cf: product is :zipup or :sketch, got $(repr(product))"))
     product === :sketch && _check_sketch_host(H_mpo, seed)

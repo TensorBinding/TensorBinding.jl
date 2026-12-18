@@ -25,7 +25,7 @@
 """
     get_ldos_online(H::TBHamiltonian, Ncheb::Int, X::Int, ω_phys_vals;
                     kernel=:jackson, lambda=4.0, maxdim=100, cutoff=1e-8,
-                    product=:densitymatrix, verbose=false,
+                    product=nothing, verbose=false,
                     nambu_proj=false, proj_nambu=nothing, spin_proj=false,
                     proj_s=nothing, layer_proj=false, proj_layer=nothing,
                     sublat_proj=false, proj_sl=nothing)
@@ -45,8 +45,9 @@ Auxiliary DOF sectors are summed by running the recursion once per requested sec
 - `kernel`, `lambda` — KPM kernel (`:jackson`, `:lorentz` with `lambda`, `:fejer`,
   `:dirichlet`).
 - `maxdim`, `cutoff` — truncation of each MPS recursion step.
-- `product` — the product of each step (0.3.1): `:densitymatrix` (default, the 0.3 step) or
-  `:sketch`, one randomized compression per step (see [`KPM_Tn_mps`](@ref)).
+- `product` — the product of each step (0.3.1): `:densitymatrix` (the 0.3 step) or
+  `:sketch`, one randomized compression per step (see [`KPM_Tn_mps`](@ref)); `nothing`, the
+  default, is the vector recursions' default `:densitymatrix`.
 - `verbose` — print the bond dimension every 10 Chebyshev steps and at the last.
 
 **Auxiliary DOF projections** (same interface as `get_bands` and `get_ldos_spatial`):
@@ -82,7 +83,7 @@ function get_ldos_online(H::TBHamiltonian, Ncheb::Int, X::Int, ω_phys_vals;
                           lambda::Real   = 4.0,
                           maxdim::Int    = 100,
                           cutoff::Real   = 1e-8,
-                          product::Symbol = :densitymatrix,
+                          product::Union{Nothing,Symbol} = nothing,
                           verbose::Bool  = false,
                           # Auxiliary DOF projections — same interface as get_bands:
                           nambu_proj::Bool  = false,
@@ -93,7 +94,7 @@ function get_ldos_online(H::TBHamiltonian, Ncheb::Int, X::Int, ω_phys_vals;
                           proj_layer        = nothing,
                           sublat_proj::Bool = false,
                           proj_sl           = nothing)
-    _check_vector_product(product, "get_ldos_online")
+    product = _vector_product(product, "get_ldos_online", H.mpo)
     _ensure_scale!(H)
 
     Ham_n = _scaled_hamiltonian(H; cutoff=cutoff)
@@ -220,12 +221,13 @@ sample groups of the plan: `num_x` for the default 1D sweep, `num_x × num_y` fo
   `cutoff = nothing` is `min(1e-8, 1e-4/D)` in `:mpo` mode (D the dimension of the site
   space), `1e-8` with `product = :zipup` and in `:mps` mode.
 - `product` (0.3, `:mpo` mode): the MPO × MPO product of the recursion (see
-  [`KPM_Tn`](@ref)). `:densitymatrix` (default since 0.3) keeps the boundary of a large
-  system and reads each diagonal out at the term-sum cutoff of the site space; `:zipup` is
-  the 0.2 step, which loses it (the edges of a 2^12 × 2^12 lattice).
+  [`KPM_Tn`](@ref)). `nothing` (default, 0.3.1) is the operator recursions' default,
+  `:densitymatrix` (since 0.3), which keeps the boundary of a large system and reads each
+  diagonal out at the term-sum cutoff of the site space; `:zipup` is the 0.2 step, which
+  loses it (the edges of a 2^12 × 2^12 lattice).
   In `:mps` mode `product = :sketch` (0.3.1) forms each step of the vector recursions in
   one randomized compression (see [`KPM_Tn_mps`](@ref)); the other values leave the 0.3
-  step there.
+  step there, and `nothing` is the vector recursions' default (the 0.3 step).
 - `verbose` : print progress (every 15 steps in `:mpo` mode, every 15 positions in
   `:mps` mode). Default `false`.
 
@@ -298,7 +300,7 @@ function get_ldos_spatial(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
                            lambda::Real   = 4.0,
                            maxdim::Int    = 100,
                            cutoff         = nothing,
-                           product::Symbol = :densitymatrix,
+                           product::Union{Nothing,Symbol} = nothing,
                            verbose::Bool  = false,
                            ordering::Symbol = :physical,
                            conumber_orientation::Symbol = :standard,
@@ -414,6 +416,7 @@ function get_ldos_spatial(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
     I_mpo = physical_projector(H)
     Ham_n = _scaled_hamiltonian(H; identity=I_mpo)
     D_sp  = _site_space_dim(H.sites)
+    product = _resolve_product(mode === :mps ? :kpm_vector : :kpm_operator, product, H.mpo)
     cut   = mode === :mpo ? _kpm_cutoff(cutoff, product, D_sp, "get_ldos_spatial") :
                             something(cutoff, 1e-8)
     dcut  = _kpm_diag_cutoff(cut, product, D_sp)

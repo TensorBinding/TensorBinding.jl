@@ -316,7 +316,7 @@ end
 """
     tdvp_evolve(H, psi, dt; maxdim=200, cutoff=1e-10, normalize=true,
                 reverse_step=true, outputlevel=0, nsite=2, expand_basis=false,
-                expand_krylovdim=2, expand_cutoff=1e-10, expand_product=:densitymatrix) -> MPS
+                expand_krylovdim=2, expand_cutoff=1e-10, expand_product=nothing) -> MPS
 
 Apply one TDVP step to `psi` under Hamiltonian `H` for time `dt`.
 
@@ -351,9 +351,10 @@ function tdvp_evolve(
     expand_basis = false,
     expand_krylovdim = 2,
     expand_cutoff = 1e-10,
-    expand_product = :densitymatrix,
+    expand_product = nothing,
 )
     _warn_no_reverse_step("tdvp_evolve", reverse_step)
+    expand_product = _resolve_product(:tdvp_expand, expand_product, H isa MPO ? H : nothing, psi)
     _check_expand_basis("tdvp_evolve", H, expand_basis, nsite; expand_krylovdim,
                         product = expand_product)
     if expand_basis
@@ -422,7 +423,7 @@ end
     evolve_with_tdvp(H, psi0, nsteps, dt; normalize_each_step=true, maxdim=200,
                      cutoff=1e-10, reverse_step=true, outputlevel=0, nsite=2,
                      expand_basis=false, expand_every=4, expand_krylovdim=2,
-                     expand_cutoff=1e-10, expand_product=:densitymatrix)
+                     expand_cutoff=1e-10, expand_product=nothing)
         -> Vector{MPS}
 
 Run a TDVP loop for `nsteps` steps of size `dt` under a fixed Hamiltonian `H`,
@@ -446,8 +447,8 @@ Krylov vectors H|ψ⟩, …, H^k|ψ⟩ (`k = expand_krylovdim`) orthogonal to th
 (2020)). The vectors are truncated at `maxdim` and `cutoff`, the added basis at
 `expand_cutoff`. `expand_product = :sketch` (0.3.1, opt-in) forms the vectors by successive
 randomized compression (Camaño, Epperly and Tropp, arXiv:2504.06475), truncated once in the
-true metric, in place of the density-matrix `apply` (`:densitymatrix`, the default; CPU
-only). The state is unchanged (keep `expand_cutoff` well above the rounding
+true metric, in place of the density-matrix `apply` (`:densitymatrix`, to which the default
+`nothing` resolves; CPU only). The state is unchanged (keep `expand_cutoff` well above the rounding
 floor: at 1e-14 it once moved a state by 1.3e-6). Between an enlargement and the step the
 bonds exceed `maxdim` (16 at `maxdim = 12` below); the step truncates them. In the runs
 below the enlarged evolution took up to 2.2 times as long as plain TDVP.
@@ -496,9 +497,11 @@ function evolve_with_tdvp(H, psi0, nsteps, dt;
     expand_every = 4,
     expand_krylovdim = 2,
     expand_cutoff = 1e-10,
-    expand_product = :densitymatrix,
+    expand_product = nothing,
 )
     _warn_no_reverse_step("evolve_with_tdvp", reverse_step)
+    expand_product = _resolve_product(:tdvp_expand, expand_product, H isa MPO ? H : nothing,
+                                      psi0)
     _check_expand_basis("evolve_with_tdvp", H, expand_basis, nsite; expand_every,
                         expand_krylovdim, product = expand_product)
     return _trajectory(psi0, nsteps, MPS) do step, psi

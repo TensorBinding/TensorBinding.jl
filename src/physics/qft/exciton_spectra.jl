@@ -18,7 +18,7 @@
     get_exciton_bands(H_QFT, H, Ncheb, omega_phys_vals; Q_list=nothing, Q_groups=nothing,
                       num_q=nothing, num_avg=1, q_start=nothing, q_end=nothing,
                       kernel=:jackson, lambda=4.0, eta=0.0, m_order=4, maxdim=100,
-                      cutoff=1e-8, product=:densitymatrix, verbose=false, printinfo=false,
+                      cutoff=1e-8, product=nothing, verbose=false, printinfo=false,
                       q_groups=nothing, K_list=nothing, K_groups=nothing, k_groups=nothing,
                       num_k=H.N, k_start=1, k_end=H.N) -> Matrix{Float64}
 
@@ -43,8 +43,9 @@ coarse cells) and in `get_exciton_continuum` differ, e.g. `[1, 4, 7, 10, 13]` an
 `[1, 5, 8, 12, 16]` for `N = 16`, `num_q = 5`: pass `Q_list` to both to compare them
 at the same momenta.
 
-`maxdim` and `cutoff` truncate each MPS recursion step, and `product` (0.3.1: `:densitymatrix`,
-the default, or `:sketch`; see [`KPM_Tn_mps`](@ref)) chooses its product.
+`maxdim` and `cutoff` truncate each MPS recursion step, and `product` (0.3.1: `:densitymatrix`
+or `:sketch`; `nothing`, the default, is the vector recursions' default `:densitymatrix`; see
+[`KPM_Tn_mps`](@ref)) chooses its product.
 
 **Normalisation:** the package's KPM convention (see [`get_ldos_from_mun`](@ref)): with
 the convolution kernels the result is the spectral density per unit rescaled energy
@@ -72,11 +73,11 @@ function get_exciton_bands(H_QFT::MPO, H::TBHamiltonian, Ncheb::Int, omega_phys_
                            m_order::Int     = 4,
                            maxdim::Int      = 100,
                            cutoff::Real     = 1e-8,
-                           product::Symbol  = :densitymatrix,
+                           product::Union{Nothing,Symbol} = nothing,
                            verbose::Bool    = false,
                            printinfo::Bool  = false)
     _require_binary_position_space(H, "get_exciton_bands")
-    _check_vector_product(product, "get_exciton_bands")
+    product = _vector_product(product, "get_exciton_bands", H.mpo)
     _ensure_scale!(H)
     _is_exciton_register(H) ||
         error("get_exciton_bands: H is not an exciton Hamiltonian (expected the 2L-site electron-hole register of exciton_hamiltonian).")
@@ -165,7 +166,7 @@ end
                           Q_list=nothing, num_q=H.N, q_start=1, q_end=H.N,
                           N_sample=4, k_list=nothing, seed=42, normalize=true,
                           kernel=:jackson, lambda=4.0, eta=0.0, m_order=4,
-                          maxdim=100, cutoff=1e-8, product=:densitymatrix,
+                          maxdim=100, cutoff=1e-8, product=nothing,
                           verbose=false, printinfo=false) -> Matrix{Float64}
 
 Stochastic MPS-KPM trace over the electron-hole continuum at fixed total
@@ -193,8 +194,9 @@ With `normalize=true` (default), the result estimates the per-relative-momentum
 average `(1/N) * Tr_Q`. With `normalize=false`, it is multiplied by `H.N` and
 estimates the total fixed-`Q` trace `Tr_Q`.
 
-`maxdim` and `cutoff` truncate each MPS recursion step, and `product` (0.3.1: `:densitymatrix`,
-the default, or `:sketch`; see [`KPM_Tn_mps`](@ref)) chooses its product.
+`maxdim` and `cutoff` truncate each MPS recursion step, and `product` (0.3.1: `:densitymatrix`
+or `:sketch`; `nothing`, the default, is the vector recursions' default `:densitymatrix`; see
+[`KPM_Tn_mps`](@ref)) chooses its product.
 
 **Normalisation:** the package's KPM convention (see [`get_ldos_from_mun`](@ref)): with
 the convolution kernels the result is the spectral density per unit rescaled energy
@@ -217,11 +219,11 @@ function get_exciton_continuum(H_QFT::MPO, H::TBHamiltonian, Ncheb::Int, omega_p
                                m_order::Int     = 4,
                                maxdim::Int      = 100,
                                cutoff::Real     = 1e-8,
-                               product::Symbol  = :densitymatrix,
+                               product::Union{Nothing,Symbol} = nothing,
                                verbose::Bool    = false,
                                printinfo::Bool  = false)
     _require_binary_position_space(H, "get_exciton_continuum")
-    _check_vector_product(product, "get_exciton_continuum")
+    product = _vector_product(product, "get_exciton_continuum", H.mpo)
     _ensure_scale!(H)
     _is_exciton_register(H) ||
         error("get_exciton_continuum: H is not an exciton Hamiltonian (expected the 2L-site electron-hole register of exciton_hamiltonian).")

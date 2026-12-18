@@ -91,6 +91,16 @@ function _check_purification_product(product::Symbol, fname::AbstractString)
     return product
 end
 
+# The product of a purification entry point (0.3.1): a value you pass, checked, or with
+# `nothing` the default of the family (`_resolve_product(:purification, …)`, core/Sketch.jl
+# §5), which falls back to the 0.3 product on tensors the sketch does not take. A `:kpm`
+# density (`method`) takes `:zipup` only, so `nothing` is `:zipup` there.
+function _purification_product(product, fname::AbstractString, tensors...;
+                               method::Symbol = :mcweeny)
+    product === nothing || return _check_purification_product(product, fname)
+    return method === :kpm ? :zipup : _resolve_product(:purification, nothing, tensors...)
+end
+
 # The products that run the 0.2 loop (the density-matrix `+`, the residual of that `+`):
 # the zip-up and its memory-lean twin.
 _zipup_loop(product::Symbol) = product === :zipup || product === :lean
@@ -211,7 +221,9 @@ const _DENSITY_KEY = WeakKeyDict{MPO,Tuple}()
 # the KPM density). A request with a true-metric product reuses only a density of that
 # product; one with the zip-up or lean product reuses any density at its key, as up to 0.2,
 # so that a projector computed first with `get_density(H; product)` serves the callers that
-# keep the zip-up (the RPA bubbles).
+# keep the zip-up (the RPA bubbles). A request at the default product (`product = nothing`,
+# 0.3.1) also reuses any density at its key, whatever the default resolves to, so that a
+# projector computed with a product of your choice serves the default calls that follow.
 const _DENSITY_PRODUCT = WeakKeyDict{MPO,Symbol}()
 
 # The key of a density matrix: (:mcweeny, ϵF), (:sp2, Nel) or
@@ -235,12 +247,13 @@ function _store_density!(H, ρ::MPO, key::Tuple; product::Symbol = :zipup)
     return ρ
 end
 
-function _cached_density(H, key::Tuple; product::Symbol = :zipup)
+function _cached_density(H, key::Tuple; product::Union{Nothing,Symbol} = :zipup)
     ρ = H._density_cache
     ρ === nothing && return nothing
     stored = get(_DENSITY_KEY, ρ, nothing)
     stored === nothing && return ρ
     stored == key || return nothing
+    product === nothing && return ρ
     return (_zipup_loop(product) || get(_DENSITY_PRODUCT, ρ, :zipup) === product) ? ρ : nothing
 end
 
@@ -301,7 +314,7 @@ end
 
 """
     mcweeny_purify(ρ0; maxiters=30, maxdim=40, cutoff=nothing,
-                  tol=1e-5, verbose=false, product=:zipup) -> MPO
+                  tol=1e-5, verbose=false, product=nothing) -> MPO
 
 Iterate the McWeeny map  ρ_{n+1} = 3ρ_n² - 2ρ_n³  until the
 idempotency residual ‖ρ² - ρ‖/‖ρ‖ < `tol`, or until ‖ρ² - ρ‖ stops falling (the
@@ -321,7 +334,8 @@ quietly; a warning comes when the bond is at `maxdim`, or the residual is above 
                the dimension of the site space); a value you set is used as given
 - `tol`      : convergence threshold on ‖ρ²−ρ‖/‖ρ‖
 - `verbose`  : print the residual every 15 iterations
-- `product`  : the MPO × MPO product (0.3). `:zipup` (default) is the 0.2 loop.
+- `product`  : the MPO × MPO product (0.3). `nothing` (default, 0.3.1) is the purifications'
+               default, `:zipup`, the 0.2 loop.
                `:densitymatrix`, `:exact`, `:wide` or `:sketch` (0.3.1) truncate in the
                true metric (core/MPOTools.jl §8): exact sums, the residual from the exact
                difference and the size-aware cutoff above. `:lean` is the 0.2 loop
@@ -366,8 +380,8 @@ function mcweeny_purify(ρ0::MPO;
                         cutoff::Union{Nothing,Real} = nothing,
                         tol::Float64    = 1e-5,
                         verbose::Bool   = false,
-                        product::Symbol = :zipup)
-    _check_purification_product(product, "mcweeny_purify")
+                        product::Union{Nothing,Symbol} = nothing)
+    product = _purification_product(product, "mcweeny_purify", ρ0)
     cut = _purification_cutoff(cutoff, product, ρ0, "mcweeny_purify")
     progress = verbose ? function (iter, err, ρ)
         iter % 15 == 0 &&
@@ -465,7 +479,7 @@ end
 
 """
     sp2_purify(ρ0, Nel; maxiters=40, maxdim=40, cutoff=nothing,
-               tol=1e-5, verbose=false, product=:zipup) -> MPO
+               tol=1e-5, verbose=false, product=nothing) -> MPO
 
 Iterate the SP2 map until convergence:
 
@@ -497,8 +511,8 @@ function sp2_purify(ρ0::MPO, Nel::Real;
                     cutoff::Union{Nothing,Real} = nothing,
                     tol::Float64    = 1e-5,
                     verbose::Bool   = false,
-                    product::Symbol = :zipup)
-    _check_purification_product(product, "sp2_purify")
+                    product::Union{Nothing,Symbol} = nothing)
+    product = _purification_product(product, "sp2_purify", ρ0)
     cut = _purification_cutoff(cutoff, product, ρ0, "sp2_purify")
     progress = verbose ? function (iter, err, ρ)
         println("SP2 iter $iter: ‖ρ²-ρ‖/‖ρ‖ = $err, maxlinkdim = $(ITensorMPS.maxlinkdim(ρ))")
@@ -658,7 +672,7 @@ end
 
 """
     mcweeny_purify(H::TBHamiltonian; ϵF=0.0, maxiters=30, maxdim=40, cutoff=nothing,
-                   tol=1e-5, verbose=false, product=:zipup) -> MPO
+                   tol=1e-5, verbose=false, product=nothing) -> MPO
 
 High-level overload: builds the initial guess from `H`, runs McWeeny purification,
 caches the result in `H._density_cache` (recorded with `ϵF`, which `get_density`
@@ -676,9 +690,9 @@ function mcweeny_purify(H::TBHamiltonian;
                         cutoff::Union{Nothing,Real} = nothing,
                         tol::Float64    = 1e-5,
                         verbose::Bool   = false,
-                        product::Symbol = :zipup)
+                        product::Union{Nothing,Symbol} = nothing)
     _require_all_cells(H, "mcweeny_purify")
-    _check_purification_product(product, "mcweeny_purify")
+    product = _purification_product(product, "mcweeny_purify", H.mpo)
     ρ0 = purification_initial_guess(H; ϵF=ϵF, maxdim=maxdim)
     ρ  = mcweeny_purify(ρ0; maxiters=maxiters, maxdim=maxdim, cutoff=cutoff,
                             tol=tol, verbose=verbose, product=product)
@@ -688,7 +702,7 @@ end
 
 """
     sp2_purify(H::TBHamiltonian; Nel=_half_filling(H), maxiters=40, maxdim=40,
-               cutoff=nothing, tol=1e-5, verbose=false, product=:zipup) -> MPO
+               cutoff=nothing, tol=1e-5, verbose=false, product=nothing) -> MPO
 
 High-level overload: builds the initial guess from `H`, runs SP2 purification,
 caches the result in `H._density_cache` (recorded with `Nel`, which `get_density`
@@ -704,9 +718,9 @@ function sp2_purify(H::TBHamiltonian;
                     cutoff::Union{Nothing,Real} = nothing,
                     tol::Float64    = 1e-5,
                     verbose::Bool   = false,
-                    product::Symbol = :zipup)
+                    product::Union{Nothing,Symbol} = nothing)
     _require_all_cells(H, "sp2_purify")
-    _check_purification_product(product, "sp2_purify")
+    product = _purification_product(product, "sp2_purify", H.mpo)
     ρ0 = purification_initial_guess(H; maxdim=maxdim)
     ρ  = sp2_purify(ρ0, Nel; maxiters=maxiters, maxdim=maxdim, cutoff=cutoff,
                               tol=tol, verbose=verbose, product=product)
@@ -721,7 +735,7 @@ end
 """
     get_density(H::TBHamiltonian; method=:mcweeny, ϵF=0.0, Ncheb=150, kernel=:jackson,
                 lambda=4.0, maxdim=40, cutoff=nothing, Nel=_half_filling(H), maxiters=30,
-                tol=1e-5, verbose=false, product=:zipup) -> MPO
+                tol=1e-5, verbose=false, product=nothing) -> MPO
 
 Compute and cache the zero-temperature density matrix P = θ(ϵF − H).
 
@@ -729,7 +743,9 @@ If `H._density_cache` holds a density matrix computed by the same `method` for t
 same projector (`ϵF` for `:mcweeny` and `:kpm`, `Nel` for `:sp2`, and for `:kpm` the
 Chebyshev order expanded, `kernel` and `lambda`), or one stored there by hand, it is
 returned immediately, whatever the truncation keywords (`maxdim`, `cutoff`,
-`maxiters`, `tol`, `product`); any other is recomputed (and replaced). Set
+`maxiters`, `tol`); a `product` you pass other than `:zipup` or `:lean` takes only a density
+purified with it, the default (`product = nothing`) takes any. Any other is recomputed (and
+replaced). Set
 `H._density_cache = nothing` to force a fresh computation. An unknown `method` is an
 error even when a density matrix is cached (up to v0.1.1 the cache answered every
 method, Fermi level, `Nel` and order).
@@ -757,10 +773,11 @@ method, Fermi level, `Nel` and order).
 - `maxiters`: Maximum purification iterations. Default `30`.
 - `tol`     : Idempotency convergence tolerance (purification). Default `1e-5`.
 - `verbose` : Print iteration progress. Default `false`.
-- `product` : The MPO × MPO product of the purifications (0.3; `:zipup`, the default,
-  `:lean`, `:densitymatrix`, `:exact`, `:wide` or `:sketch`; see `mcweeny_purify`). The `:kpm` density
-  takes `:zipup` only: it expands the cached Chebyshev list, which `KPM_Tn(H, N;
-  product)` builds with the product of your choice.
+- `product` : The MPO × MPO product of the purifications (0.3; `nothing`, the default, is
+  the purifications' default `:zipup`; `:zipup`, `:lean`, `:densitymatrix`, `:exact`,
+  `:wide` or `:sketch`; see `mcweeny_purify`). The `:kpm` density takes `:zipup` only: it
+  expands the cached Chebyshev list, which `KPM_Tn(H, N; product)` builds with the product
+  of your choice.
 
 Every method assumes a Hermitian `H` and warns, once per session, when ‖H − H†‖/‖H‖
 (Frobenius norms) is above 1e-6 (see `purification_initial_guess`, also for what the check
@@ -778,13 +795,13 @@ function get_density(H::TBHamiltonian;
                      maxiters::Int    = 30,
                      tol::Float64     = 1e-5,
                      verbose::Bool    = false,
-                     product::Symbol  = :zipup)
+                     product::Union{Nothing,Symbol} = nothing)
 
     method === :kpm || _require_all_cells(H, "get_density(method=:$method)")
     method in (:mcweeny, :sp2, :kpm) ||
         error("Unknown method: $method. Choose :mcweeny, :sp2, or :kpm")
-    _check_purification_product(product, "get_density")
-    method === :kpm && product !== :zipup &&
+    product === nothing || _check_purification_product(product, "get_density")
+    method === :kpm && product !== nothing && product !== :zipup &&
         throw(ArgumentError("get_density: product applies to the purifications " *
                             "(:mcweeny, :sp2); the :kpm density expands the cached " *
                             "Chebyshev list: build it with KPM_Tn(H, N; product)"))
@@ -792,6 +809,7 @@ function get_density(H::TBHamiltonian;
     key = _density_key(method; ϵF=ϵF, Nel=Nel, Ncheb=_kpm_density_order(H, Ncheb),
                        kernel=kernel, lambda=lambda)
     cached = _cached_density(H, key; product)
+    product = _purification_product(product, "get_density", H.mpo; method)
     if cached !== nothing
         verbose && println("get_density: returning cached density matrix")
         return cached
@@ -877,7 +895,7 @@ end
 
 """
     sign_mpo(A::MPO, sites; scale=1.0, maxdim=500, cutoff=nothing,
-             maxiters=30, tol=1e-5, verbose=false, product=:zipup) -> MPO
+             maxiters=30, tol=1e-5, verbose=false, product=nothing) -> MPO
 
 Compute `sign(A)` for a Hermitian MPO `A` via two McWeeny purifications:
 
@@ -912,8 +930,8 @@ function sign_mpo(A::MPO, sites;
                   maxiters::Int   = 30,
                   tol::Float64    = 1e-5,
                   verbose::Bool   = false,
-                  product::Symbol = :zipup)
-    _check_purification_product(product, "sign_mpo")
+                  product::Union{Nothing,Symbol} = nothing)
+    product = _purification_product(product, "sign_mpo", A)
     _warn_nonhermitian(A, "sign_mpo")
     cut = _purification_cutoff(cutoff, product, A, "sign_mpo")
     Id  = MPO(sites, "Id")
@@ -937,7 +955,7 @@ end
 """
     get_ldos_drho(H::TBHamiltonian, ω; mode=:mpo, dmu=0.05, maxdim=40,
                   cutoff=nothing, maxiters=30, tol=1e-5, verbose=false,
-                  product=:zipup) -> MPO or MPS
+                  product=nothing) -> MPO or MPS
 
     get_ldos_drho(H::TBHamiltonian, ωs::AbstractVector; ...) -> Vector{MPO} or Vector{MPS}
 
@@ -986,11 +1004,11 @@ function get_ldos_drho(H::TBHamiltonian, ω::Real;
                        maxiters::Int   = 30,
                        tol::Float64    = 1e-5,
                        verbose::Bool   = false,
-                       product::Symbol = :zipup)
+                       product::Union{Nothing,Symbol} = nothing)
     _in_layout(H) || _require_binary_position_space(H, "get_ldos_drho")
     mode in (:mpo, :mps) ||
         error("get_ldos_drho: mode must be :mpo or :mps, got :$mode")
-    _check_purification_product(product, "get_ldos_drho")
+    product = _purification_product(product, "get_ldos_drho", H.mpo)
     _ensure_scale!(H)
     cut = _purification_cutoff(cutoff, product, H.mpo, "get_ldos_drho")
 
@@ -1012,7 +1030,7 @@ end
 
 """
     get_dos_drho(H::TBHamiltonian, ω; dmu=0.05, maxdim=40, cutoff=nothing,
-                 maxiters=30, tol=1e-5, verbose=false, product=:zipup) -> Float64
+                 maxiters=30, tol=1e-5, verbose=false, product=nothing) -> Float64
 
     get_dos_drho(H::TBHamiltonian, ωs::AbstractVector; ...) -> Vector{Float64}
 
@@ -1032,9 +1050,9 @@ function get_dos_drho(H::TBHamiltonian, ω::Real;
                       maxiters::Int   = 30,
                       tol::Float64    = 1e-5,
                       verbose::Bool   = false,
-                      product::Symbol = :zipup)
+                      product::Union{Nothing,Symbol} = nothing)
     _in_layout(H) || _require_binary_position_space(H, "get_dos_drho")
-    _check_purification_product(product, "get_dos_drho")
+    product = _purification_product(product, "get_dos_drho", H.mpo)
     _ensure_scale!(H)
     cut = _purification_cutoff(cutoff, product, H.mpo, "get_dos_drho")
 
@@ -1053,7 +1071,7 @@ function get_dos_drho(H::TBHamiltonian, ωs::AbstractVector{<:Real};
                       maxiters::Int   = 30,
                       tol::Float64    = 1e-5,
                       verbose::Bool   = false,
-                      product::Symbol = :zipup)
+                      product::Union{Nothing,Symbol} = nothing)
     return [get_dos_drho(H, ω; dmu=dmu, maxdim=maxdim, cutoff=cutoff,
                          maxiters=maxiters, tol=tol, verbose=verbose, product=product)
             for ω in ωs]
@@ -1068,7 +1086,7 @@ function get_ldos_drho(H::TBHamiltonian, ωs::AbstractVector{<:Real};
                        maxiters::Int   = 30,
                        tol::Float64    = 1e-5,
                        verbose::Bool   = false,
-                       product::Symbol = :zipup)
+                       product::Union{Nothing,Symbol} = nothing)
     return [get_ldos_drho(H, ω; mode=mode, dmu=dmu, maxdim=maxdim, cutoff=cutoff,
                           maxiters=maxiters, tol=tol, verbose=verbose, product=product)
             for ω in ωs]

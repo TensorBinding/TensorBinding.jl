@@ -110,7 +110,9 @@ export chern_marker_gpu, get_bands_gpu, get_correction_vector_gpu, get_dos_stoch
 #                            → Utils, gpu/device*
 # core/Sketch.jl             randomized compression (SRC) of sums of MPO–MPS and MPO–MPO
 #                            products (_sketch_sum, _sketch_mpo_sum, _sketch_apply,
-#                            _sketch_product), deterministic test vectors
+#                            _sketch_product), deterministic test vectors; the default
+#                            `product` of the public entry points (_resolve_product,
+#                            _PRODUCT_DEFAULT by family, a fallback for QN or device tensors)
 #                            → Utils
 # lattice/automata.jl        exact carry-automaton MPOs of lattice operators (_automaton_mpo:
 #                            per-register carry transducers, direct sum, exact minimisation),

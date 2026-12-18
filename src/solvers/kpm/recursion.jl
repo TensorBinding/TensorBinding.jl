@@ -236,6 +236,11 @@ function _check_vector_product(product::Symbol, fname::AbstractString)
     return product
 end
 
+# The product of a vector recursion, with `nothing` (0.3.1) the default of the vector
+# recursions (`_resolve_product(:kpm_vector, …)`, core/Sketch.jl §5), checked.
+_vector_product(product, fname::AbstractString, tensors...) =
+    _check_vector_product(_resolve_product(:kpm_vector, product, tensors...), fname)
+
 """
     _kpm_cutoff(cutoff, product::Symbol, D::Real, fname; default=1e-8) -> Real
 
@@ -288,7 +293,7 @@ end
 """
     KPM_Tn(H_mpo::MPO, N::Int, sites; scale=nothing, center=0.0, identity_mpo=nothing,
            maxdim=40, dmrg_nsweeps=5, dmrg_maxdim=[10, 20, 40], dmrg_linkdim=4,
-           cutoff=nothing, product=:densitymatrix, verbose=true) -> (Tn_list, scale, center)
+           cutoff=nothing, product=nothing, verbose=true) -> (Tn_list, scale, center)
 
 Build the list of Chebyshev MPOs `T_n((H−center·I)/scale)` for `n = 0…N`.
 
@@ -306,9 +311,10 @@ Build the list of Chebyshev MPOs `T_n((H−center·I)/scale)` for `n = 0…N`.
 - `maxdim`, `cutoff` : truncation of each recursion step. Default `maxdim = 40`;
   `cutoff = nothing` is `min(1e-8, 1e-4/D)` (D the dimension of the site space;
   `_kpm_cutoff`), and `1e-8` with `product = :zipup`.
-- `product` (0.3): the MPO × MPO product of each step. `:densitymatrix` (default since 0.3)
-  truncates in the true metric at about the zip-up's cost, with environments of `χ_H²χ²`
-  numbers per bond (0.8 GB at χ_H = 12, χ = 600; warned above half the free memory).
+- `product` (0.3): the MPO × MPO product of each step. `nothing` (default, 0.3.1) is the
+  operator recursions' default, `:densitymatrix` (since 0.3), which truncates in the true
+  metric at about the zip-up's cost, with environments of `χ_H²χ²` numbers per bond
+  (0.8 GB at χ_H = 12, χ = 600; warned above half the free memory).
   `:zipup` is the 0.2 step, ITensorMPS's zip-up `apply`, which truncates in a
   non-orthonormal basis and loses the boundary of a large system (the ends of an open 2^20
   chain at `1e-8`). `:exact` and `:wide` are the other choices of `_mpo_product`
@@ -337,8 +343,9 @@ function KPM_Tn(H_mpo::MPO, N::Int, sites;
                 dmrg_maxdim        = [10, 20, 40],
                 dmrg_linkdim::Int  = 4,
                 cutoff             = nothing,
-                product::Symbol    = :densitymatrix,
+                product::Union{Nothing,Symbol} = nothing,
                 verbose::Bool    = true)
+    product = _resolve_product(:kpm_operator, product, H_mpo)
 
     # ── Spectral bounds ───────────────────────────────────────────────────
     if isnothing(scale)
@@ -370,7 +377,7 @@ end
 
 """
     KPM_Tn(H::TBHamiltonian, Ncheb::Int; mode=:mpo, psi0=nothing,
-           maxdim=40, cutoff=nothing, product=:densitymatrix, dmrg_nsweeps=5,
+           maxdim=40, cutoff=nothing, product=nothing, dmrg_nsweeps=5,
            dmrg_maxdim=[10, 20, 40], dmrg_linkdim=4, verbose=false)
         -> (Tn_list, scale, center)
 
@@ -380,8 +387,9 @@ Lazily determines `H.scale` and `H.center` via DMRG if not already set (the
 `dmrg_*` keywords, see `_ensure_scale!`), builds the rescaled Chebyshev list with
 `physical_projector(H)` as the identity, caches the result on `H`, and returns
 `(Tn_list, H.scale, H.center)`. `maxdim`, `cutoff`, `product` and `verbose` are passed to
-the raw-MPO method (`verbose` defaults to `false` here); `mode = :mps` takes no `product`
-(a vector recursion) and reads `cutoff = nothing` as `1e-8`.
+the raw-MPO method (`verbose` defaults to `false` here); `mode = :mps` runs a vector
+recursion, whose step only `product = :sketch` changes (`nothing`: the vector recursions'
+default, see `KPM_Tn_mps`), and reads `cutoff = nothing` as `1e-8`.
 
 **`mode` keyword**
 
@@ -448,7 +456,7 @@ function KPM_Tn(H::TBHamiltonian, Ncheb::Int;
                 psi0::Union{MPS, Nothing}     = nothing,
                 maxdim::Int                   = 40,
                 cutoff                        = nothing,
-                product::Symbol               = :densitymatrix,
+                product::Union{Nothing,Symbol} = nothing,
                 dmrg_nsweeps::Int             = 5,
                 dmrg_maxdim                   = [10, 20, 40],
                 dmrg_linkdim::Int             = 4,
@@ -468,6 +476,7 @@ function KPM_Tn(H::TBHamiltonian, Ncheb::Int;
         H._tn_cache = Tn
     elseif mode == :mps
         psi0 === nothing && error("KPM_Tn with mode=:mps requires the psi0 keyword argument")
+        product = _resolve_product(:kpm_vector, product, H.mpo, psi0)
         Tn, _, _ = KPM_Tn_mps(H.mpo, Ncheb, psi0, H.sites;
                                scale    = H.scale,
                                center   = H.center,
@@ -493,11 +502,11 @@ end
     KPM_Tn_mps(H_mpo::MPO, N::Int, psi0::MPS, sites; scale=nothing, center=0.0,
                identity_mpo=nothing, maxdim=40, dmrg_nsweeps=5,
                dmrg_maxdim=[10, 20, 40], dmrg_linkdim=4, cutoff=1e-8,
-               product=:densitymatrix, verbose=true)
+               product=nothing, verbose=true)
     -> (Tn_mps_list, scale, center)
     KPM_Tn_mps(H::TBHamiltonian, N::Int, psi0::MPS; maxdim=40, cutoff=1e-8,
                dmrg_nsweeps=5, dmrg_maxdim=[10, 20, 40], dmrg_linkdim=4,
-               product=:densitymatrix, verbose=false)
+               product=nothing, verbose=false)
     -> (Tn_mps_list, H.scale, H.center)
 
 MPS-based Chebyshev expansion. Instead of storing Chebyshev MPOs T_n(H) (as
@@ -518,8 +527,8 @@ weights are then obtained as `inner(ref_mps, Tn_mps_list[n+1])`.
 `identity_mpo`, `maxdim` and `cutoff` are as in `KPM_Tn`; `verbose` prints the bond
 dimension every 10 orders and at the last.
 
-`product` (0.3.1) is the product of each step. `:densitymatrix` (default) is the step of
-0.3: ITensorMPS's density-matrix `apply` and `+`, each truncated at (`cutoff`, `maxdim`).
+`product` (0.3.1) is the product of each step. `nothing` (default) is the vector recursions'
+default, `:densitymatrix`, the step of 0.3: ITensorMPS's density-matrix `apply` and `+`, each truncated at (`cutoff`, `maxdim`).
 `:sketch` forms the whole step `2H̃|φ_{k−1}⟩ − |φ_{k−2}⟩` in one randomized compression
 (core/Sketch.jl), truncated once in the true metric, with the order as the seed of its test
 vectors, so a run is reproducible. It holds no environments and its cost is linear in the
@@ -545,9 +554,9 @@ function KPM_Tn_mps(H_mpo::MPO, N::Int, psi0::MPS, sites;
                     dmrg_maxdim        = [10, 20, 40],
                     dmrg_linkdim::Int  = 4,
                     cutoff::Real       = 1e-8,
-                    product::Symbol    = :densitymatrix,
+                    product::Union{Nothing,Symbol} = nothing,
                     verbose::Bool    = true)
-    _check_vector_product(product, "KPM_Tn_mps")
+    product = _vector_product(product, "KPM_Tn_mps", H_mpo, psi0)
 
     # ── Spectral bounds ───────────────────────────────────────────────────
     if isnothing(scale)
@@ -579,7 +588,7 @@ function KPM_Tn_mps(H::TBHamiltonian, N::Int, psi0::MPS;
                     dmrg_nsweeps::Int  = 5,
                     dmrg_maxdim        = [10, 20, 40],
                     dmrg_linkdim::Int  = 4,
-                    product::Symbol    = :densitymatrix,
+                    product::Union{Nothing,Symbol} = nothing,
                     verbose::Bool    = false)
     _ensure_scale!(H; dmrg_nsweeps=dmrg_nsweeps,
                       dmrg_maxdim=dmrg_maxdim,

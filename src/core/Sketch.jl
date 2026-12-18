@@ -34,7 +34,9 @@
 # of s ≈ 1.5χ_y vectors: linear in w, where the exact product is quadratic. Dense CPU arrays
 # only (no QN blocks, no device arrays).
 #
-# Main entry points (internal): _sketch_sum, _sketch_mpo_sum, _sketch_apply, _sketch_product.
+# Main entry points (internal): _sketch_sum, _sketch_mpo_sum, _sketch_apply, _sketch_product;
+# _resolve_product, the default `product` of the public entry points by family and tensor kind
+# (§5, _PRODUCT_DEFAULT).
 #
 # Depends on: Utils (_mpo_ket_sites).
 
@@ -538,3 +540,41 @@ end
 # W·x and A·B (B acting first) alone.
 _sketch_apply(W::MPO, x::MPS; kwargs...) = _sketch_sum(((1, W, x),); kwargs...)
 _sketch_product(A::MPO, B::MPO; kwargs...) = _sketch_mpo_sum(((1, A, B),); kwargs...)
+
+# ============================================================
+# 5. Default products
+# ============================================================
+#
+# The public CPU entry points take `product = nothing` (0.3.1), which _resolve_product reads
+# from the default of their family:
+#   :kpm_operator   the MPO Chebyshev recursions (KPM_Tn, get_dos_trace, get_ldos_spatial in
+#                   :mpo mode, get_bands, get_qpi)
+#   :kpm_vector     the MPS Chebyshev recursions (KPM_Tn_mps, the LDOS, stochastic-DOS and
+#                   exciton KPM routines, KPM_Tn and get_ldos_spatial in :mps mode)
+#   :purification   McWeeny, SP2, the sign function, the densities, the SCF loops, the markers
+#   :haydock        haydock_cf and the Haydock bubble
+#   :tdvp_expand    the Krylov basis expansion of tdvp_evolve and evolve_with_tdvp
+# A value passed explicitly is used as given (and refused where it does not apply). A family
+# whose default is :sketch takes its fallback, the product of 0.3, on tensors the sketch does
+# not take (QN blocks, device tensors), where an explicit :sketch throws. Internal and
+# unexported, a switch for validation runs as `_DEFAULT_LAYOUT` is for layouts: set an entry
+# and the family's default moves with it. The correction vectors keep their own `:auto`.
+const _PRODUCT_FALLBACK = (kpm_operator = :densitymatrix, kpm_vector = :densitymatrix,
+                           purification = :zipup, haydock = :zipup,
+                           tdvp_expand = :densitymatrix)
+const _PRODUCT_DEFAULT = Dict{Symbol,Symbol}(pairs(_PRODUCT_FALLBACK))
+
+# Whether the sketch takes these tensors: dense, on the host.
+_sketch_takes(::Nothing) = true
+_sketch_takes(t::ITensor) = !hasqns(t) && !_sketch_on_device(t)
+_sketch_takes(x::ITensorMPS.AbstractMPS) = all(_sketch_takes, x)
+_sketch_takes(xs::Union{Tuple,AbstractVector}) = all(_sketch_takes, xs)
+
+function _resolve_product(family::Symbol, product, tensors...)
+    product === nothing || return product
+    p = get(_PRODUCT_DEFAULT, family) do
+        throw(ArgumentError("no default product for the family $(repr(family))"))
+    end
+    p === :sketch && !all(_sketch_takes, tensors) && return _PRODUCT_FALLBACK[family]
+    return p
+end

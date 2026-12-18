@@ -248,7 +248,7 @@ end
     get_bubble_mpo_haydock(H1, H2, ωlist; N_steps=30, η=1e-2, maxdim=200, cutoff=1e-8,
                             ϵF=0.0, P_method=:purification, purify_method=:mcweeny,
                             purify_maxdim=40, purify_maxiters=30, purify_tol=1e-5,
-                            Ncheb=150, haydock_product=:zipup, verbose=false) -> Vector{MPO}
+                            Ncheb=150, haydock_product=nothing, verbose=false) -> Vector{MPO}
 
 Compute the bare polarization bubble Π₀(ω) as an L-site MPO for each
 frequency in `ωlist` using Haydock recursion on H_eff = I⊗H₂ − H₁⊗I.
@@ -273,7 +273,8 @@ Returns a `Vector{MPO}` compatible with `rpa_wynn_from_bubbles`.
 - `purify_tol`     : Purification convergence tolerance. Default `1e-5`.
 - `Ncheb`          : Chebyshev order for `:kpm` P_method. Default `150`.
 - `haydock_product`: the `product` of the Haydock recursion (`haydock_cf`):
-  `:zipup` (default) or `:sketch` (0.3.1, opt-in; CPU only). The density matrices and
+  `:zipup` or `:sketch` (0.3.1, opt-in; CPU only); `nothing` (default) is its default,
+  `:zipup`. The density matrices and
   the seed are formed as before.
 - `verbose`        : Print progress. Default `false`.
 """
@@ -290,9 +291,9 @@ function get_bubble_mpo_haydock(H1::TBHamiltonian, H2::TBHamiltonian,
                                   purify_maxiters::Int  = 30,
                                   purify_tol::Float64   = 1e-5,
                                   Ncheb::Int            = 150,
-                                  haydock_product::Symbol = :zipup,
+                                  haydock_product::Union{Nothing,Symbol} = nothing,
                                   verbose::Bool         = false)
-    haydock_product in (:zipup, :sketch) || throw(ArgumentError(
+    haydock_product === nothing || haydock_product in (:zipup, :sketch) || throw(ArgumentError(
         "get_bubble_mpo_haydock: haydock_product is :zipup or :sketch, got $(repr(haydock_product))"))
     _in_layout(H1) || _require_binary_site_order(H1, "get_bubble_mpo_haydock")
     _in_layout(H2) || _require_binary_site_order(H2, "get_bubble_mpo_haydock")

@@ -24,7 +24,7 @@
     get_dos_stochastic(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
                        N_sample=50, N_bound=0, seed=42, normalize=false,
                        dos_weighting=:trace, kernel=:jackson, lambda=4.0, eta=0.0,
-                       m_order=4, maxdim=100, cutoff=1e-8, product=:densitymatrix,
+                       m_order=4, maxdim=100, cutoff=1e-8, product=nothing,
                        verbose=false,
                        nambu_proj=false, proj_nambu=nothing, spin_proj=false,
                        proj_s=nothing, layer_proj=false, proj_layer=nothing,
@@ -35,8 +35,9 @@ Stochastic full DOS via random trace estimation (MPS Chebyshev, 3 MPS per sample
 
 **Sampling**: `N_sample` random basis states (default `50`), drawn from a
 `MersenneTwister(seed)`; `seed=nothing` draws from the global RNG. `maxdim` and
-`cutoff` truncate each MPS recursion step, and `product` (0.3.1: `:densitymatrix`, the
-default, or `:sketch`; see [`KPM_Tn_mps`](@ref)) chooses its product; `verbose` prints the
+`cutoff` truncate each MPS recursion step, and `product` (0.3.1: `:densitymatrix` or
+`:sketch`; `nothing`, the default, is the vector recursions' default `:densitymatrix`; see
+[`KPM_Tn_mps`](@ref)) chooses its product; `verbose` prints the
 bond dimension every 15 samples.
 
 **Normalization**
@@ -110,7 +111,7 @@ function get_dos_stochastic(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
                              m_order::Int             = 4,
                              maxdim::Int              = 100,
                              cutoff::Real             = 1e-8,
-                             product::Symbol          = :densitymatrix,
+                             product::Union{Nothing,Symbol} = nothing,
                              verbose::Bool            = false,
                              # Auxiliary DOF projections — same interface as get_bands:
                              nambu_proj::Bool  = false,
@@ -121,7 +122,7 @@ function get_dos_stochastic(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
                              proj_layer        = nothing,
                              sublat_proj::Bool = false,
                              proj_sl           = nothing)
-    _check_vector_product(product, "get_dos_stochastic")
+    product = _vector_product(product, "get_dos_stochastic", H.mpo)
     _ensure_scale!(H)
     dos_weighting in (:trace, :sample) ||
         error("get_dos_stochastic: dos_weighting must be :trace or :sample.")
@@ -311,7 +312,7 @@ end
 """
     get_dos_trace(H, Ncheb, ω_phys_vals; normalize=false, kernel=:jackson,
                   lambda=4.0, eta=0.0, m_order=4,
-                  maxdim=100, cutoff=nothing, product=:densitymatrix, verbose=false) -> Vector{Float64}
+                  maxdim=100, cutoff=nothing, product=nothing, verbose=false) -> Vector{Float64}
 
 Deterministic total DOS from the exact tensor-network trace of each online
 Chebyshev MPO. Only three MPOs are retained. At every order the diagonal MPO is
@@ -323,9 +324,10 @@ therefore over physical states only. `normalize=true` divides by `Tr(T_0)`;
 otherwise the spectral weight corresponds to the total traced state count.
 
 `maxdim`, `cutoff` and `product` (0.3) are those of [`KPM_Tn`](@ref): `cutoff = nothing` is
-`min(1e-8, 1e-4/D)` with `product = :densitymatrix` (default since 0.3), which truncates each
-diagonal at the term-sum cutoff of the site space, and `1e-8` with `:zipup` (the 0.2 step). The trace itself does not need the boundary, so the zip-up's loss of it costs little
-here.
+`min(1e-8, 1e-4/D)` with `product = :densitymatrix` (what the default `nothing` gives, the
+default of 0.3), which truncates each diagonal at the term-sum cutoff of the site space, and
+`1e-8` with `:zipup` (the 0.2 step). The trace itself does not need the boundary, so the
+zip-up's loss of it costs little here.
 
 **Normalisation:** the package's KPM convention (see [`get_ldos_from_mun`](@ref)): with
 the convolution kernels the result is the spectral density per unit rescaled energy
@@ -341,9 +343,10 @@ function get_dos_trace(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
                        m_order::Int=4,
                        maxdim::Int=100,
                        cutoff=nothing,
-                       product::Symbol=:densitymatrix,
+                       product::Union{Nothing,Symbol}=nothing,
                        verbose::Bool=false)
     Ncheb >= 2 || throw(ArgumentError("Ncheb must be at least 2"))
+    product = _resolve_product(:kpm_operator, product, H.mpo)
     _ensure_scale!(H)
     P = physical_projector(H)
     Ham_n = _scaled_hamiltonian(H; identity=P)

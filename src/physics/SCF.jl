@@ -652,7 +652,8 @@ profile, and `rms_error` is that residual. `history` holds one
 `max_scf_iter` must be at least 1.
 
 **`cutoff` and `product` (0.3).** `product` is the MPO × MPO product of the purification
-(`:zipup`, the default, `:lean`, `:densitymatrix`, `:exact`, `:wide` or `:sketch`; see
+(`nothing`, the default, is the purifications' default `:zipup`; `:zipup`, `:lean`,
+`:densitymatrix`, `:exact`, `:wide` or `:sketch`; see
 [`mcweeny_purify`](@ref); the `:kpm` density takes `:zipup` only). `cutoff = nothing` (the
 default) is `get_density`'s default for the purification: `1e-8` with `:zipup` or `:lean`,
 `min(1e-8, 1e-4/D)` with a true-metric product; a value you set is passed on. The mean-field
@@ -687,7 +688,7 @@ function scf_meanfield(H0::TBHamiltonian, hartree_builder;
                        mix::Real = 0.4,
                        maxdim::Int = 100,
                        cutoff::Union{Nothing,Real} = nothing,
-                       product::Symbol = :zipup,
+                       product::Union{Nothing,Symbol} = nothing,
                        purif_maxiter::Int = 40,
                        purif_tol::Real = 1e-6,
                        stop_on_increase::Bool = false,
@@ -696,7 +697,7 @@ function scf_meanfield(H0::TBHamiltonian, hartree_builder;
     # max_scf_iter = 0 ended in a MethodError (no best state to return) up to v0.1.1
     max_scf_iter >= 1 ||
         throw(ArgumentError("scf_meanfield: max_scf_iter must be at least 1, got $max_scf_iter"))
-    _check_purification_product(product, "scf_meanfield")
+    product = _purification_product(product, "scf_meanfield", H0.mpo; method = density_method)
     cut = _scf_cutoff(cutoff)
     sites = H0.sites
     density_method === :kpm || _warn_scf_zipup(product, cutoff, sites, "scf_meanfield")
@@ -801,7 +802,8 @@ and one
 `(; iter, rms_error, rms_up, rms_dn, particle_error)` per iteration in `history`.
 
 **`cutoff` and `product` (0.3).** `product` is the MPO × MPO product of the purification
-(`:zipup`, the default, `:lean`, `:densitymatrix`, `:exact`, `:wide` or `:sketch`; see
+(`nothing`, the default, is the purifications' default `:zipup`; `:zipup`, `:lean`,
+`:densitymatrix`, `:exact`, `:wide` or `:sketch`; see
 [`mcweeny_purify`](@ref)). `cutoff = nothing` (the default) is `get_density`'s default for
 the purification: `1e-8` with `:zipup` or `:lean`, `min(1e-8, 1e-4/D)` with a true-metric
 product; a value you set is passed on. The mean-field Hamiltonians, the Hartree coefficients
@@ -827,12 +829,13 @@ function scf_magnetic_hubbard(H0::TBHamiltonian, U::Union{Number, MPO};
                               mix::Real = 0.4,
                               maxdim::Int = 100,
                               cutoff::Union{Nothing,Real} = nothing,
-                              product::Symbol = :zipup,
+                              product::Union{Nothing,Symbol} = nothing,
                               purif_maxiter::Int = 40,
                               purif_tol::Real = 1e-6,
                               verbose::Bool = true)
     _in_layout(H0) || _require_binary_site_order(H0, "scf_magnetic_hubbard")
-    _check_purification_product(product, "scf_magnetic_hubbard")
+    product = _purification_product(product, "scf_magnetic_hubbard", H0.mpo;
+                                    method = density_method)
     cut = _scf_cutoff(cutoff)
     H0_up, H0_dn = _split_spin_channels(H0)
     sites = H0_up.sites
@@ -978,7 +981,8 @@ term-sum rule of the position register, a value you set is used as given (with a
 above `0.3/D`). The solver's `cutoff` does not reach the readouts.
 
 **`cutoff` and `product` (0.3).** `product` is the MPO × MPO product of the purification
-(`:zipup`, the default, `:lean`, `:densitymatrix`, `:exact`, `:wide` or `:sketch`; see
+(`nothing`, the default, is the purifications' default `:zipup`; `:zipup`, `:lean`,
+`:densitymatrix`, `:exact`, `:wide` or `:sketch`; see
 [`mcweeny_purify`](@ref)). `cutoff = nothing` (the default) is `get_density`'s default for
 the purification: `1e-8` with `:zipup` or `:lean`, `min(1e-8, 1e-4/D)` with a true-metric
 product; and `1e-8` for the gap seed's QTCI tolerance. A value you set is used for both. The
@@ -1010,12 +1014,13 @@ function scf_swave_superconducting(H0::TBHamiltonian, g::Number;
                                    maxdim::Int = 100,
                                    cutoff::Union{Nothing,Real} = nothing,
                                    readout_cutoff = nothing,
-                                   product::Symbol = :zipup,
+                                   product::Union{Nothing,Symbol} = nothing,
                                    purif_maxiter::Int = 40,
                                    purif_tol::Real = 1e-6,
                                    verbose::Bool = true)
     _in_layout(H0) || _require_binary_site_order(H0, "scf_swave_superconducting")
-    _check_purification_product(product, "scf_swave_superconducting")
+    product = _purification_product(product, "scf_swave_superconducting", H0.mpo;
+                                    method = density_method)
     cut = _scf_cutoff(cutoff)
     H_base_up, _ = _split_spin_channels(!has_aux(H0, :spin) ? (Htmp = deepcopy(H0); add_spin!(Htmp; maxdim=maxdim); Htmp) : H0)
     sites = H_base_up.sites
@@ -1194,7 +1199,8 @@ term-sum rule of the position register, a value you set is used as given (with a
 above `0.3/D`). The solver's `cutoff` does not reach the readouts.
 
 **`cutoff` and `product` (0.3).** `product` is the MPO × MPO product of the purification
-(`:zipup`, the default, `:lean`, `:densitymatrix`, `:exact`, `:wide` or `:sketch`; see
+(`nothing`, the default, is the purifications' default `:zipup`; `:zipup`, `:lean`,
+`:densitymatrix`, `:exact`, `:wide` or `:sketch`; see
 [`mcweeny_purify`](@ref)). `cutoff = nothing` (the default) is `get_density`'s default for
 the purification: `1e-8` with `:zipup` or `:lean`, `min(1e-8, 1e-4/D)` with a true-metric
 product; and `1e-8` for the gap seeds' QTCI tolerance. A value you set is used for both. The
@@ -1222,11 +1228,12 @@ function scf_pwave_equalspin(H0::TBHamiltonian, V::Number;
                              maxdim::Int = 100,
                              cutoff::Union{Nothing,Real} = nothing,
                              readout_cutoff = nothing,
-                             product::Symbol = :zipup,
+                             product::Union{Nothing,Symbol} = nothing,
                              purif_maxiter::Int = 40,
                              purif_tol::Real = 1e-6,
                              verbose::Bool = true)
-    _check_purification_product(product, "scf_pwave_equalspin")
+    product = _purification_product(product, "scf_pwave_equalspin", H0.mpo;
+                                    method = density_method)
     cut = _scf_cutoff(cutoff)
     if _in_layout(H0)
         _layout_bond_displacement(distance)          # a displacement (dx, dy), checked early
@@ -1690,7 +1697,7 @@ list the fields, which differ by channel.
 - `initial_density=nothing`, `initial_hartree=nothing`, `density_mode=:direct`,
   `Nel=H0.N ÷ 2`, `spectral_bounds=nothing`, `stop_on_increase=false` (`:cdw`).
 - `density_method=:sp2`, or `method` (default `nothing`), which takes precedence.
-- `product=:zipup`, `cutoff=nothing` (0.3): the purification's MPO × MPO product and the
+- `product=nothing`, `cutoff=nothing` (0.3): the purification's MPO × MPO product and the
   solver's cutoff (`nothing`: `1e-8`, and the size-aware purification cutoff with a
   true-metric product); see the drivers' docstrings.
 - `Ncheb=100`, `scale=nothing`, `purification_scale_padding=1.05`, `maxdim=100`,
@@ -1729,7 +1736,7 @@ function get_scf(H0::TBHamiltonian, U, channel::Symbol;
                  mixing::Real = 0.4,
                  maxdim::Int = 100,
                  cutoff::Union{Nothing,Real} = nothing,
-                 product::Symbol = :zipup,
+                 product::Union{Nothing,Symbol} = nothing,
                  purif_maxiter::Int = 40,
                  purif_tol::Real = 1e-6,
                  stop_on_increase::Bool = false,

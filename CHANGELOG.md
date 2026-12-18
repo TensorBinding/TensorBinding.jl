@@ -95,6 +95,21 @@ bugs without breaking the API.
   carry hop of a 64-site chain as the density-matrix one does. CPU only. Test
   `test/sketch_solvers.jl`.
 
+### Changed
+
+- **`product = nothing` is the default wherever a CPU function takes a product** (the
+  results do not change). `nothing` resolves to the product of 0.3 for each family of
+  methods. `:densitymatrix` for the Chebyshev recursions on operators and on vectors
+  (`KPM_Tn`, `KPM_Tn_mps`, `get_dos_trace`, `get_dos_stochastic`, the LDOS, exciton and band
+  routines, `get_qpi`) and for the Krylov expansion of TDVP (`expand_product`). `:zipup` for
+  the purifications, the densities, the SCF loops and the markers, and for `haydock_cf`
+  (`haydock_product` of `get_bubble_mpo_haydock`). A density matrix requested at the default
+  reuses the cached one at its key, whatever product purified it; an explicit true-metric
+  product still reuses only its own. The `:kpm` density (`get_density`, the markers'
+  projector, the SCF loops at `density_method = :kpm`) keeps the zip-up. The correction
+  vectors keep `product = :auto`, and the GPU twins (`*_gpu`) their own defaults. Test
+  `test/product_defaults.jl`.
+
 ### Fixed
 
 - **`get_correction_vector` could return a stalled vector with no warning.** Where the

@@ -257,8 +257,9 @@ an `ArgumentError` instead.
 - `tol, maxdim, cutoff` : MPO truncation parameters passed to `apply` and `truncate!`;
   `cutoff = nothing` is `min(1e-10, 1e-4/D)`, and `1e-10` with `product = :zipup`.
 - `product` (0.3): the MPO × MPO product of the recursion and of the sublattice masks (see
-  [`KPM_Tn`](@ref)); `:densitymatrix` (default since 0.3) truncates in the true metric and
-  reads each diagonal out at the term-sum cutoff of the site space; `:zipup` is the 0.2 step.
+  [`KPM_Tn`](@ref)); `nothing` (default, 0.3.1) is the operator recursions' default,
+  `:densitymatrix` (since 0.3), which truncates in the true metric and reads each diagonal
+  out at the term-sum cutoff of the site space; `:zipup` is the 0.2 step.
   The momentum transform itself keeps the zip-up at `tol`.
 - `printinfo`    : print `maxlinkdim` every 10 Chebyshev steps (default `false`).
 
@@ -307,10 +308,11 @@ function get_bands(H_mpo::MPO, scale::Real, center::Real, sites,
                           tol::Real       = 1e-9,
                           maxdim::Int     = 100,
                           cutoff          = nothing,
-                          product::Symbol = :densitymatrix,
+                          product::Union{Nothing,Symbol} = nothing,
                           printinfo::Bool = false,
                           Lx::Union{Nothing,Int} = nothing)
     _require_label_sites(sites, "get_bands(H_mpo, scale, center, sites, …)")
+    product = _resolve_product(:kpm_operator, product, H_mpo)
 
     # An aux index is counted out of the position qubits (L_pos below) whether or
     # not it is projected; unprojected, its site would reach the QFT as one more
@@ -601,8 +603,9 @@ function get_bands(H::TBHamiltonian, Ncheb::Int, D::Int, ω_phys_vals;
                           tol::Real       = 1e-9,
                           maxdim::Int     = 100,
                           cutoff          = nothing,
-                          product::Symbol = :densitymatrix,
+                          product::Union{Nothing,Symbol} = nothing,
                           printinfo::Bool = false)
+    product = _resolve_product(:kpm_operator, product, H.mpo)
 
     if _in_layout(H)
         D == 2 || throw(ArgumentError("get_bands: a Hamiltonian in the anti-mirror layout is 2D; " *
