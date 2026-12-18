@@ -187,5 +187,18 @@ using TensorBinding, ITensors, ITensorMPS, LinearAlgebra, Test
         fg = TB._linsolve_residual(Hg, bgpu, xg, z, -1.0; threshold = 0.5 * ic.floor)
         @test fc.method === :exact && fg.method === :exact
         @test fg.residual ≈ fc.residual atol = 2 * fc.floor
+
+        # product = :sketch (0.3.1) runs on the CPU only: refused on device tensors before any
+        # work, by the correction vectors, the kernel, the recursions and haydock_cf
+        sk(f) = occursin("on the CPU", msg(f))    # "runs" (the solvers), "run" (the kernel)
+        @test sk(() -> get_correction_vector_gpu(H, b, 0.3; product = :sketch))
+        @test sk(() -> TB.get_correction_vector(Hg, bgpu, 0.3; product = :sketch))
+        @test occursin("device", msg(() -> TB._sketch_apply(Hg, bgpu; cutoff = 1e-12)))
+        @test sk(() -> TB.chebyshev_foreach((n, T) -> nothing, Hg, bgpu, 4; maxdim = 8,
+                                            cutoff = 1e-10, product = :sketch))
+        Ig = TB._to_gpu(MPO(H.sites, "Id"), ComplexF64)
+        @test sk(() -> TB.chebyshev_foreach((n, T) -> nothing, Hg, Ig, 4; maxdim = 8,
+                                            cutoff = 1e-10, product = :sketch))
+        @test sk(() -> TB.haydock_cf(Hg, Ig, 3; product = :sketch))
     end
 end
