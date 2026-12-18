@@ -79,8 +79,8 @@ bugs without breaking the API.
 - **`product = :sketch` for `haydock_cf` and the Krylov basis expansion of TDVP** (opt-in).
   `haydock_cf` takes `product`: `:zipup`, the default, is the step of 0.3 (`apply`, then two
   truncated sums); `:sketch` takes aₙ = Tr[Φₙ† H Φₙ] from an exact contraction and forms
-  HΦₙ − aₙΦₙ − bₙΦₙ₋₁ in one randomized compression, truncated once in the true metric.
-  `tdvp_evolve` and `evolve_with_tdvp` take `expand_product` for the Krylov vectors of
+  HΦₙ − aₙΦₙ − bₙΦₙ₋₁ in one randomized compression, truncated once in the true metric;
+  `get_bubble_mpo_haydock` passes it on as `haydock_product`. `tdvp_evolve` and `evolve_with_tdvp` take `expand_product` for the Krylov vectors of
   `expand_basis`: `:densitymatrix` (the default) or `:sketch`. On a 5-qubit operator space the
   sketched recursion matches a dense Lanczos to 1e-8, and the sketched expansion recovers the
   carry hop of a 64-site chain as the density-matrix one does. CPU only. Test
