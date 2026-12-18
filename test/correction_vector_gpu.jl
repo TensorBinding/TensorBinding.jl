@@ -200,5 +200,8 @@ using TensorBinding, ITensors, ITensorMPS, LinearAlgebra, Test
         @test sk(() -> TB.chebyshev_foreach((n, T) -> nothing, Hg, Ig, 4; maxdim = 8,
                                             cutoff = 1e-10, product = :sketch))
         @test sk(() -> TB.haydock_cf(Hg, Ig, 3; product = :sketch))
+        # a default :sketch takes the product of 0.3 on device tensors, the start unread
+        @test TB._resolve_product(:kpm_vector, nothing, Hg; start = true) === :densitymatrix
+        @test TB._resolve_product(:kpm_vector, nothing, Hg, bgpu; start = bgpu) === :densitymatrix
     end
 end

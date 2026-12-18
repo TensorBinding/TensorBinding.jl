@@ -237,9 +237,12 @@ function _check_vector_product(product::Symbol, fname::AbstractString)
 end
 
 # The product of a vector recursion, with `nothing` (0.3.1) the default of the vector
-# recursions (`_resolve_product(:kpm_vector, …)`, core/Sketch.jl §5), checked.
-_vector_product(product, fname::AbstractString, tensors...) =
-    _check_vector_product(_resolve_product(:kpm_vector, product, tensors...), fname)
+# recursions (`_resolve_product(:kpm_vector, …)`, core/Sketch.jl §5), checked. `start`, which
+# every caller states, says what the recursion starts from: `true`, the caller's basis-state
+# probes under its local H (the default :sketch); `false`, superpositions or an H that
+# spreads a basis state, and an MPS that is not a basis state (the 0.3 step).
+_vector_product(product, fname::AbstractString, tensors...; start) =
+    _check_vector_product(_resolve_product(:kpm_vector, product, tensors...; start), fname)
 
 """
     _kpm_cutoff(cutoff, product::Symbol, D::Real, fname; default=1e-8) -> Real
@@ -322,7 +325,9 @@ Build the list of Chebyshev MPOs `T_n((H−center·I)/scale)` for `n = 0…N`.
   randomized compression (core/Sketch.jl), truncated once in the true metric: no
   environments and a cost linear in χ_H; CPU only. Its test vectors are fixed (the order n
   is the seed), so a run is reproducible.
-  In `mode = :mps` only `:sketch` changes the step (see [`KPM_Tn_mps`](@ref)).
+  In `mode = :mps`, `nothing` is the vector recursions' default (since 0.3.1; see
+  [`KPM_Tn_mps`](@ref)): `:sketch` from a basis state `psi0`, the step of 0.3 from any other;
+  the values other than `:sketch` give the step of 0.3.
 - `verbose` : print the bond dimension every 5 orders and at the last. Default `true`.
 
 ## High-level overload
@@ -476,7 +481,7 @@ function KPM_Tn(H::TBHamiltonian, Ncheb::Int;
         H._tn_cache = Tn
     elseif mode == :mps
         psi0 === nothing && error("KPM_Tn with mode=:mps requires the psi0 keyword argument")
-        product = _resolve_product(:kpm_vector, product, H.mpo, psi0)
+        product = _resolve_product(:kpm_vector, product, H.mpo, psi0; start = psi0)
         Tn, _, _ = KPM_Tn_mps(H.mpo, Ncheb, psi0, H.sites;
                                scale    = H.scale,
                                center   = H.center,
@@ -527,18 +532,31 @@ weights are then obtained as `inner(ref_mps, Tn_mps_list[n+1])`.
 `identity_mpo`, `maxdim` and `cutoff` are as in `KPM_Tn`; `verbose` prints the bond
 dimension every 10 orders and at the last.
 
-`product` (0.3.1) is the product of each step. `nothing` (default) is the vector recursions'
-default, `:densitymatrix`, the step of 0.3: ITensorMPS's density-matrix `apply` and `+`, each truncated at (`cutoff`, `maxdim`).
-`:sketch` forms the whole step `2H̃|φ_{k−1}⟩ − |φ_{k−2}⟩` in one randomized compression
-(core/Sketch.jl), truncated once in the true metric, with the order as the seed of its test
-vectors, so a run is reproducible. It holds no environments and its cost is linear in the
-bond dimension of H; CPU only. On the package's models (Chern, square and honeycomb lattices,
-exciton registers; bond dimension of H 3–12), a step at χ = 64–256 ran 1.9–6.8× faster on 4
-cores; at χ = 64–128 the error of the spectral function was 1.9–43× lower in 9 of 12 cases,
-the same in one and 7–20 % higher in two (2D exciton), and at χ = 256 within 25 % of
-`:densitymatrix`. The functions that run this recursion (`get_ldos_online`,
-`get_ldos_spatial` in `:mps` mode, `get_dos_stochastic`, the exciton LDOS and spectra) take
-the same keyword.
+`product` (0.3.1) is the product of each step: `:sketch` forms the whole step
+`2H̃|φ_{k−1}⟩ − |φ_{k−2}⟩` in one randomized compression (core/Sketch.jl), truncated once in
+the true metric, with the order as the seed of its test vectors, so a run is reproducible.
+It holds no environments and its cost is linear in the bond dimension of H; CPU only.
+`:densitymatrix` is the step of 0.3: ITensorMPS's density-matrix `apply` and `+`, each
+truncated at (`cutoff`, `maxdim`). On the package's models (Chern, square and honeycomb
+lattices, exciton registers; bond dimension of H 3–12), a sketched step at χ = 64–256 ran
+1.9–6.8× faster on 4 cores; at χ = 64–128 the error of the spectral function was 1.9–43×
+lower in 9 of 12 cases, the same in one and 7–20 % higher in two (2D exciton), and at
+χ = 256 within 25 % of `:densitymatrix`. `nothing` (default) is the vector recursions'
+default (since 0.3.1): `:sketch` when `psi0` is a basis state (a probe |x⟩: bonds of
+dimension 1 and one nonzero entry on every site), `:densitymatrix` from any other `psi0`.
+The test vectors of the sketch see a basis state at any depth, but a superposition such as
+|+⟩ can drop out of a step on a deep register where `maxdim` binds: on open chains of
+2^40–2^60 sites at χ = 16–32, the moments from |+⟩ were 3.5–18× further from exact than
+with `:densitymatrix` (equal or closer once the cutoff limits the bonds). The rule assumes
+an H that keeps a basis state local, as the lattice models do: an MPO that spreads a basis
+state over the register in one step (a momentum-frame or rotated operator) makes the vectors
+such superpositions (|0…0⟩ under a Hadamard-rotated chain of 2^40 sites at χ = 32: 18×
+further); pass `product = :densitymatrix` there. On tensors the sketch does not take (QN
+blocks, arrays on a device) the default is `:densitymatrix`, and an explicit `:sketch`
+throws. The functions that run this recursion take the same keyword: `get_ldos_online`,
+`get_ldos_spatial` in `:mps` mode, `get_dos_stochastic` and the exciton LDOS start from
+probes, so their default is `:sketch`; the exciton spectra, whose momentum-frame H spreads a
+probe over all k, keep `:densitymatrix`.
 Returns `(Tn_mps_list, scale, center)` where `Tn_mps_list[n+1]` = |φ_n⟩.
 
 The `TBHamiltonian` method fills `H.scale`/`H.center` on demand (`_ensure_scale!`),
@@ -556,7 +574,7 @@ function KPM_Tn_mps(H_mpo::MPO, N::Int, psi0::MPS, sites;
                     cutoff::Real       = 1e-8,
                     product::Union{Nothing,Symbol} = nothing,
                     verbose::Bool    = true)
-    product = _vector_product(product, "KPM_Tn_mps", H_mpo, psi0)
+    product = _vector_product(product, "KPM_Tn_mps", H_mpo, psi0; start = psi0)
 
     # ── Spectral bounds ───────────────────────────────────────────────────
     if isnothing(scale)

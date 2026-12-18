@@ -45,9 +45,9 @@ Auxiliary DOF sectors are summed by running the recursion once per requested sec
 - `kernel`, `lambda` — KPM kernel (`:jackson`, `:lorentz` with `lambda`, `:fejer`,
   `:dirichlet`).
 - `maxdim`, `cutoff` — truncation of each MPS recursion step.
-- `product` — the product of each step (0.3.1): `:densitymatrix` (the 0.3 step) or
-  `:sketch`, one randomized compression per step (see [`KPM_Tn_mps`](@ref)); `nothing`, the
-  default, is the vector recursions' default `:densitymatrix`.
+- `product` — the product of each step (0.3.1): `:sketch`, one randomized compression per
+  step (see [`KPM_Tn_mps`](@ref)), or `:densitymatrix` (the 0.3 step); `nothing`, the
+  default, is the vector recursions' default, `:sketch`.
 - `verbose` — print the bond dimension every 10 Chebyshev steps and at the last.
 
 **Auxiliary DOF projections** (same interface as `get_bands` and `get_ldos_spatial`):
@@ -94,7 +94,7 @@ function get_ldos_online(H::TBHamiltonian, Ncheb::Int, X::Int, ω_phys_vals;
                           proj_layer        = nothing,
                           sublat_proj::Bool = false,
                           proj_sl           = nothing)
-    product = _vector_product(product, "get_ldos_online", H.mpo)
+    product = _vector_product(product, "get_ldos_online", H.mpo; start = true)  # probes |x⟩
     _ensure_scale!(H)
 
     Ham_n = _scaled_hamiltonian(H; cutoff=cutoff)
@@ -225,9 +225,9 @@ sample groups of the plan: `num_x` for the default 1D sweep, `num_x × num_y` fo
   `:densitymatrix` (since 0.3), which keeps the boundary of a large system and reads each
   diagonal out at the term-sum cutoff of the site space; `:zipup` is the 0.2 step, which
   loses it (the edges of a 2^12 × 2^12 lattice).
-  In `:mps` mode `product = :sketch` (0.3.1) forms each step of the vector recursions in
-  one randomized compression (see [`KPM_Tn_mps`](@ref)); the other values leave the 0.3
-  step there, and `nothing` is the vector recursions' default (the 0.3 step).
+  In `:mps` mode `nothing` is the vector recursions' default, `:sketch` (since 0.3.1),
+  which forms each step in one randomized compression (see [`KPM_Tn_mps`](@ref)); the
+  values other than `:sketch` leave the 0.3 step there.
 - `verbose` : print progress (every 15 steps in `:mpo` mode, every 15 positions in
   `:mps` mode). Default `false`.
 
@@ -416,7 +416,8 @@ function get_ldos_spatial(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
     I_mpo = physical_projector(H)
     Ham_n = _scaled_hamiltonian(H; identity=I_mpo)
     D_sp  = _site_space_dim(H.sites)
-    product = _resolve_product(mode === :mps ? :kpm_vector : :kpm_operator, product, H.mpo)
+    product = _resolve_product(mode === :mps ? :kpm_vector : :kpm_operator, product, H.mpo;
+                               start = true)   # :mps mode runs from the probes |x⟩
     cut   = mode === :mpo ? _kpm_cutoff(cutoff, product, D_sp, "get_ldos_spatial") :
                             something(cutoff, 1e-8)
     dcut  = _kpm_diag_cutoff(cut, product, D_sp)

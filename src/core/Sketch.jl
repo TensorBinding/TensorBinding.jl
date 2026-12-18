@@ -556,13 +556,25 @@ _sketch_product(A::MPO, B::MPO; kwargs...) = _sketch_mpo_sum(((1, A, B),); kwarg
 #   :tdvp_expand    the Krylov basis expansion of tdvp_evolve and evolve_with_tdvp
 # A value passed explicitly is used as given (and refused where it does not apply). A family
 # whose default is :sketch takes its fallback, the product of 0.3, on tensors the sketch does
-# not take (QN blocks, device tensors), where an explicit :sketch throws. Internal and
-# unexported, a switch for validation runs as `_DEFAULT_LAYOUT` is for layouts: set an entry
-# and the family's default moves with it. The correction vectors keep their own `:auto`.
+# not take (QN blocks, device tensors), where an explicit :sketch throws. The vector family
+# takes it also only from a start its test vectors see (`start`): they see a basis state at
+# any depth, while a superposition such as |+⟩ can drop out of a step on a deep register at a
+# binding maxdim (§1; open chains of 2^40–2^60 sites, χ 16–32: moments 3.5–18× further from
+# exact than with the density-matrix step). A basis state is not enough under an H that
+# spreads it over the register in one step (a momentum-frame or rotated MPO): the vectors
+# are then the same superpositions (|0…0⟩ under a Hadamard-rotated chain of 2^40 sites at
+# χ = 32: 18× further), which the start does not show, so such callers pass `start = false`.
+# A start left unstated is not known to be seen: the fallback. Internal and unexported, a
+# switch for validation runs as `_DEFAULT_LAYOUT` is for layouts: set an entry and the
+# family's default moves with it. The
+# correction vectors keep their own `:auto`. _PRODUCT_FALLBACK holds the product of 0.3 for
+# each family; the defaults are those except for the families moved to :sketch: the vector
+# recursions (0.3.1).
 const _PRODUCT_FALLBACK = (kpm_operator = :densitymatrix, kpm_vector = :densitymatrix,
                            purification = :zipup, haydock = :zipup,
                            tdvp_expand = :densitymatrix)
-const _PRODUCT_DEFAULT = Dict{Symbol,Symbol}(pairs(_PRODUCT_FALLBACK))
+const _PRODUCT_DEFAULT = Dict{Symbol,Symbol}(pairs(merge(_PRODUCT_FALLBACK,
+                                                         (kpm_vector = :sketch,))))
 
 # Whether the sketch takes these tensors: dense, on the host.
 _sketch_takes(::Nothing) = true
@@ -570,11 +582,27 @@ _sketch_takes(t::ITensor) = !hasqns(t) && !_sketch_on_device(t)
 _sketch_takes(x::ITensorMPS.AbstractMPS) = all(_sketch_takes, x)
 _sketch_takes(xs::Union{Tuple,AbstractVector}) = all(_sketch_takes, xs)
 
-function _resolve_product(family::Symbol, product, tensors...)
+# Whether ψ is a basis state, up to a factor: bond dimension 1 and one nonzero entry on every
+# site (a dense MPS on the host).
+function _is_basis_state(ψ::MPS)
+    maxlinkdim(ψ) <= 1 || return false
+    return all(t -> count(!iszero, Array(t, inds(t)...)) == 1, ψ)
+end
+
+# Whether the test vectors see the start of a vector recursion: `true`, the caller starts
+# from basis states (its probes) under a local H; `false`, from superpositions or under an
+# H that spreads a basis state; an MPS is checked; `nothing`, not stated: not seen.
+_seen_start(::Nothing) = false
+_seen_start(b::Bool) = b
+_seen_start(ψ::MPS) = _sketch_takes(ψ) && _is_basis_state(ψ)
+
+function _resolve_product(family::Symbol, product, tensors...; start = nothing)
     product === nothing || return product
     p = get(_PRODUCT_DEFAULT, family) do
         throw(ArgumentError("no default product for the family $(repr(family))"))
     end
-    p === :sketch && !all(_sketch_takes, tensors) && return _PRODUCT_FALLBACK[family]
-    return p
+    p === :sketch || return p
+    # the tensors first: a QN or device start is not looked into
+    all(_sketch_takes, tensors) && (family !== :kpm_vector || _seen_start(start)) && return p
+    return _PRODUCT_FALLBACK[family]
 end

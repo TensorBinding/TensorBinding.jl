@@ -141,20 +141,22 @@ end
     @testset "the public functions, as with the 0.3 step" begin
         H = get_Hamiltonian("chain_1d", 1.0; L = 5, layout = :binary, scale = 2.2)
         ω = range(-2.0, 2.0; length = 7)
+        # the 0.3 step, explicit (the default is :sketch since 0.3.1)
         kw = (; cutoff = 1e-12, maxdim = 64)
-        a = get_ldos_online(H, 20, 3, ω; kw...)
+        k3 = (; kw..., product = :densitymatrix)
+        a = get_ldos_online(H, 20, 3, ω; k3...)
         @test get_ldos_online(H, 20, 3, ω; kw..., product = :sketch) ≈ a rtol = 1e-8
         @test_throws ArgumentError get_ldos_online(H, 20, 3, ω; product = :zipup)
-        a = get_ldos_spatial(H, 20, ω; mode = :mps, num_x = 4, kw...)
+        a = get_ldos_spatial(H, 20, ω; mode = :mps, num_x = 4, k3...)
         @test get_ldos_spatial(H, 20, ω; mode = :mps, num_x = 4, kw..., product = :sketch) ≈ a rtol = 1e-8
         @test get_ldos_spatial(H, 20, ω; mode = :mps, num_x = 4, kw..., product = :zipup) == a
-        a = get_dos_stochastic(H, 20, ω; N_sample = 4, kw...)
+        a = get_dos_stochastic(H, 20, ω; N_sample = 4, k3...)
         @test get_dos_stochastic(H, 20, ω; N_sample = 4, kw..., product = :sketch) ≈ a rtol = 1e-8
         Hc = get_Hamiltonian("chain_1d", 1.0; L = 3)
         Hv = get_Hamiltonian("chain_1d", 0.8; L = 3)
         He = TB.exciton_hamiltonian(Hc, Hv, x -> -1.5; scale = 5.0)
         ωe = range(-4.0, 4.0; length = 7)
-        a = TB.get_exciton_ldos(He, 4, ωe; Ncheb = 10, kw...)
+        a = TB.get_exciton_ldos(He, 4, ωe; Ncheb = 10, k3...)
         @test TB.get_exciton_ldos(He, 4, ωe; Ncheb = 10, kw..., product = :sketch) ≈ a rtol = 1e-8
         @test_throws ArgumentError TB.get_exciton_ldos(He, 4, ωe; product = :zipup)
         @test_throws ArgumentError TB.get_exciton_bands(He.mpo, He, 10, ωe; product = :zipup)

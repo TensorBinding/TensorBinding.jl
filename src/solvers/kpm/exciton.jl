@@ -41,8 +41,8 @@ are generated over `x_start:x_end`, with `num_avg` subpositions per group.
 `kernel=:hodc` uses the HODC reconstruction (`eta`, `m_order`; `eta=0` means
 `1/(Ncheb+1)`); otherwise the standard KPM kernels are available (`:jackson`,
 `:lorentz` with `lambda`, `:fejer`, `:dirichlet`). `maxdim` and `cutoff` truncate
-each MPS recursion step, and `product` (0.3.1: `:densitymatrix` or `:sketch`; `nothing`, the
-default, is the vector recursions' default `:densitymatrix`; see [`KPM_Tn_mps`](@ref))
+each MPS recursion step, and `product` (0.3.1: `:sketch` or `:densitymatrix`, the step of 0.3;
+`nothing`, the default, is the vector recursions' default `:sketch`; see [`KPM_Tn_mps`](@ref))
 chooses its product; `verbose` or `printinfo` prints progress
 every 5 columns.
 
@@ -76,7 +76,7 @@ function get_exciton_ldos_spatial(H::TBHamiltonian, Ncheb::Int, omega_phys_vals;
                                   verbose::Bool    = false,
                                   printinfo::Bool  = false,
                                   return_maxlinkdim::Bool = false)
-    product = _vector_product(product, "get_exciton_ldos_spatial", H.mpo)
+    product = _vector_product(product, "get_exciton_ldos_spatial", H.mpo; start = true)
     _ensure_scale!(H)
     _is_exciton_register(H) ||
         error("get_exciton_ldos_spatial: H is not an exciton Hamiltonian (expected the 2L-site electron-hole register of exciton_hamiltonian).")
@@ -242,7 +242,7 @@ function get_exciton_ldos_separation(H::TBHamiltonian, Ncheb::Int, omega_phys_va
                                      product::Union{Nothing,Symbol} = nothing,
                                      verbose::Bool    = false,
                                      printinfo::Bool  = false)
-    product = _vector_product(product, "get_exciton_ldos_separation", H.mpo)
+    product = _vector_product(product, "get_exciton_ldos_separation", H.mpo; start = true)
     _ensure_scale!(H)
     _is_exciton_register(H) ||
         error("get_exciton_ldos_separation: H is not an exciton Hamiltonian (expected the 2L-site electron-hole register of exciton_hamiltonian).")

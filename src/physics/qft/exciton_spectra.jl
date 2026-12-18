@@ -43,9 +43,11 @@ coarse cells) and in `get_exciton_continuum` differ, e.g. `[1, 4, 7, 10, 13]` an
 `[1, 5, 8, 12, 16]` for `N = 16`, `num_q = 5`: pass `Q_list` to both to compare them
 at the same momenta.
 
-`maxdim` and `cutoff` truncate each MPS recursion step, and `product` (0.3.1: `:densitymatrix`
-or `:sketch`; `nothing`, the default, is the vector recursions' default `:densitymatrix`; see
-[`KPM_Tn_mps`](@ref)) chooses its product.
+`maxdim` and `cutoff` truncate each MPS recursion step, and `product` (0.3.1: `:sketch` or
+`:densitymatrix`, the step of 0.3; see [`KPM_Tn_mps`](@ref)) chooses its product. `nothing`,
+the default, is `:densitymatrix` here: the momentum-frame H spreads a pair state over all k
+in one step, and the momentum probes are sums over k, which the sketch's test vectors can
+lose on deep registers.
 
 **Normalisation:** the package's KPM convention (see [`get_ldos_from_mun`](@ref)): with
 the convolution kernels the result is the spectral density per unit rescaled energy
@@ -77,7 +79,9 @@ function get_exciton_bands(H_QFT::MPO, H::TBHamiltonian, Ncheb::Int, omega_phys_
                            verbose::Bool    = false,
                            printinfo::Bool  = false)
     _require_binary_position_space(H, "get_exciton_bands")
-    product = _vector_product(product, "get_exciton_bands", H.mpo)
+    # the momentum probes Σ_k |k, Q−k⟩ are superpositions, and H_QFT spreads a pair state over
+    # all k in one step: the default keeps the 0.3 step
+    product = _vector_product(product, "get_exciton_bands", H.mpo, H_QFT; start = false)
     _ensure_scale!(H)
     _is_exciton_register(H) ||
         error("get_exciton_bands: H is not an exciton Hamiltonian (expected the 2L-site electron-hole register of exciton_hamiltonian).")
@@ -194,9 +198,11 @@ With `normalize=true` (default), the result estimates the per-relative-momentum
 average `(1/N) * Tr_Q`. With `normalize=false`, it is multiplied by `H.N` and
 estimates the total fixed-`Q` trace `Tr_Q`.
 
-`maxdim` and `cutoff` truncate each MPS recursion step, and `product` (0.3.1: `:densitymatrix`
-or `:sketch`; `nothing`, the default, is the vector recursions' default `:densitymatrix`; see
-[`KPM_Tn_mps`](@ref)) chooses its product.
+`maxdim` and `cutoff` truncate each MPS recursion step, and `product` (0.3.1: `:sketch` or
+`:densitymatrix`, the step of 0.3; see [`KPM_Tn_mps`](@ref)) chooses its product. `nothing`,
+the default, is `:densitymatrix` here: the momentum-frame H spreads a pair state over all k
+in one step, and the momentum probes are sums over k, which the sketch's test vectors can
+lose on deep registers.
 
 **Normalisation:** the package's KPM convention (see [`get_ldos_from_mun`](@ref)): with
 the convolution kernels the result is the spectral density per unit rescaled energy
@@ -223,7 +229,9 @@ function get_exciton_continuum(H_QFT::MPO, H::TBHamiltonian, Ncheb::Int, omega_p
                                verbose::Bool    = false,
                                printinfo::Bool  = false)
     _require_binary_position_space(H, "get_exciton_continuum")
-    product = _vector_product(product, "get_exciton_continuum", H.mpo)
+    # H_QFT spreads a pair state over all k in one step, and the probes Σ_k η_k |k, Q−k⟩ are
+    # superpositions (`k_list` probes are basis states): the default keeps the 0.3 step
+    product = _vector_product(product, "get_exciton_continuum", H.mpo, H_QFT; start = false)
     _ensure_scale!(H)
     _is_exciton_register(H) ||
         error("get_exciton_continuum: H is not an exciton Hamiltonian (expected the 2L-site electron-hole register of exciton_hamiltonian).")

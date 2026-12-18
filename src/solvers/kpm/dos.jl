@@ -35,9 +35,9 @@ Stochastic full DOS via random trace estimation (MPS Chebyshev, 3 MPS per sample
 
 **Sampling**: `N_sample` random basis states (default `50`), drawn from a
 `MersenneTwister(seed)`; `seed=nothing` draws from the global RNG. `maxdim` and
-`cutoff` truncate each MPS recursion step, and `product` (0.3.1: `:densitymatrix` or
-`:sketch`; `nothing`, the default, is the vector recursions' default `:densitymatrix`; see
-[`KPM_Tn_mps`](@ref)) chooses its product; `verbose` prints the
+`cutoff` truncate each MPS recursion step, and `product` (0.3.1: `:sketch` or
+`:densitymatrix`, the step of 0.3; `nothing`, the default, is the vector recursions' default
+`:sketch`; see [`KPM_Tn_mps`](@ref)) chooses its product; `verbose` prints the
 bond dimension every 15 samples.
 
 **Normalization**
@@ -122,7 +122,7 @@ function get_dos_stochastic(H::TBHamiltonian, Ncheb::Int, ω_phys_vals;
                              proj_layer        = nothing,
                              sublat_proj::Bool = false,
                              proj_sl           = nothing)
-    product = _vector_product(product, "get_dos_stochastic", H.mpo)
+    product = _vector_product(product, "get_dos_stochastic", H.mpo; start = true)  # sites |x⟩
     _ensure_scale!(H)
     dos_weighting in (:trace, :sample) ||
         error("get_dos_stochastic: dos_weighting must be :trace or :sample.")

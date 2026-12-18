@@ -1,7 +1,9 @@
 # The default `product` of the public entry points (0.3.1): `product = nothing` resolves by
-# family (`_resolve_product`, core/Sketch.jl §5) to the product of 0.3, and to the family's
-# fallback on tensors the sketch does not take (QN blocks, device tensors) when the family's
-# default is :sketch. A request at the default reuses any cached density at its key.
+# family (`_resolve_product`, core/Sketch.jl §5) to :sketch for the vector recursions from a
+# basis state and to the product of 0.3 for the other families, and to the family's fallback
+# (the product of 0.3) on tensors the sketch does not take (QN blocks, device tensors) and,
+# for the vector recursions, from a superposition or a start left unstated. A request at the
+# default reuses any cached density at its key.
 module ProductDefaultTests
 
 using Test, TensorBinding, ITensors, ITensorMPS, LinearAlgebra, Logging
@@ -39,9 +41,19 @@ function heisenberg_qn(n)
 end
 
 @testset "product = nothing: the default by family" begin
-    @testset "the defaults of 0.3" begin
+    @testset "the defaults" begin
         @test TB._resolve_product(:kpm_operator, nothing) === :densitymatrix
+        @test TB._PRODUCT_DEFAULT[:kpm_vector] === :sketch                  # since 0.3.1
+        @test TB._PRODUCT_FALLBACK.kpm_vector === :densitymatrix
+        @test all(TB._PRODUCT_DEFAULT[f] === getfield(TB._PRODUCT_FALLBACK, f)
+                  for f in (:kpm_operator, :purification, :haydock, :tdvp_expand))
+        # the start: a default :sketch only from what its test vectors see, and a start left
+        # unstated falls back
+        @test TB._resolve_product(:kpm_vector, nothing; start = true) === :sketch
         @test TB._resolve_product(:kpm_vector, nothing) === :densitymatrix
+        @test TB._resolve_product(:kpm_vector, nothing; start = false) === :densitymatrix
+        @test TB._resolve_product(:kpm_vector, :sketch; start = false) === :sketch   # as given
+        @test TB._resolve_product(:kpm_operator, nothing; start = false) === :densitymatrix
         @test TB._resolve_product(:purification, nothing) === :zipup
         @test TB._resolve_product(:haydock, nothing) === :zipup
         @test TB._resolve_product(:tdvp_expand, nothing) === :densitymatrix
@@ -57,9 +69,7 @@ end
         H = get_Hamiltonian("chain_1d", 1.0; L = 6, layout = :binary, scale = 2.2)
         ψ = TB.probe_state(H, 3)
         a, _, _ = KPM_Tn_mps(H, 8, ψ; product = :sketch, verbose = false)
-        b, _, _ = with_default(:kpm_vector, :sketch) do
-            KPM_Tn_mps(H, 8, ψ; verbose = false)
-        end
+        b, _, _ = KPM_Tn_mps(H, 8, ψ; verbose = false)           # the default: :sketch
         @test all(norm(a[n] - b[n]) < 1e-12 for n in eachindex(a))
         # QN blocks: the default falls back, an explicit :sketch throws
         W, s = heisenberg_qn(6)
@@ -70,12 +80,64 @@ end
             @test TB._resolve_product(:kpm_operator, nothing, (H.mpo, W)) === :densitymatrix
         end
         ψqn = MPS(s, n -> isodd(n) ? "Up" : "Dn")
-        with_default(:kpm_vector, :sketch) do
-            φ, _, _ = KPM_Tn_mps(W, 4, ψqn, s; scale = 2.0, verbose = false)
-            @test length(φ) == 5
-        end
+        @test TB._resolve_product(:kpm_vector, nothing; start = ψqn) === :densitymatrix
+        φ, _, _ = KPM_Tn_mps(W, 4, ψqn, s; scale = 2.0, verbose = false)  # falls back
+        φd, _, _ = KPM_Tn_mps(W, 4, ψqn, s; scale = 2.0, product = :densitymatrix,
+                              verbose = false)
+        @test length(φ) == 5
+        @test all(norm(φ[n] - φd[n]) == 0 for n in eachindex(φ))
         @test_throws r"QN blocks" KPM_Tn_mps(W, 4, ψqn, s; scale = 2.0, product = :sketch,
                                              verbose = false)
+    end
+
+    @testset "the start of a vector recursion" begin
+        H = get_Hamiltonian("chain_1d", 1.0; L = 5, layout = :binary, scale = 2.2)
+        p3 = TB.probe_state(H, 3)
+        sup = +(p3, TB.probe_state(H, 9); cutoff = 1e-14)
+        plus = TB._product_mps(H.sites, [[1.0, 1.0] ./ sqrt(2) for _ in 1:5])
+        @test TB._is_basis_state(p3) && TB._is_basis_state(2.0 * p3)
+        @test !TB._is_basis_state(sup) && !TB._is_basis_state(plus)
+        # the probes of the LDOS, DOS and exciton LDOS routines are basis states
+        Hs = get_Hamiltonian("chain_1d", 1.0; L = 4, layout = :binary)
+        TB.add_spin!(Hs)
+        aux = TB._aux_projection(Hs; spin_proj = true, autoenable = false)
+        @test all(TB._is_basis_state(TB.probe_state(Hs, x, σ))
+                  for x in (1, 7) for σ in TB._probe_sectors(aux))
+        Hc = get_Hamiltonian("chain_1d", 1.0; L = 3, layout = :binary)
+        Hv = get_Hamiltonian("chain_1d", 0.8; L = 3, layout = :binary)
+        He = TB.exciton_hamiltonian(Hc, Hv, x -> -1.5; scale = 5.0)
+        @test TB._is_basis_state(TB.probe_state(He, 3))
+        @test TB._is_basis_state(TB.mpsexciton(2, 5, He.sites))
+        @test TB._is_basis_state(TB._exciton_pair_state(He, 2, 5))
+        @test TB._is_basis_state(TB._basis_state_mps(11, H.sites))
+        Hq = get_Hamiltonian("square_2d", 1.0; L = 4, Lx = 2, layout = :binary)
+        TB.add_spin!(Hq)
+        Hl = TB.to_layout(Hq, :auto)
+        auxl = TB._aux_projection(Hl; spin_proj = true, autoenable = false)
+        @test all(TB._is_basis_state(TB.probe_state(Hl, x, σ))
+                  for x in (1, 6) for σ in TB._probe_sectors(auxl))
+        Hf = TB.fibonacci_hamiltonian(4; A = 1.0, B = 2.0)
+        @test all(TB._is_basis_state(TB.physical_site_state(Hf, x)) for x in 1:Hf.N)
+        # KPM_Tn_mps and KPM_Tn(:mps): a probe takes the sketch, a superposition the 0.3 step
+        dense(φs) = [TB._mps_dense_vector(φ, H.sites) for φ in φs]
+        kp(ψ; kw...) = dense(KPM_Tn_mps(H, 8, ψ; verbose = false, kw...)[1])
+        km(ψ; kw...) = dense(TB.KPM_Tn(H, 8; mode = :mps, psi0 = ψ, kw...)[1])
+        @test isequal(kp(p3), kp(p3; product = :sketch))
+        @test isequal(km(p3), km(p3; product = :sketch))
+        for ψ in (sup, plus)
+            @test isequal(kp(ψ), kp(ψ; product = :densitymatrix))
+            @test !isequal(kp(ψ), kp(ψ; product = :sketch))
+            @test isequal(km(ψ), km(ψ; product = :densitymatrix))
+        end
+        # the exciton spectra, whose momentum-frame H spreads a probe over all k: the 0.3 step
+        HQ = TB.conjugate_by_qft_exciton(He, He.mpo)
+        ωe = range(-4.0, 4.0; length = 5)
+        eb(; kw...) = TB.get_exciton_bands(HQ, He, 8, ωe; Q_list = [2], kw...)
+        ec(; kw...) = TB.get_exciton_continuum(HQ, He, 8, ωe; Q_list = [2], N_sample = 2, kw...)
+        for f in (eb, ec)
+            @test isequal(f(), f(product = :densitymatrix))
+            @test !isequal(f(), f(product = :sketch))
+        end
     end
 
     @testset "the cached density at the default" begin
@@ -98,7 +160,7 @@ end
         @test TB.get_density(H; product = :sketch) === ρd
     end
 
-    @testset "every family: the default is the 0.3 product, and follows a flip" begin
+    @testset "every family: the default is the family's product, and follows the table" begin
         dm(M) = TB._mpo_dense_matrix(M)
         H = get_Hamiltonian("chain_1d", 1.0; L = 5, layout = :binary, scale = 2.2)
         Hg = gapped(5)
@@ -109,14 +171,28 @@ end
         seed = TB._sum_terms(MPO(Hg.sites, [i == 2 ? "Z" : "Id" for i in 1:5]), 0.3 * Hg.mpo;
                              cutoff = 1e-14)
         G = -im * H.mpo; ψb = TB.binary_to_MPS(H.N ÷ 2, 5, H.sites)
+        He = TB.exciton_hamiltonian(get_Hamiltonian("chain_1d", 1.0; L = 3, layout = :binary),
+                                    get_Hamiltonian("chain_1d", 0.8; L = 3, layout = :binary),
+                                    x -> -1.5; scale = 5.0)
+        ωe = range(-4.0, 4.0; length = 5)
         cases = [
             ("KPM_Tn(H_mpo)", :kpm_operator, :densitymatrix,
              kw -> dm.(TB.KPM_Tn(H.mpo, 6, H.sites; scale = 2.2, verbose = false, kw...)[1])),
             ("get_dos_trace", :kpm_operator, :densitymatrix,
              kw -> TB.get_dos_trace(H, 8, [-0.5, 0.3]; kw...)),
-            ("KPM_Tn(H; mode = :mps)", :kpm_vector, :densitymatrix,
+            ("KPM_Tn(H; mode = :mps)", :kpm_vector, :sketch,
              kw -> [TB._mps_dense_vector(φ, H.sites)
                     for φ in TB.KPM_Tn(H, 6; mode = :mps, psi0 = ψ, kw...)[1]]),
+            ("get_ldos_online", :kpm_vector, :sketch,
+             kw -> TB.get_ldos_online(H, 8, 3, [-0.5, 0.3]; kw...)),
+            ("get_ldos_spatial(:mps)", :kpm_vector, :sketch,
+             kw -> TB.get_ldos_spatial(H, 8, [-0.5, 0.3]; mode = :mps, x_groups = [[2], [4]], kw...)),
+            ("get_dos_stochastic", :kpm_vector, :sketch,
+             kw -> TB.get_dos_stochastic(H, 8, [-0.5, 0.3]; N_sample = 3, kw...)),
+            ("get_exciton_ldos_spatial", :kpm_vector, :sketch,
+             kw -> TB.get_exciton_ldos_spatial(He, 6, ωe; X_list = [2, 5], kw...)),
+            ("get_exciton_ldos_separation", :kpm_vector, :sketch,
+             kw -> TB.get_exciton_ldos_separation(He, 6, ωe; d_list = [0, 1], R_list = [2], kw...)),
             ("mcweeny_purify(ρ0)", :purification, :zipup,
              kw -> dm(quiet(() -> TB.mcweeny_purify(ρ0; maxiters = 4, kw...)))),
             ("sign_mpo", :purification, :zipup,
@@ -129,10 +205,14 @@ end
              kw -> TB._mps_dense_vector(TB.tdvp_evolve(G, ψb, 0.05; maxdim = 8, expand_basis = true,
                                         expand_product = get(kw, :product, nothing)), H.sites)),
         ]
-        for (name, fam, p03, f) in cases
+        for (name, fam, pdef, f) in cases
+            # the other product of the family: :sketch, or the fallback of a :sketch default
+            other = pdef === :sketch ? getfield(TB._PRODUCT_FALLBACK, fam) : :sketch
             @testset "$name" begin
-                @test isequal(f((;)), f((; product = p03)))
-                @test isequal(with_default(() -> f((;)), fam, :sketch), f((; product = :sketch)))
+                @test TB._PRODUCT_DEFAULT[fam] === pdef
+                @test !isequal(f((; product = pdef)), f((; product = other)))  # it is passed on
+                @test isequal(f((;)), f((; product = pdef)))
+                @test isequal(with_default(() -> f((;)), fam, other), f((; product = other)))
             end
         end
         # QN blocks under a :sketch default: the fallback runs, an explicit :sketch throws

@@ -50,20 +50,33 @@ bugs without breaking the API.
   closer). The `:auto` layout showed no such loss, and at equal time the sketch at χ = 64
   was closer than `:densitymatrix` at χ = 32 on every element. CPU only: refused on device
   tensors. Test `test/sketch_solvers.jl`.
-- **`product = :sketch` for the vector Chebyshev recursions** (opt-in). `KPM_Tn_mps`,
-  `get_ldos_online`, `get_dos_stochastic`, `get_exciton_ldos`, `get_exciton_ldos_spatial`,
-  `get_exciton_ldos_separation`, `get_exciton_bands` and `get_exciton_continuum` take a new
-  keyword `product`: `:densitymatrix`, the default, is the step of 0.3 (density-matrix `apply`
-  and `+`); `:sketch` forms each step `2H̃·φ_k − φ_{k−1}` in one randomized compression,
-  truncated once in the true metric. `get_ldos_spatial` in `:mps` mode and
-  `KPM_Tn(…; mode = :mps)` take it through their `product` (its other values still leave the
-  vector step as it was). On the package's models (Chern, square and honeycomb lattices,
-  exciton registers; bond dimension of H 3–12; 2^20 to 2^50 states) a step at χ = 64–256 ran
+- **`product = :sketch` for the vector Chebyshev recursions** (the default from a basis
+  state: see *Changed results*). `KPM_Tn_mps`, `get_ldos_online`, `get_dos_stochastic`,
+  `get_exciton_ldos`, `get_exciton_ldos_spatial`, `get_exciton_ldos_separation`,
+  `get_exciton_bands` and `get_exciton_continuum` take a new keyword `product`: `:sketch`
+  forms each step `2H̃·φ_k − φ_{k−1}` in one randomized compression, truncated once in the
+  true metric; `:densitymatrix` is the step of 0.3 (density-matrix `apply` and `+`).
+  `get_ldos_spatial` in `:mps` mode and `KPM_Tn(…; mode = :mps)` take it through their
+  `product` (its values other than `:sketch` give the vector step of 0.3). On the package's
+  models (Chern, square and honeycomb lattices, exciton registers; bond dimension of H 3–12;
+  2^20 to 2^50 states) a step at χ = 64–256 ran
   1.9–6.8× faster on 4 cores. At χ = 64–128 the error of the spectral function was 1.9–43×
   lower in 9 of 12 cases, the same in one and 7–20 % higher in two (2D exciton); at χ = 256
   the two products were within 25 % of each other. From the end, the middle, a cat state and
   a standing wave of chains of 2^24 to 2^60 sites, the moments (N = 100) are within 2e-6 of
-  exact (`:densitymatrix`: 3e-5). CPU only.
+  exact (`:densitymatrix`: 3e-5); these vectors stay at bond dimensions 2–4. From a basis
+  state on deep registers whose vectors fill the bonds (quasiperiodic chains of 2^40 sites,
+  square lattices of 2^20 × 2^20 sites with a quasiperiodic potential, a pair register of
+  2^40 states; `maxdim` 4–100), the moments were as close to exact as with `:densitymatrix`
+  or closer in all 21 comparisons. From a superposition, the test vectors' blind spot
+  (above) shows: on an open chain with a quasiperiodic potential (N = 60), the moments from
+  |+⟩ were 1.8–2.7 times further from exact than with `:densitymatrix` at 2^20 sites and
+  3.5–18 times at 2^40 and 2^60, where `maxdim` (16–32) bounds the bonds; from a complex
+  plane wave they were between 1.5 times further and 7 times closer, and once the cutoff
+  limits the bonds, as close or closer from both. A basis state does not help under an H
+  that spreads it over the register in one step (a momentum-frame or rotated MPO): |0…0⟩
+  under a chain rotated by a Hadamard on every site gives the moments of |+⟩, 18 times
+  further at 2^40 sites and χ = 32. CPU only.
 - **`product = :sketch` for the correction vectors** (opt-in). `get_correction_vector` takes
   `product`: `:auto`, the default, is the behaviour of 0.3; `:sketch` forms the products and
   sums outside the sweeps by randomized compression: the products `H·v` of the cold-start
@@ -97,13 +110,17 @@ bugs without breaking the API.
 
 ### Changed
 
-- **`product = nothing` is the default wherever a CPU function takes a product** (the
-  results do not change). `nothing` resolves to the product of 0.3 for each family of
-  methods. `:densitymatrix` for the Chebyshev recursions on operators and on vectors
-  (`KPM_Tn`, `KPM_Tn_mps`, `get_dos_trace`, `get_dos_stochastic`, the LDOS, exciton and band
-  routines, `get_qpi`) and for the Krylov expansion of TDVP (`expand_product`). `:zipup` for
-  the purifications, the densities, the SCF loops and the markers, and for `haydock_cf`
-  (`haydock_product` of `get_bubble_mpo_haydock`). A density matrix requested at the default
+- **`product = nothing` is the default wherever a CPU function takes a product.** `nothing`
+  resolves to a default for each family of methods: `:sketch` for the Chebyshev recursions on
+  vectors from a basis state (under *Changed results*), and the product of 0.3 elsewhere,
+  where the results do not change. `:densitymatrix` for the Chebyshev recursions on vectors
+  from other starts and on operators (`KPM_Tn`,
+  `get_dos_trace`, `get_ldos_spatial` in `:mpo` mode, `get_bands`, `get_qpi`) and for the
+  Krylov expansion of TDVP (`expand_product`). `:zipup` for the purifications, the
+  densities, the SCF loops and the markers, and for `haydock_cf` (`haydock_product` of
+  `get_bubble_mpo_haydock`). Where a default is `:sketch`, it falls back to the product of
+  0.3 on tensors the sketch does not take (QN blocks, arrays on a device); an explicit
+  `:sketch` throws there. A density matrix requested at the default
   reuses the cached one at its key, whatever product purified it; an explicit true-metric
   product still reuses only its own. The `:kpm` density (`get_density`, the markers'
   projector, the SCF loops at `density_method = :kpm`) keeps the zip-up. The correction
@@ -151,6 +168,37 @@ bugs without breaking the API.
 
 ### Changed results
 
+- **The vector Chebyshev recursions from a basis state default to `product = :sketch`**
+  (`get_ldos_online`, `get_ldos_spatial` in `:mps` mode, `get_dos_stochastic`,
+  `get_exciton_ldos`, `get_exciton_ldos_spatial` and `get_exciton_ldos_separation`, whose
+  probes are basis states, and `KPM_Tn_mps` and `KPM_Tn(…; mode = :mps)` when `psi0` is
+  one): each step is one randomized compression, truncated once in the true metric (the
+  figures under *Added*). From any other start the default stays `:densitymatrix`, the step
+  of 0.3: `KPM_Tn_mps` from a superposition, and `get_exciton_bands` and
+  `get_exciton_continuum`, whose momentum-frame H spreads a pair state over all k in one
+  step (their probes are sums over k, or with `k_list` basis states that this H spreads).
+  On deep registers the sketch's test vectors can lose such a sum where `maxdim` binds
+  (under *Added*); for the same reason, a recursion from a basis state under an MPO that
+  spreads it (a momentum-frame or rotated operator, passed to `KPM_Tn_mps` or wrapped in a
+  `TBHamiltonian`) needs `product = :densitymatrix`. `product = :densitymatrix` gives the
+  results of 0.3, and so does the default on QN blocks and on arrays on a device. The GPU
+  twins keep their step, so a CPU function and its twin now differ as the two products do:
+  at the level of the cutoff, and by the moves below where `maxdim` binds. Where `maxdim`
+  does not bind, the sketch truncates each step to the cutoff: on pair registers of 2^10
+  and 2^12 states and disordered square lattices of 16 × 16 and 32 × 32 sites at full rank
+  (N = 100 and 300, the default cutoff), its LDOS was 1.3–2.3 times closer to that of the
+  untruncated recursion than with `:densitymatrix`, and 4.5–25 times faster on one thread;
+  on the deep registers under *Added*, where the cutoff limits the bonds, its moments were
+  1.1–3.6 times closer. On the small registers of the golden tests the density-matrix step
+  mostly kept weights below its cutoff, which the sketch drops (a Schmidt weight of 2.5e-9
+  at a cutoff of 1e-8, on a pair register of 64 states): 19 cases (the stochastic DOS, the
+  exciton LDOS, one spatial LDOS) moved by 9e-10 to 1.1e-7 of their norm; in three of them,
+  at a cutoff of 1e-12, the sketch reproduced the untruncated recursion to 2e-15. Seven
+  cases truncated at `maxdim` 2 or 3 moved by 2.5–21 % of their norm: against the
+  untruncated recursion the sketch was closer in six (1.3–4.9 times, exact in
+  `KPM_Tn_mps/tb/chain3/maxdim2`) and 16 % further in one
+  (`exciton/ldos/vector_hodc_maxdim3`). The golden data of these 26 cases are regenerated,
+  in both layouts.
 - **The expansion rounds of the correction vectors form `r = (z − H)x − b` with a zip-up
   product** of `H` and `x` at the sweeps' cutoff and bond dimension 2·`maxdim` (at most the
   bound above) and the direct sum of the terms, truncated in canonical form, instead of the
