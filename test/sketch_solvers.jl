@@ -327,6 +327,51 @@ end
     end
 end
 
+@testset "product = :sketch: the residual check on both sides of the depth rule" begin
+    # The construction above with |+⟩ on every site at β = 0.005, below rtol (0.02). The sketch
+    # stays at 20 vectors (10 complex ones split into real pairs): the rule sees 10·log2(20) − 35
+    # ≈ 8 qubits. On 12 qubits every bond it does not cover lies within that depth, so it
+    # certifies the residual itself; on 16 the deeper bonds are flagged `blind`, and the
+    # certification goes to the zip-up estimate.
+    χ, w, β, thr = 4, 16, 0.005, 0.02
+    v = [1.0, 1.0] / sqrt(2)
+    for n in (12, 16)
+        rng = Random.Xoshiro(204)
+        s = siteinds("Qubit", n)
+        b = MPS(s, "+")
+        ξ = random_mps(rng, s; linkdims = χ)
+        l = [Index(w, "Link,l=$j") for j in 1:(n - 1)]
+        A = MPO(map(1:n) do j
+            legs = Index[i for i in (j > 1 ? l[j - 1] : nothing, prime(s[j]), s[j],
+                                     j < n ? l[j] : nothing) if i !== nothing]
+            arr = zeros(j > 1 ? w : 1, 2, 2, j < n ? w : 1)
+            for k in 1:w
+                θ = 2π * rand(rng)
+                U = [cos(θ) -sin(θ); sin(θ) cos(θ)]
+                j == n && (U = U * (I - v * v'))
+                arr[j > 1 ? k : 1, :, :, j < n ? k : 1] .= U
+            end
+            ITensor(reshape(arr, dim.(legs)...), legs...)
+        end)
+        c   = (0.01 * thr)^2 / (n - 1)
+        nt2 = 1 + real(inner(A, ξ, A, ξ)) + 2real(inner(ξ', A, ξ))
+        ε   = sqrt(8c / nt2)
+        x   = +((1 - β) * b, ε * ξ; alg = "directsum")
+        tr  = sqrt(β^2 + ε^2 * nt2 - 2β * ε * real(inner(b, ξ) + inner(b', A, ξ)))
+        info = Ref{Any}()
+        r = TB._sketch_sum(((1.0, nothing, x), (1.0, A, x), (-1, nothing, b)); cutoff = c,
+                           maxdim = TB._sketch_maxdim(A, x), info, absolute = true,
+                           seed = TB._RESIDUAL_SKETCH_SEED)
+        @test info[].sketch == 20
+        @test norm(r[n]) ≈ tr rtol = 1e-3
+        pr = TB._linsolve_residual_sketch(A, b, x, 1.0, 1.0; threshold = thr)
+        @test pr.residual ≈ tr rtol = 0.1
+        @test pr.residual < thr
+        @test info[].blind == (n == 16)
+        @test pr.method === (n == 12 ? :sketch : :product)
+    end
+end
+
 @testset "product = :sketch: haydock_cf and the TDVP expansion" begin
     dmat(M, s) = (D = prod(dim.(s)); reshape(Array(prod(M), prime.(s)..., s...), D, D))
     # sums of products of Paulis and projectors (traces not zero): Hermitian with real
