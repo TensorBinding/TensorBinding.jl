@@ -524,9 +524,10 @@ dimension every 10 orders and at the last.
 (core/Sketch.jl), truncated once in the true metric, with the order as the seed of its test
 vectors, so a run is reproducible. It holds no environments and its cost is linear in the
 bond dimension of H; CPU only. On the package's models (Chern, square and honeycomb lattices,
-exciton registers; bond dimension of H 3–12), a step at χ = 64–128 ran up to 6× faster, and
-at a saturated χ the error of the spectral function was 1.6–44× lower in 8 of 11 cases and
-within 7 % in the others. The functions that run this recursion (`get_ldos_online`,
+exciton registers; bond dimension of H 3–12), a step at χ = 64–256 ran 1.9–6.8× faster on 4
+cores; at χ = 64–128 the error of the spectral function was 1.9–43× lower in 9 of 12 cases,
+the same in one and 7–20 % higher in two (2D exciton), and at χ = 256 within 25 % of
+`:densitymatrix`. The functions that run this recursion (`get_ldos_online`,
 `get_ldos_spatial` in `:mps` mode, `get_dos_stochastic`, the exciton LDOS and spectra) take
 the same keyword.
 Returns `(Tn_mps_list, scale, center)` where `Tn_mps_list[n+1]` = |φ_n⟩.
