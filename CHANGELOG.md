@@ -40,9 +40,11 @@ bugs without breaking the API.
   markers' projector) multiply with it. It holds no environments and its cost is linear in
   the bond dimension of the first factor. On the open 2^20-site chain and the 2^12 × 2^12
   square lattice of the true-metric test, the ends, edges and corners of `T_n` hold to 1e-6,
-  as with `:densitymatrix`; on a Chern insulator of 4096 states McWeeny ran 6–10× faster than
-  with `:densitymatrix`, its distance to the exact projector 11–13 % larger. CPU only: refused
-  on device tensors. Test `test/sketch_solvers.jl`.
+  as with `:densitymatrix`. On a Chern insulator (bond dimension of H 8), a single step at
+  χ = 64–128 on 2^12 and 2^16 states ran 1.5–5× faster than with `:densitymatrix`, its error
+  within 1.04 times that of the best truncation (density matrix: 1.05–1.43), and McWeeny at
+  χ = 32–48 on 4096 states ran 7–20× faster, its distance to the exact projector 4–7 %
+  smaller (4 cores each). CPU only: refused on device tensors. Test `test/sketch_solvers.jl`.
 - **`product = :sketch` for the vector Chebyshev recursions** (opt-in). `KPM_Tn_mps`,
   `get_ldos_online`, `get_dos_stochastic`, `get_exciton_ldos`, `get_exciton_ldos_spatial`,
   `get_exciton_ldos_separation`, `get_exciton_bands` and `get_exciton_continuum` take a new
@@ -51,10 +53,11 @@ bugs without breaking the API.
   truncated once in the true metric. `get_ldos_spatial` in `:mps` mode and
   `KPM_Tn(…; mode = :mps)` take it through their `product` (its other values still leave the
   vector step as it was). On the package's models (Chern, square and honeycomb lattices,
-  exciton registers; bond dimension of H 3–12) a step at χ = 64–128 ran up to 6× faster, and
-  at a saturated χ the error of the spectral function was 1.6–44× lower in 8 of 11 cases and
-  within 7 % in the others; the moments of the ends and of the middle of a 2^20-site chain are
-  exact to 1e-6. CPU only.
+  exciton registers; bond dimension of H 3–12; 2^20 to 2^50 states) a step at χ = 64–256 ran
+  1.9–6.8× faster on 4 cores, and at a saturated χ the error of the spectral function was
+  1.9–43× lower in 8 of 11 cases and within 7 % in the others. From the end, the middle, a cat
+  state and a standing wave of chains of 2^24 to 2^60 sites, the moments (N = 100) are within
+  2e-6 of exact (`:densitymatrix`: 3e-5). CPU only.
 - **`product = :sketch` for the correction vectors** (opt-in). `get_correction_vector` takes
   `product`: `:auto`, the default, is the behaviour of 0.3; `:sketch` forms the products and
   sums outside the sweeps by randomized compression: the products `H·v` of the cold-start
