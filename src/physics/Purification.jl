@@ -347,10 +347,11 @@ hold up to 4χ⁴ numbers per bond in the update product, whose second factor ha
 (~0.3 GB per bond at χ = 48 in ComplexF64, 1 GB at χ = 64; it warns above half the free
 memory): χ ≈ 50–64 in 2D. `:exact` holds the full product (bond χ²): small systems only.
 `:sketch` (0.3.1) truncates each product in the true metric by randomized compression
-(core/Sketch.jl), with no environments and a cost linear in χ: on a Chern insulator of 4096
-states, at χ = 32 and 48, it ran 6–10× faster than `:densitymatrix`, its distance to the
-exact projector 11–13 % larger and its largest diagonal error smaller. Without it, at χ in the hundreds no true-metric product fits (`:wide` at 4·`maxdim`
-costs ~16× the zip-up): there the zip-up runs (`:lean` where its intermediate does not fit in memory),
+(core/Sketch.jl), with no environments and a cost linear in χ: on a Chern insulator of
+2^12 and 2^14 states, at χ = 32–64, it ran 7–50× faster than `:densitymatrix`, its distance
+to the exact projector 4–28 % smaller and its largest diagonal error smaller. Without it, at
+χ in the hundreds no true-metric product fits (`:wide` at 4·`maxdim` costs ~16× the
+zip-up): there the zip-up runs (`:lean` where its intermediate does not fit in memory),
 with the stop at the residual minimum, and the boundary
 content of the projector (edges, domain walls) is not reliable. For a local Chern marker
 evaluate the columns of P (`chern_marker(…; evaluation = :columns)`, or `sequential = true`)
