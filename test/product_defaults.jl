@@ -1,13 +1,14 @@
 # The default `product` of the public entry points (0.3.1): `product = nothing` resolves by
 # family (`_resolve_product`, core/Sketch.jl §5) to :sketch for the vector recursions from a
-# basis state and for the Haydock recursion from a basis operator, and to the product of 0.3
-# for the other families, and to the family's fallback (the product of 0.3) on tensors the
-# sketch does not take (QN blocks, device tensors) and, for the vector and Haydock
-# recursions, from a superposition or a start left unstated. A request at the default reuses
-# any cached density at its key.
+# basis state and for the Haydock recursion from a basis operator, to :auto (the sketch where
+# its test vectors see every bond it leaves uncovered, else the density matrix) for the Krylov
+# expansion of TDVP, and to the product of 0.3 for the other families, and to the family's
+# fallback (the product of 0.3) on tensors the sketch does not take (QN blocks, device
+# tensors) and, for the vector and Haydock recursions, from a superposition or a start left
+# unstated. A request at the default reuses any cached density at its key.
 module ProductDefaultTests
 
-using Test, TensorBinding, ITensors, ITensorMPS, LinearAlgebra, Logging
+using Test, TensorBinding, ITensors, ITensorMPS, LinearAlgebra, Logging, Random
 const TB = TensorBinding
 
 quiet(f) = with_logger(f, NullLogger())
@@ -48,8 +49,10 @@ end
         @test TB._PRODUCT_FALLBACK.kpm_vector === :densitymatrix
         @test TB._PRODUCT_DEFAULT[:haydock] === :sketch                     # since 0.3.1
         @test TB._PRODUCT_FALLBACK.haydock === :zipup
+        @test TB._PRODUCT_DEFAULT[:tdvp_expand] === :auto                   # since 0.3.1
+        @test TB._PRODUCT_FALLBACK.tdvp_expand === :densitymatrix
         @test all(TB._PRODUCT_DEFAULT[f] === getfield(TB._PRODUCT_FALLBACK, f)
-                  for f in (:kpm_operator, :purification, :tdvp_expand))
+                  for f in (:kpm_operator, :purification))
         # the start: a default :sketch only from what its test vectors see, and a start left
         # unstated falls back
         @test TB._resolve_product(:kpm_vector, nothing; start = true) === :sketch
@@ -61,7 +64,7 @@ end
         @test TB._resolve_product(:haydock, nothing) === :zipup             # seed unstated
         @test TB._resolve_product(:haydock, nothing; start = true) === :sketch
         @test TB._resolve_product(:haydock, nothing; start = false) === :zipup
-        @test TB._resolve_product(:tdvp_expand, nothing) === :densitymatrix
+        @test TB._resolve_product(:tdvp_expand, nothing) === :auto         # no start rule
         @test TB._resolve_product(:kpm_operator, :zipup) === :zipup      # as given
         @test TB._resolve_product(:nonsense, :sketch) === :sketch
         @test_throws ArgumentError TB._resolve_product(:nonsense, nothing)
@@ -198,6 +201,53 @@ end
         @test !isequal(bub(), bub(haydock_product = :sketch))
     end
 
+    @testset "the expansion of TDVP: the coverage guard of :auto" begin
+        # From the carry 100…0 of a chain of 2^40 sites, alone and plus |+⟩ on the whole
+        # register, the hop to 011…1 at t = 0.5 has amplitude −i J₁(1) (the infinite chain;
+        # the flat part adds about 2^-20/√2 there), which plain two-site TDVP never generates.
+        # The bond of Hψ is at most χ + 2 here, which the sketch covers: :auto takes it, and
+        # it is exact (this does not exercise the test vectors' blind spot).
+        H40 = get_Hamiltonian("chain_1d", 1.0; L = 40, layout = :binary)
+        G40 = -im * H40.mpo
+        x0  = TB.probe_state(H40, 2^39 + 1)                    # 1-based: the site 2^39
+        plus = TB._with_links(MPS([ITensor(fill(1 / sqrt(2.0), 2), s) for s in H40.sites]))
+        mixed = +(x0, plus; alg = "directsum")
+        mixed /= norm(mixed)
+        J1 = 0.44005058574493355                               # J₁(1)
+        hop(ψ) = abs(inner(TB.probe_state(H40, 2^39), ψ))      # ⟨011…1|ψ⟩
+        for (ψ0, c) in ((x0, 1.0), (mixed, 1 / sqrt(2.0)))
+            @test TB._sketch_sees(G40, ψ0; maxdim = 8)
+            st = evolve_with_tdvp(H40, ψ0, 10, 0.05; maxdim = 8, expand_basis = true)
+            @test abs(hop(st[end]) - c * J1) < 1e-3
+            @test hop(evolve_with_tdvp(H40, ψ0, 10, 0.05; maxdim = 8)[end]) < 1e-5
+        end
+        kx = (; krylovdim = 2, expand_cutoff = 1e-10, maxdim = 8, cutoff = 1e-10)
+        ea = TB._krylov_expand(G40, mixed; product = :auto, kx...)
+        @test isequal([Array(t, inds(t)...) for t in ea],
+                      [Array(t, inds(t)...) for t in TB._krylov_expand(G40, mixed; product = :sketch, kx...)])
+        # Where a term multiplies the bond and the state sits near maxdim, the sketch
+        # truncates, and on a deep register it can drop the directions the enlargement is for
+        # (an AAH chain of 2^60 sites from this kind of start: its product-state part came out 89×
+        # further from exact than with the density matrix). A deep product state (|+⟩ on 30
+        # qubits, then 100…0 on 10) plus a generic state of bond 12: the guard declines the
+        # sketch, and :auto forms the vectors of the density matrix.
+        Ha = get_Hamiltonian("aah", (V = 1.0, phi = 0.3, t = 1.0); L = 40, layout = :binary)
+        Ga = -im * Ha.mpo
+        sa = Ha.sites
+        comb = TB._with_links(MPS([j <= 30 ? ITensor(fill(1 / sqrt(2.0), 2), sa[j]) :
+                                   ITensor(j == 31 ? [0.0, 1.0] : [1.0, 0.0], sa[j]) for j in 1:40]))
+        gen = random_mps(Xoshiro(11), ComplexF64, sa[1:35]; linkdims = 12)
+        gen = TB._with_links(MPS(vcat([gen[j] for j in 1:35],
+                                      [ITensor(isodd(j) ? [1.0, 0.0] : [0.0, 1.0], sa[j]) for j in 36:40])))
+        ψd = +(comb, gen / norm(gen); alg = "directsum")
+        ψd /= norm(ψd)
+        @test !TB._sketch_sees(Ga, ψd; maxdim = 16)
+        kd = (; krylovdim = 2, expand_cutoff = 1e-10, maxdim = 16, cutoff = 1e-10)
+        eauto = TB._krylov_expand(Ga, ψd; product = :auto, kd...)
+        edm   = TB._krylov_expand(Ga, ψd; product = :densitymatrix, kd...)
+        @test isequal([Array(t, inds(t)...) for t in eauto], [Array(t, inds(t)...) for t in edm])
+    end
+
     @testset "the cached density at the default" begin
         H = gapped(6)
         H._density_cache = nothing
@@ -258,13 +308,14 @@ end
              kw -> [TB.winding_marker(fresh(S); method = :mcweeny, maxdim = 30, kw...)(a) for a in 1:8]),
             ("haydock_cf", :haydock, :sketch,
              kw -> TB.haydock_cf(Hg.mpo, seed, 5; maxdim = 64, cutoff = 1e-12, kw...)[1:2]),
-            ("tdvp_evolve(expand_basis)", :tdvp_expand, :densitymatrix,
+            ("tdvp_evolve(expand_basis)", :tdvp_expand, :auto,
              kw -> TB._mps_dense_vector(TB.tdvp_evolve(G, ψb, 0.05; maxdim = 8, expand_basis = true,
                                         expand_product = get(kw, :product, nothing)), H.sites)),
         ]
         for (name, fam, pdef, f) in cases
-            # the other product of the family: :sketch, or the fallback of a :sketch default
-            other = pdef === :sketch ? getfield(TB._PRODUCT_FALLBACK, fam) : :sketch
+            # the other product of the family: :sketch, or the fallback of a :sketch or :auto
+            # default (:auto takes the sketch on these small registers)
+            other = pdef in (:sketch, :auto) ? getfield(TB._PRODUCT_FALLBACK, fam) : :sketch
             @testset "$name" begin
                 @test TB._PRODUCT_DEFAULT[fam] === pdef
                 @test !isequal(f((; product = pdef)), f((; product = other)))  # it is passed on
@@ -284,9 +335,8 @@ end
         @test TB._resolve_product(:haydock, nothing, W, Wqn; start = Wqn) === :zipup
         @test length(TB.haydock_cf(W, Wqn, 3)[1]) >= 1               # the default falls back
         @test_throws r"QN blocks" TB.haydock_cf(W, Wqn, 3; product = :sketch)
-        with_default(:tdvp_expand, :sketch) do
-            @test TB.tdvp_evolve(-im * W, ψqn, 0.05; maxdim = 8, expand_basis = true) isa MPS
-        end
+        @test TB._resolve_product(:tdvp_expand, nothing, -im * W, ψqn) === :densitymatrix
+        @test TB.tdvp_evolve(-im * W, ψqn, 0.05; maxdim = 8, expand_basis = true) isa MPS   # falls back
         @test_throws r"QN blocks" TB.tdvp_evolve(-im * W, ψqn, 0.05; maxdim = 8,
                                                   expand_basis = true, expand_product = :sketch)
     end

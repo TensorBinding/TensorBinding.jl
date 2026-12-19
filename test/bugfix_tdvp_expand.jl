@@ -8,8 +8,10 @@ const TB = TensorBinding
 # it (the amplitude stays at zero and the error grows by about dt per step). The enlargement
 # supplies it. At cutoff = 0 plain TDVP also gets it here (the step keeps rounding-level
 # singular values), so the comparisons run at the default cutoff 1e-10. Measured margins
-# (L = 6, this file's cases): plain 0.99, enlarged 8.6e-5, at cutoff 0 1.6e-13; schedule:
-# one enlargement 0.33, every four steps 8.1e-5; the hop after one plain step 1e-59.
+# (L = 6, this file's cases, at the default expand_product, since 0.3.1 :auto, which takes
+# the sketch at this size): plain 0.99, enlarged 8.6e-5, at cutoff 0 7.6e-14 (1.6e-13 with
+# the density-matrix vectors of 0.3, which pass the same tests below); schedule: one enlargement 0.33, every four steps 8.1e-5; the hop after one plain
+# step 1e-59.
 @testset "TDVP: expand_basis (Krylov-enlarged basis)" begin
     L, dt, nsteps = 6, 0.05, 40
     H  = get_Hamiltonian("aah", (V = 0.5, phi = 0.3, t = 1.0); L = L)
@@ -54,6 +56,20 @@ const TB = TensorBinding
     every = evolve_with_tdvp(G, ψ3, nsteps, dt; maxdim = 8, expand_basis = true)
     @test norm(dense(once[end]) - ref3) > 0.1
     @test norm(dense(every[end]) - ref3) < 5e-3
+
+    # the default (:auto) takes the sketch at this size, bit for bit; the density-matrix
+    # vectors of 0.3 pass the same tests
+    @test TB._sketch_sees(G, ψ0; maxdim = 8) && TB._sketch_sees(G, ψ3; maxdim = 8)
+    @test dense(st[end]) == dense(evolve_with_tdvp(G, ψ0, nsteps, dt; maxdim = 8, expand_basis = true,
+                                                   expand_product = :sketch)[end])
+    let kp = (; expand_basis = true, expand_product = :densitymatrix)
+        @test norm(dense(evolve_with_tdvp(G, ψ0, nsteps, dt; maxdim = 8, kp...)[end]) - ref) < 5e-3
+        @test norm(dense(evolve_with_tdvp(G, ψ0, nsteps, dt; maxdim = 8, cutoff = 0.0, kp...)[end]) -
+                   ref) < 1e-10
+        @test norm(dense(evolve_with_tdvp(G, ψ3, nsteps, dt; maxdim = 8, expand_every = nsteps,
+                                          kp...)[end]) - ref3) > 0.1
+        @test norm(dense(evolve_with_tdvp(G, ψ3, nsteps, dt; maxdim = 8, kp...)[end]) - ref3) < 5e-3
+    end
 
     # the TBHamiltonian method forwards the keywords
     stH = evolve_with_tdvp(H, ψ0, nsteps, dt; maxdim = 8, expand_basis = true)

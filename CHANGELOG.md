@@ -119,21 +119,42 @@ bugs without breaking the API.
   where the exact ones vanish (zip-up 3e-6). These lossy figures move by 10–20 % with the
   number of BLAS threads (4 here). From the Haydock bubble's seed I⊗P − P⊗I on registers of
   20 and 24 qubits, G was between 2.3 times further and 70 times closer; it was not measured
-  on deeper registers. `tdvp_evolve` and `evolve_with_tdvp` take `expand_product`
-  for the Krylov vectors of `expand_basis`: `:densitymatrix` (the default) or `:sketch`
-  (opt-in); the sketched expansion recovers the carry hop of a 64-site chain as the
-  density-matrix one does. CPU only. Tests `test/sketch_solvers.jl` and
-  `test/product_defaults.jl`.
+  on deeper registers. `tdvp_evolve` and `evolve_with_tdvp` take `expand_product` for the
+  Krylov vectors of `expand_basis`: `:densitymatrix`, the vectors of 0.3; `:sketch`; or `:auto`
+  (the default, under *Changed results*), the sketch where no bond it leaves uncovered lies
+  deeper than its test vectors see (the rule of its `blind` flag, a simulated depth, not a
+  guarantee) and the density matrix elsewhere. Under hopping terms the bond of H|ψ⟩ grows by
+  at most 2 on a chain, which the sketch (sized max(1.5m, m + 10) from `maxdim` m) always
+  holds exactly; on the x bonds of a 2D binary register it grows to 2χ + 2, held exactly while
+  `maxdim` does not bind. On open square lattices of 2^20 × 2^20 sites in both
+  layouts (T = 1.5, `maxdim` 16), from a site at the carries, a 4 × 4 block, random amplitudes
+  on 9 × 9 cells and, in the binary layout, a standing wave of the whole lattice plus a site,
+  the evolved state was the same with both products to three digits at `maxdim` 16 (1e-4 to
+  3e-4 off; at `maxdim` 8 the vectors differ, by 4–21 %, but the error is the truncation's, as
+  without the enlargement; plain
+  TDVP, which misses the carry hop, 1.14 off from the site). Where a term multiplies the bond
+  (a potential) and the state sits near `maxdim`, the sketch truncates, and on a deep register
+  it can drop the very directions the enlargement is for: on an AAH chain of 2^60 sites, from
+  a deep product state plus a generic state of bond 12 at `maxdim` 16, the sketched vectors
+  missed the momenta k ± a that the potential adds: the product-state part of the evolved
+  state came out 89 times further from its exact evolution than with `:densitymatrix`, with
+  none of its weight in k ± a (143 times at V = 0.5, 25 times at 2^40; a lower bound of the
+  state's error), each time with the sketch's `blind` set. From random amplitudes on 40 × 40 cells of a 2^10 × 2^10
+  lattice (bond dimension 40) the sketched vectors made the evolution 3 times faster at
+  `maxdim` 64 in the binary layout (one run each) and as fast in `:auto`, with the same
+  error. CPU only. Tests `test/sketch_solvers.jl` and `test/product_defaults.jl`.
 
 ### Changed
 
 - **`product = nothing` is the default wherever a CPU function takes a product.** `nothing`
   resolves to a default for each family of methods: `:sketch` for the Chebyshev recursions on
-  vectors from a basis state and for `haydock_cf` from a basis operator (under *Changed
-  results*), and the product of 0.3 elsewhere, where the results do not change.
+  vectors from a basis state and for `haydock_cf` from a basis operator, `:auto` for the Krylov
+  expansion of TDVP (`expand_product`: the sketch where its test vectors see every bond it
+  leaves uncovered, else the density matrix; under *Changed results*), and the product of 0.3 elsewhere, where the
+  results do not change.
   `:densitymatrix` for the Chebyshev recursions on vectors from other starts and on operators
-  (`KPM_Tn`, `get_dos_trace`, `get_ldos_spatial` in `:mpo` mode, `get_bands`, `get_qpi`) and
-  for the Krylov expansion of TDVP (`expand_product`). `:zipup` for the purifications, the
+  (`KPM_Tn`, `get_dos_trace`, `get_ldos_spatial` in `:mpo` mode, `get_bands`, `get_qpi`).
+  `:zipup` for the purifications, the
   densities, the SCF loops and the markers, and for `haydock_cf` from other seeds, the
   Haydock bubble's among them (`haydock_product` of `get_bubble_mpo_haydock`). Where a
   default is `:sketch`, it falls back to the product of
@@ -238,6 +259,36 @@ bugs without breaking the API.
   arrays on a device. The one golden case with a basis seed (`haydock_projector_seed`, 8
   sites, nothing cut) moves by rounding (3e-15); no golden data are regenerated. Test
   `test/product_defaults.jl`.
+- **The Krylov basis expansion of TDVP defaults to `expand_product = :auto`** (`tdvp_evolve`
+  and `evolve_with_tdvp` with `expand_basis = true`): each vector H^k|ψ⟩ is formed by the
+  sketch where its test vectors see every bond it leaves uncovered, and by the density-matrix
+  `apply` of 0.3 elsewhere (the figures under *Added*). The choice is made for each vector from the bond
+  dimensions, before the product: the sketch is taken when no bond its first sketch would
+  leave uncovered lies deeper than its test vectors see (the rule of its `blind` flag, which
+  can only turn false as the sketch widens). The guard is on coverage, not on the start, since
+  the vectors come from evolved states. In the runs under *Added* it took the sketch for the
+  site and block starts on the 2^20 × 2^20 lattices, for the bond-40 start on 2^10 × 2^10
+  sites and on the 1024-site AAH chain of the `evolve_with_tdvp` docstring, and the density
+  matrix for the random start in the binary layout and for the start that defeats the sketch
+  on the 2^40-site AAH chain. Where it takes the sketch, the results move at the level of the
+  truncation: on the AAH chain every error at a finite `cutoff` is unchanged to the digits
+  printed; at `cutoff = 0`, where the rounding-level singular values decide, the errors with
+  the enlargement every four steps rose from 1.8e-11 and 1.6e-7 to 2.2e-10 and 3.8e-7, and
+  with one enlargement went from 9e-14 and 3.9e-10 to 1.0e-13 and 1.3e-13 (the docstring
+  quotes both). A call in which it declines every vector gives the result of 0.3, bit for bit;
+  the choice is per vector, so a declined vector can follow a sketched one. The guard keeps the
+  measured failures above out, but the depth rule is not a guarantee: on AAH chains of 2^20 to
+  2^39 sites from the same kind of start, where it took the sketch for some vectors, the error
+  of the product-state part was 0.87–1.7 times that with the density matrix (1.7 at 2^20,
+  where every variant is limited by the truncation), and at 2^30 a sketched first vector lost
+  the k + a component entirely, without harm to the evolved state (its later vectors were
+  declined).
+  `expand_product = :densitymatrix` gives the results of 0.3 everywhere, and so does the
+  default on QN blocks and on arrays on a device. No golden case uses `expand_basis`; no golden
+  data are regenerated. Tests `test/product_defaults.jl` (the guard: the sketch from a site
+  and from a site plus |+⟩ on a 2^40-site chain, recovering the hop that plain TDVP misses;
+  the density matrix for the deep product state plus a generic state on a 2^40-site AAH
+  chain) and `test/bugfix_tdvp_expand.jl` (its accuracy tests for both products).
 - **The expansion rounds of the correction vectors form `r = (z − H)x − b` with a zip-up
   product** of `H` and `x` at the sweeps' cutoff and bond dimension 2·`maxdim` (at most the
   bound above) and the direct sum of the terms, truncated in canonical form, instead of the

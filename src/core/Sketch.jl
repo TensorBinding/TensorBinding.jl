@@ -390,6 +390,11 @@ end
 _sketch_visible_bits(s::Integer, complex::Bool) =
     max(0.0, 10 * log2(max(s, 1)) - (complex ? 25 : 35))
 
+# A bond the sketch does not cover (`number` vectors below its rank bound) that lies deeper than
+# its test vectors see (`bits` qubits to its left): the `blind` of `info`.
+_sketch_blind_bond(number::Integer, rank::Integer, bits::Real, complex::Bool) =
+    number < rank && bits > _sketch_visible_bits(number, complex)
+
 # The passes: from a sketch of `guess` (oversampled), doubled while short, up to the full size
 # that `maxdim` or the rank bounds allow. A pass ends short only below the full size: there
 # every bond the sketch does not cover has `full` vectors, at least the oversampling of what
@@ -412,8 +417,7 @@ function _sketch_compress(terms, dout::Vector{Int}, ::Type{T}; maxdim, cutoff, s
                 tails = sum((number[j] >= rank[j] ? 0.0 : max(1.0, rank[j] / number[j])
                              for j in eachindex(rank)); init = 0.0)
                 bits  = cumsum(log2.(Float64.(dout)))
-                blind = any(number[j] < rank[j] &&
-                            bits[j] > _sketch_visible_bits(number[j], T <: Complex)
+                blind = any(_sketch_blind_bond(number[j], rank[j], bits[j], T <: Complex)
                             for j in eachindex(rank))
                 info[] = (; sketch = sz, passes, dropped, capped, tails, blind)
             end
@@ -541,6 +545,30 @@ end
 _sketch_apply(W::MPO, x::MPS; kwargs...) = _sketch_sum(((1, W, x),); kwargs...)
 _sketch_product(A::MPO, B::MPO; kwargs...) = _sketch_mpo_sum(((1, A, B),); kwargs...)
 
+# Whether no bond of the sketch of W·x can come out `blind` (a rule from simulated depths, not
+# a guarantee: _sketch_visible_bits). Decided before the product, from the bond dimensions
+# alone: `blind` can only turn false as the passes widen
+# the sketch (a bond's vectors and the depth they see both grow with it), so it is checked at
+# the first sketch size, as _sketch_sum would choose it. Conservative, since the rank bounds
+# are the formal ones (χ_W·χ_x). The guard of `:auto`, the default of the Krylov expansion of
+# TDVP (solvers/Timeev.jl).
+function _sketch_sees(W::MPO, x::MPS; maxdim = nothing, growth::Real = 2.0)
+    s = siteinds(x)
+    n = length(s)
+    n > 1 || return true
+    dout = dim.(s)
+    rank = [Int(min(prod(Float64, dout[1:j]), prod(Float64, dout[(j + 1):n]), 2.0^40,
+                    something(linkdim(x, j), 1) * something(linkdim(W, j), 1)))
+            for j in 1:(n - 1)]
+    top  = maximum(rank; init = 1)
+    md   = maxdim === nothing ? typemax(Int) : Int(maxdim)
+    full = min(top, _sketch_size(min(top, md)))
+    sz   = max(1, min(full, _sketch_size(min(top, _sketch_guess(((1, W, x),), nothing, growth)))))
+    bits = cumsum(log2.(Float64.(dout)))
+    cplx = _sketch_type(((1, W, x),)) <: Complex
+    return !any(_sketch_blind_bond(min(sz, rank[j]), rank[j], bits[j], cplx) for j in 1:(n - 1))
+end
+
 # ============================================================
 # 5. Default products
 # ============================================================
@@ -555,7 +583,7 @@ _sketch_product(A::MPO, B::MPO; kwargs...) = _sketch_mpo_sum(((1, A, B),); kwarg
 #   :haydock        haydock_cf and the Haydock bubble
 #   :tdvp_expand    the Krylov basis expansion of tdvp_evolve and evolve_with_tdvp
 # A value passed explicitly is used as given (and refused where it does not apply). A family
-# whose default is :sketch takes its fallback, the product of 0.3, on tensors the sketch does
+# whose default is :sketch (or :auto, which uses the sketch where it applies) takes its fallback, the product of 0.3, on tensors the sketch does
 # not take (QN blocks, device tensors), where an explicit :sketch throws. The vector family
 # takes it also only from a start its test vectors see (`start`): they see a basis state at
 # any depth, while a superposition such as |+⟩ can drop out of a step on a deep register at a
@@ -569,18 +597,34 @@ _sketch_product(A::MPO, B::MPO; kwargs...) = _sketch_mpo_sum(((1, A, B),); kwarg
 # |x⟩⟨y| is seen, while the identity, the sum of the |x⟩⟨x|, is the operator space's |+⟩ (on
 # the open square lattice of 2^20 × 2^20 sites in the binary order at maxdim 16–32, from I
 # and I + 0.3H, G near the band centre up to 16× further from exact than with the zip-up;
-# from |x⟩⟨x| up to 60× closer, at most 1.5× further in those runs). Internal and unexported,
+# from |x⟩⟨x| up to 60× closer, at most 1.5× further in those runs). The Krylov expansion of
+# TDVP defaults to :auto, a guard on coverage rather than on the start (its vectors come from
+# evolved states, and tdvp_evolve is handed one): each vector H^k|ψ⟩ by the sketch where no
+# bond can come out blind (_sketch_sees), else by the density-matrix apply. On hopping chains
+# the bond of Hψ is at most χ + 2, which the sketch (max(1.5m, m + 10) at maxdim m) always
+# holds exactly; on the x bonds of a 2D binary register it is 2χ + 2, held while it fits in
+# the sketch; the two products gave the same evolution in every natural case measured (2^20 ×
+# 2^20 square lattices, both layouts; chains to 2^40; an exciton register). Where a term multiplies the bond (a potential) and the state
+# sits near maxdim, the sketch truncates, and on a deep register it can drop the very
+# directions the enlargement is for: on a 2^60-site AAH chain from a deep product state plus a
+# generic state of bond 12 at maxdim 16 the sketched vectors missed the momenta k ± a of the
+# potential, and the product-state part of the evolved state was 89× further from its exact
+# evolution than with the density matrix (25× at 2^40; a lower bound of the state's error),
+# each time with `blind` set; where the guard still takes the sketch for some vectors (2^20 to
+# 2^39 sites), that error was 0.87–1.7 times the density matrix's. QN and device tensors
+# take the fallback, as for :sketch. Internal and unexported,
 # a switch for validation runs as `_DEFAULT_LAYOUT` is for layouts: set an entry and the
 # family's default moves with it (for the start families, from a seen start only). The
 # correction vectors keep their own `:auto`. _PRODUCT_FALLBACK holds the product of 0.3 for
 # each family; the defaults are those except for the families moved to :sketch: the vector
-# recursions and the Haydock recursion (0.3.1).
+# recursions and the Haydock recursion (0.3.1); the Krylov expansion of TDVP moved to :auto.
 const _PRODUCT_FALLBACK = (kpm_operator = :densitymatrix, kpm_vector = :densitymatrix,
                            purification = :zipup, haydock = :zipup,
                            tdvp_expand = :densitymatrix)
 const _PRODUCT_DEFAULT = Dict{Symbol,Symbol}(pairs(merge(_PRODUCT_FALLBACK,
                                                          (kpm_vector = :sketch,
-                                                          haydock = :sketch))))
+                                                          haydock = :sketch,
+                                                          tdvp_expand = :auto))))
 # the families whose :sketch default also depends on the start
 const _START_FAMILIES = (:kpm_vector, :haydock)
 
@@ -611,7 +655,7 @@ function _resolve_product(family::Symbol, product, tensors...; start = nothing)
     p = get(_PRODUCT_DEFAULT, family) do
         throw(ArgumentError("no default product for the family $(repr(family))"))
     end
-    p === :sketch || return p
+    p in (:sketch, :auto) || return p
     # the tensors first: a QN or device start is not looked into
     all(_sketch_takes, tensors) && (family ∉ _START_FAMILIES || _seen_start(start)) && return p
     return _PRODUCT_FALLBACK[family]
