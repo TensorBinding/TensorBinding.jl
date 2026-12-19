@@ -1,9 +1,10 @@
 # The default `product` of the public entry points (0.3.1): `product = nothing` resolves by
 # family (`_resolve_product`, core/Sketch.jl §5) to :sketch for the vector recursions from a
-# basis state and to the product of 0.3 for the other families, and to the family's fallback
-# (the product of 0.3) on tensors the sketch does not take (QN blocks, device tensors) and,
-# for the vector recursions, from a superposition or a start left unstated. A request at the
-# default reuses any cached density at its key.
+# basis state and for the Haydock recursion from a basis operator, and to the product of 0.3
+# for the other families, and to the family's fallback (the product of 0.3) on tensors the
+# sketch does not take (QN blocks, device tensors) and, for the vector and Haydock
+# recursions, from a superposition or a start left unstated. A request at the default reuses
+# any cached density at its key.
 module ProductDefaultTests
 
 using Test, TensorBinding, ITensors, ITensorMPS, LinearAlgebra, Logging
@@ -45,8 +46,10 @@ end
         @test TB._resolve_product(:kpm_operator, nothing) === :densitymatrix
         @test TB._PRODUCT_DEFAULT[:kpm_vector] === :sketch                  # since 0.3.1
         @test TB._PRODUCT_FALLBACK.kpm_vector === :densitymatrix
+        @test TB._PRODUCT_DEFAULT[:haydock] === :sketch                     # since 0.3.1
+        @test TB._PRODUCT_FALLBACK.haydock === :zipup
         @test all(TB._PRODUCT_DEFAULT[f] === getfield(TB._PRODUCT_FALLBACK, f)
-                  for f in (:kpm_operator, :purification, :haydock, :tdvp_expand))
+                  for f in (:kpm_operator, :purification, :tdvp_expand))
         # the start: a default :sketch only from what its test vectors see, and a start left
         # unstated falls back
         @test TB._resolve_product(:kpm_vector, nothing; start = true) === :sketch
@@ -55,7 +58,9 @@ end
         @test TB._resolve_product(:kpm_vector, :sketch; start = false) === :sketch   # as given
         @test TB._resolve_product(:kpm_operator, nothing; start = false) === :densitymatrix
         @test TB._resolve_product(:purification, nothing) === :zipup
-        @test TB._resolve_product(:haydock, nothing) === :zipup
+        @test TB._resolve_product(:haydock, nothing) === :zipup             # seed unstated
+        @test TB._resolve_product(:haydock, nothing; start = true) === :sketch
+        @test TB._resolve_product(:haydock, nothing; start = false) === :zipup
         @test TB._resolve_product(:tdvp_expand, nothing) === :densitymatrix
         @test TB._resolve_product(:kpm_operator, :zipup) === :zipup      # as given
         @test TB._resolve_product(:nonsense, :sketch) === :sketch
@@ -140,6 +145,59 @@ end
         end
     end
 
+    @testset "the seed of haydock_cf" begin
+        H = get_Hamiltonian("chain_1d", 1.0; L = 5, layout = :binary, scale = 2.2)
+        p3, p9 = TB.probe_state(H, 3), TB.probe_state(H, 9)
+        I5 = MPO(H.sites, "Id")
+        mix = TB._sum_terms(outer(p3', p3), 0.4 * H.mpo; cutoff = 1e-14)
+        # a basis operator |x⟩⟨y|, up to a factor; the identity and sums are not
+        @test TB._is_basis_state(outer(p3', p3)) && TB._is_basis_state(outer(p3', 2.0 * p9))
+        @test !TB._is_basis_state(I5) && !TB._is_basis_state(mix)
+        @test !TB._is_basis_state(+(outer(p3', p3), outer(p9', p9); alg = "directsum"))
+        hc(S; kw...) = TB.haydock_cf(H.mpo, S, 6; maxdim = 3, cutoff = 1e-12, kw...)[1:2]
+        @test isequal(hc(outer(p3', p3)), hc(outer(p3', p3); product = :sketch))
+        @test !isequal(hc(outer(p3', p3)), hc(outer(p3', p3); product = :zipup))
+        for S in (I5, mix)
+            @test isequal(hc(S), hc(S; product = :zipup))
+            @test !isequal(hc(S), hc(S; product = :sketch))
+        end
+        # the reason: from |x⟩⟨x| at the carry 011…1 of a chain of 2^40 sites the Lanczos
+        # coefficients are those of the infinite chain, a = 0, b = 1, √2, 1, 1, …; the zip-up
+        # at the default cutoff loses the carry hop, the default (the sketch) keeps it
+        H40 = get_Hamiltonian("chain_1d", 1.0; L = 40, layout = :binary)
+        pc  = TB.probe_state(H40, 2^39)
+        Sc  = outer(pc', pc)
+        bex = [1.0; sqrt(2.0); ones(6)]
+        a, b = TB.haydock_cf(H40.mpo, Sc, 8; maxdim = 16)
+        @test maximum(abs, a) < 1e-10 && maximum(abs, b .- bex) < 1e-10
+        az, bz = TB.haydock_cf(H40.mpo, Sc, 8; maxdim = 16, product = :zipup)
+        @test maximum(abs, bz .- bex) > 0.1
+        # a spinful register in the :auto layout: its probes are basis operators too
+        Hq = get_Hamiltonian("square_2d", 1.0; L = 4, Lx = 2, layout = :binary)
+        TB.add_spin!(Hq)
+        Hl = TB.to_layout(Hq, :auto)
+        auxl = TB._aux_projection(Hl; spin_proj = true, autoenable = false)
+        @test all(TB._is_basis_state(outer(TB.probe_state(Hl, x, σ)', TB.probe_state(Hl, x, σ)))
+                  for x in (1, 6) for σ in TB._probe_sectors(auxl))
+        # a Krylov space exhausted on the default path: X on one qubit from |00⟩⟨00| closes
+        # after two steps, as with the zip-up
+        q  = siteinds("Qubit", 2)
+        Hx = MPO(OpSum() + (1.5, "X", 1), q)
+        ψ0 = MPS(q, "0")
+        ad, bd = TB.haydock_cf(Hx, outer(ψ0', ψ0), 4)[1:2]
+        az2, bz2 = TB.haydock_cf(Hx, outer(ψ0', ψ0), 4; product = :zipup)[1:2]
+        @test length(ad) == length(az2) == 2
+        @test all(isfinite, ad) && all(isfinite, bd)
+        @test ad ≈ az2 atol = 1e-12
+        @test bd ≈ bz2 rtol = 1e-12
+        # the Haydock bubble: its seed I⊗P₂ − P₁⊗I takes the zip-up
+        Hb  = get_Hamiltonian("chain_1d", 1.0; L = 3, layout = :binary)
+        kwb = (; N_steps = 4, P_method = :kpm, Ncheb = 10, maxdim = 6, cutoff = 1e-12, η = 0.1)
+        bub(; kw...) = TB._mpo_dense_matrix(TB.get_bubble_mpo_haydock(Hb, Hb, [0.3]; kwb..., kw...)[1])
+        @test isequal(bub(), bub(haydock_product = :zipup))
+        @test !isequal(bub(), bub(haydock_product = :sketch))
+    end
+
     @testset "the cached density at the default" begin
         H = gapped(6)
         H._density_cache = nothing
@@ -168,8 +226,7 @@ end
         ρ0 = TB.purification_initial_guess(Hg)
         S = get_Hamiltonian("ssh_sublattice", (t = 1.0, d = -0.3); L = 3, scale = 2.5)
         fresh(Hx) = (Hx._density_cache = nothing; Hx._tn_cache = nothing; Hx)
-        seed = TB._sum_terms(MPO(Hg.sites, [i == 2 ? "Z" : "Id" for i in 1:5]), 0.3 * Hg.mpo;
-                             cutoff = 1e-14)
+        ψg = TB.probe_state(Hg, 3); seed = outer(ψg', ψg)          # a basis operator
         G = -im * H.mpo; ψb = TB.binary_to_MPS(H.N ÷ 2, 5, H.sites)
         He = TB.exciton_hamiltonian(get_Hamiltonian("chain_1d", 1.0; L = 3, layout = :binary),
                                     get_Hamiltonian("chain_1d", 0.8; L = 3, layout = :binary),
@@ -199,7 +256,7 @@ end
              kw -> dm(TB.sign_mpo(Hg.mpo, Hg.sites; scale = 3.5, maxdim = 40, kw...))),
             ("winding_marker(:mcweeny)", :purification, :zipup,
              kw -> [TB.winding_marker(fresh(S); method = :mcweeny, maxdim = 30, kw...)(a) for a in 1:8]),
-            ("haydock_cf", :haydock, :zipup,
+            ("haydock_cf", :haydock, :sketch,
              kw -> TB.haydock_cf(Hg.mpo, seed, 5; maxdim = 64, cutoff = 1e-12, kw...)[1:2]),
             ("tdvp_evolve(expand_basis)", :tdvp_expand, :densitymatrix,
              kw -> TB._mps_dense_vector(TB.tdvp_evolve(G, ψb, 0.05; maxdim = 8, expand_basis = true,
@@ -223,10 +280,10 @@ end
         end
         @test_throws r"QN blocks" TB.sign_mpo(W, s; scale = 3.0, maxiters = 2, maxdim = 30,
                                                product = :sketch)
-        with_default(:haydock, :sketch) do
-            @test length(TB.haydock_cf(W, W, 3)[1]) == 3
-        end
-        @test_throws r"QN blocks" TB.haydock_cf(W, W, 3; product = :sketch)
+        Wqn = outer(ψqn', ψqn)                                      # a basis operator with QNs
+        @test TB._resolve_product(:haydock, nothing, W, Wqn; start = Wqn) === :zipup
+        @test length(TB.haydock_cf(W, Wqn, 3)[1]) >= 1               # the default falls back
+        @test_throws r"QN blocks" TB.haydock_cf(W, Wqn, 3; product = :sketch)
         with_default(:tdvp_expand, :sketch) do
             @test TB.tdvp_evolve(-im * W, ψqn, 0.05; maxdim = 8, expand_basis = true) isa MPS
         end

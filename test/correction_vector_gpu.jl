@@ -203,5 +203,10 @@ using TensorBinding, ITensors, ITensorMPS, LinearAlgebra, Test
         # a default :sketch takes the product of 0.3 on device tensors, the start unread
         @test TB._resolve_product(:kpm_vector, nothing, Hg; start = true) === :densitymatrix
         @test TB._resolve_product(:kpm_vector, nothing, Hg, bgpu; start = bgpu) === :densitymatrix
+        # the Haydock default from a basis operator on the device: the zip-up, which runs there
+        p3 = TB.probe_state(H, 3)
+        Sg = TB._to_gpu(outer(p3', p3), ComplexF64)
+        @test TB._resolve_product(:haydock, nothing, Hg, Sg; start = Sg) === :zipup
+        @test length(TB.haydock_cf(Hg, Sg, 3)[1]) == 3
     end
 end

@@ -564,17 +564,25 @@ _sketch_product(A::MPO, B::MPO; kwargs...) = _sketch_mpo_sum(((1, A, B),); kwarg
 # spreads it over the register in one step (a momentum-frame or rotated MPO): the vectors
 # are then the same superpositions (|0…0⟩ under a Hadamard-rotated chain of 2^40 sites at
 # χ = 32: 18× further), which the start does not show, so such callers pass `start = false`.
-# A start left unstated is not known to be seen: the fallback. Internal and unexported, a
-# switch for validation runs as `_DEFAULT_LAYOUT` is for layouts: set an entry and the
-# family's default moves with it. The
+# A start left unstated is not known to be seen: the fallback. The Haydock recursion follows
+# the same rule with its seed as the start, a vector of the operator space: a basis operator
+# |x⟩⟨y| is seen, while the identity, the sum of the |x⟩⟨x|, is the operator space's |+⟩ (on
+# the open square lattice of 2^20 × 2^20 sites in the binary order at maxdim 16–32, from I
+# and I + 0.3H, G near the band centre up to 16× further from exact than with the zip-up;
+# from |x⟩⟨x| up to 60× closer, at most 1.5× further in those runs). Internal and unexported,
+# a switch for validation runs as `_DEFAULT_LAYOUT` is for layouts: set an entry and the
+# family's default moves with it (for the start families, from a seen start only). The
 # correction vectors keep their own `:auto`. _PRODUCT_FALLBACK holds the product of 0.3 for
 # each family; the defaults are those except for the families moved to :sketch: the vector
-# recursions (0.3.1).
+# recursions and the Haydock recursion (0.3.1).
 const _PRODUCT_FALLBACK = (kpm_operator = :densitymatrix, kpm_vector = :densitymatrix,
                            purification = :zipup, haydock = :zipup,
                            tdvp_expand = :densitymatrix)
 const _PRODUCT_DEFAULT = Dict{Symbol,Symbol}(pairs(merge(_PRODUCT_FALLBACK,
-                                                         (kpm_vector = :sketch,))))
+                                                         (kpm_vector = :sketch,
+                                                          haydock = :sketch))))
+# the families whose :sketch default also depends on the start
+const _START_FAMILIES = (:kpm_vector, :haydock)
 
 # Whether the sketch takes these tensors: dense, on the host.
 _sketch_takes(::Nothing) = true
@@ -583,18 +591,20 @@ _sketch_takes(x::ITensorMPS.AbstractMPS) = all(_sketch_takes, x)
 _sketch_takes(xs::Union{Tuple,AbstractVector}) = all(_sketch_takes, xs)
 
 # Whether ψ is a basis state, up to a factor: bond dimension 1 and one nonzero entry on every
-# site (a dense MPS on the host).
-function _is_basis_state(ψ::MPS)
+# site (a dense MPS on the host). For an MPO, a basis operator |x⟩⟨y|: one nonzero entry of
+# each site's d × d block.
+function _is_basis_state(ψ::ITensorMPS.AbstractMPS)
     maxlinkdim(ψ) <= 1 || return false
     return all(t -> count(!iszero, Array(t, inds(t)...)) == 1, ψ)
 end
 
-# Whether the test vectors see the start of a vector recursion: `true`, the caller starts
-# from basis states (its probes) under a local H; `false`, from superpositions or under an
-# H that spreads a basis state; an MPS is checked; `nothing`, not stated: not seen.
+# Whether the test vectors see the start of a recursion (a vector, or the seed of haydock_cf):
+# `true`, the caller starts from basis states (its probes) under a local H; `false`, from
+# superpositions or under an H that spreads a basis state; an MPS or MPO is checked;
+# `nothing`, not stated: not seen.
 _seen_start(::Nothing) = false
 _seen_start(b::Bool) = b
-_seen_start(ψ::MPS) = _sketch_takes(ψ) && _is_basis_state(ψ)
+_seen_start(ψ::ITensorMPS.AbstractMPS) = _sketch_takes(ψ) && _is_basis_state(ψ)
 
 function _resolve_product(family::Symbol, product, tensors...; start = nothing)
     product === nothing || return product
@@ -603,6 +613,6 @@ function _resolve_product(family::Symbol, product, tensors...; start = nothing)
     end
     p === :sketch || return p
     # the tensors first: a QN or device start is not looked into
-    all(_sketch_takes, tensors) && (family !== :kpm_vector || _seen_start(start)) && return p
+    all(_sketch_takes, tensors) && (family ∉ _START_FAMILIES || _seen_start(start)) && return p
     return _PRODUCT_FALLBACK[family]
 end

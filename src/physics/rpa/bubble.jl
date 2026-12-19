@@ -273,9 +273,11 @@ Returns a `Vector{MPO}` compatible with `rpa_wynn_from_bubbles`.
 - `purify_tol`     : Purification convergence tolerance. Default `1e-5`.
 - `Ncheb`          : Chebyshev order for `:kpm` P_method. Default `150`.
 - `haydock_product`: the `product` of the Haydock recursion (`haydock_cf`):
-  `:zipup` or `:sketch` (0.3.1, opt-in; CPU only); `nothing` (default) is its default,
-  `:zipup`. The density matrices and
-  the seed are formed as before.
+  `:zipup` or `:sketch` (0.3.1; CPU only); `nothing` (default) is its default, `:zipup`
+  here: the seed I⊗P₂ − P₁⊗I is a sum of many basis operators, the kind the sketch can lose
+  on deep registers (see `haydock_cf`; for this seed measured only up to 24 qubits, where the
+  sketch was between 2.3 times further from exact and 70 times closer). The density matrices
+  and the seed are formed as before.
 - `verbose`        : Print progress. Default `false`.
 """
 function get_bubble_mpo_haydock(H1::TBHamiltonian, H2::TBHamiltonian,

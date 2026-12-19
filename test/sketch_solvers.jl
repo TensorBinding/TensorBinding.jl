@@ -422,11 +422,12 @@ end
     @test a1 == a2 && b1 == b2                       # fixed test vectors
     @test_throws ArgumentError TB.haydock_cf(Hm, S, 2; product = :densitymatrix)
 
-    # get_bubble_mpo_haydock passes it on as `haydock_product` (:zipup by default): on 2×3
-    # qubits nothing above the cutoff is cut, so both recursions give the same bubble
+    # get_bubble_mpo_haydock passes it on as `haydock_product` (:zipup by default: its seed is
+    # not a basis operator): on 2×3 qubits nothing above the cutoff is cut, so both
+    # recursions give the same bubble
     Hb  = get_Hamiltonian("chain_1d", 1.0; L = 3)
     kwb = (; N_steps = 4, P_method = :kpm, Ncheb = 10, maxdim = 64, cutoff = 1e-12, η = 0.1)
-    bz  = TB.get_bubble_mpo_haydock(Hb, Hb, [0.3]; kwb...)
+    bz  = TB.get_bubble_mpo_haydock(Hb, Hb, [0.3]; kwb..., haydock_product = :zipup)
     bs  = TB.get_bubble_mpo_haydock(Hb, Hb, [0.3]; kwb..., haydock_product = :sketch)
     Bz, Bs = TB._mpo_dense_matrix(bz[1]), TB._mpo_dense_matrix(bs[1])
     @test norm(Bz) > 0.1
