@@ -324,7 +324,15 @@ Build the list of Chebyshev MPOs `T_n((H−center·I)/scale)` for `n = 0…N`.
   (core/MPOTools.jl §8). `:sketch` (0.3.1) forms each step `2H̃·T_n − T_{n−1}` in one
   randomized compression (core/Sketch.jl), truncated once in the true metric: no
   environments and a cost linear in χ_H; CPU only. Its test vectors are fixed (the order n
-  is the seed), so a run is reproducible.
+  is the seed), so a run is reproducible. It is not the default: at a bond saturated at
+  `maxdim` it truncates the interior of some lattices worse. With N = 40, the bulk and
+  carry elements of `T_n` came out 2.5–15× further from exact than with `:densitymatrix` on
+  the square lattice of 2^20 × 2^20 sites in the binary order (χ = 64), and 2–21× (most
+  3–12×) further from a converged reference on the honeycomb lattice of 2^12 × 2^12 cells in
+  the `:auto` layout (χ = 32–64). On the uniform chain and on the square lattice in the
+  `:auto` layout it was about as close or closer; on a spinful square lattice with Rashba
+  coupling (`:auto`) closer inside, up to 3.3× further at the edge (χ = 32); on an AAH chain
+  between 2.3× further and 4.8× closer.
   In `mode = :mps`, `nothing` is the vector recursions' default (since 0.3.1; see
   [`KPM_Tn_mps`](@ref)): `:sketch` from a basis state `psi0`, the step of 0.3 from any other;
   the values other than `:sketch` give the step of 0.3.

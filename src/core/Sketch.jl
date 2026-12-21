@@ -604,8 +604,8 @@ end
 # the bond of Hψ is at most χ + 2, which the sketch (max(1.5m, m + 10) at maxdim m) always
 # holds exactly; on the x bonds of a 2D binary register it is 2χ + 2, held while it fits in
 # the sketch; the two products gave the same evolution in every natural case measured (2^20 ×
-# 2^20 square lattices, both layouts; chains to 2^40; an exciton register). Where a term multiplies the bond (a potential) and the state
-# sits near maxdim, the sketch truncates, and on a deep register it can drop the very
+# 2^20 square lattices, both layouts; chains to 2^40; an exciton register). Where a term
+# multiplies the bond (a potential) and the state sits near maxdim, the sketch truncates, and on a deep register it can drop the very
 # directions the enlargement is for: on a 2^60-site AAH chain from a deep product state plus a
 # generic state of bond 12 at maxdim 16 the sketched vectors missed the momenta k ± a of the
 # potential, and the product-state part of the evolved state was 89× further from its exact
@@ -618,6 +618,14 @@ end
 # correction vectors keep their own `:auto`. _PRODUCT_FALLBACK holds the product of 0.3 for
 # each family; the defaults are those except for the families moved to :sketch: the vector
 # recursions and the Haydock recursion (0.3.1); the Krylov expansion of TDVP moved to :auto.
+# The operator recursions keep the density matrix: at a bond saturated at maxdim their sketch
+# truncated the interior of T_n worse on two of the lattices measured, the square lattice in
+# the binary order (2^20 × 2^20 sites, χ = 64: 2.5–15×) and the honeycomb lattice in the
+# :auto layout (2^12 × 2^12 cells, χ = 32–64: 2–21×), while the uniform chain and the :auto
+# square lattice were about as close or closer, a spinful Rashba lattice closer inside and up
+# to 3.3× further at the edge, an AAH chain between 2.3× further and 4.8× closer; a rule by
+# layout (sketch except on multi-D binary registers) was tried and dropped for the honeycomb
+# result (0.3.1).
 const _PRODUCT_FALLBACK = (kpm_operator = :densitymatrix, kpm_vector = :densitymatrix,
                            purification = :zipup, haydock = :zipup,
                            tdvp_expand = :densitymatrix)

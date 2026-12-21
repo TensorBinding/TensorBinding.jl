@@ -47,8 +47,13 @@ bugs without breaking the API.
   4–28 % smaller (4 cores each). On a deep register in the binary layout it loses accuracy inside the
   lattice at a saturated bond: on a 2^20 × 2^20 square lattice at χ = 64, the bulk and carry
   elements of `T_n` were 2.5–15× further from exact than with `:densitymatrix` (the corners
-  closer). The `:auto` layout showed no such loss, and at equal time the sketch at χ = 64
-  was closer than `:densitymatrix` at χ = 32 on every element. CPU only: refused on device
+  closer), though at equal time the sketch at χ = 64 was closer than `:densitymatrix` at
+  χ = 32 on every element. The `:auto` layout showed no such loss on the square lattice, but
+  did on the honeycomb lattice: on 2^12 × 2^12 cells (N = 40) its interior elements were 2–21×
+  (most 3–12×) further from a converged reference at χ = 32–64. On a spinful square lattice
+  with Rashba coupling (`:auto`) it was closer inside and up to 3.3× further at the edge, on an
+  AAH chain between 2.3× further and 4.8× closer. The operator recursions therefore keep
+  `:densitymatrix` as their default. CPU only: refused on device
   tensors. Test `test/sketch_solvers.jl`.
 - **`product = :sketch` for the vector Chebyshev recursions** (the default from a basis
   state: see *Changed results*). `KPM_Tn_mps`, `get_ldos_online`, `get_dos_stochastic`,
