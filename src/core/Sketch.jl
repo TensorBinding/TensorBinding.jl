@@ -617,7 +617,25 @@ end
 # family's default moves with it (for the start families, from a seen start only). The
 # correction vectors keep their own `:auto`. _PRODUCT_FALLBACK holds the product of 0.3 for
 # each family; the defaults are those except for the families moved to :sketch: the vector
-# recursions and the Haydock recursion (0.3.1); the Krylov expansion of TDVP moved to :auto.
+# recursions, the Haydock recursion and the purifications (0.3.1); the Krylov expansion of
+# TDVP moved to :auto. The purifications replace the zip-up loop, whose truncation in a
+# non-orthonormal basis loses the boundary and the one-site features of P: at a bond
+# saturated at maxdim (1024 cells of four 2D lattices, χ = 32, McWeeny and SP2) the sketched
+# loop came 1.7–7× closer to the exact projector than the zip-up (‖ρ − P‖_F; bulk entries
+# 2.7–14×, boundary rows 1.5–12×) and within 0.9–1.5× of the density-matrix product, at 4–26×
+# less time; it keeps the trace less well than the density matrix (2e-3 to 1 electrons against
+# 2e-4 to 0.3). In SCF loops of 6 iterations on chains of 2^16 and 2^20 sites it kept an
+# impurity as the density matrix did, which the zip-up lost. On deep 2D registers (χ = 32–64;
+# honeycomb, 2^12 × 2^12 cells, :auto; staggered square lattice up to 2^20 × 2^20, binary) its
+# largest entry error was below the zip-up's in 11 of 12 runs and level in the last (the
+# zip-up lost the corners and, at 2^20 × 2^20, the y carries, up to 0.18), at 1.1–2× its time.
+# Inside the binary square lattice it was 2–110× further than the density matrix, a wider gap
+# than the operator recursions' (2.5–15×). Unlike them, the purifications replace the zip-up,
+# not the density matrix, which cost 10–50× the time there. Its trace is the least exact of
+# the true-metric products (up to 1400× the density matrix's error), and at a maxdim just
+# below the rank of P on chains of 2^32–2^60 sites it lost the chain ends worse than the
+# zip-up, unwarned (mcweeny_purify, **Products**). A default request for a cached
+# projector reuses only a true-metric one (Purification.jl, _cached_density).
 # The operator recursions keep the density matrix: at a bond saturated at maxdim their sketch
 # truncated the interior of T_n worse on two of the lattices measured, the square lattice in
 # the binary order (2^20 × 2^20 sites, χ = 64: 2.5–15×) and the honeycomb lattice in the
@@ -631,6 +649,7 @@ const _PRODUCT_FALLBACK = (kpm_operator = :densitymatrix, kpm_vector = :densitym
                            tdvp_expand = :densitymatrix)
 const _PRODUCT_DEFAULT = Dict{Symbol,Symbol}(pairs(merge(_PRODUCT_FALLBACK,
                                                          (kpm_vector = :sketch,
+                                                          purification = :sketch,
                                                           haydock = :sketch,
                                                           tdvp_expand = :auto))))
 # the families whose :sketch default also depends on the start

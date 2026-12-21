@@ -83,9 +83,10 @@ Compute or retrieve the ground-state projector P for `H`.
   underlying method (`cutoff = nothing`: the purification's default for `product`, 1e-8
   for `:kpm`).
 - `product`: the MPO × MPO product of the purifications (0.3; see `mcweeny_purify`);
-  `nothing` (0.3.1) is the purifications' default, `:zipup` with `:kpm`, which takes
-  `:zipup` only. A cached projector answers a true-metric `product` only if it was purified
-  with it; `nothing`, `:zipup` and `:lean` take any cached projector of the method.
+  `nothing` (0.3.1) is the purifications' default (`:sketch`), `:zipup` with `:kpm`, which
+  takes `:zipup` only. A cached projector answers a true-metric `product` only if it was
+  purified with it; `:zipup` and `:lean` take any cached projector of the method, and
+  `nothing` one purified with a true-metric product (see `get_density`).
 
 The projector comes from `get_density`'s dispatcher (`_density_matrix`,
 physics/Purification.jl), with the rules above: `:kpm` here, unlike `get_density`'s,
@@ -139,19 +140,22 @@ _marker_cutoffs(cutoff, product::Symbol) =
 
 # A marker resolves its `product` (0.3.1; `_purification_product`) for the projector's
 # cutoff above, and passes the request itself to `_get_projector`, so that the default takes
-# any cached projector of the method.
+# a cached projector of the method purified with any true-metric product (_cached_density).
 
 # The `product` text of the marker docstrings.
 const _MARKER_PRODUCT_DOC = """
 `product` (0.3) is the MPO × MPO product of the purification of `P` (`method = :mcweeny` or
 `:sp2`; `:kpm` takes `:zipup` only): `nothing` (default, 0.3.1), the purifications'
-default `:zipup` (the 0.2 loop); `:zipup`, `:lean`, or a true-metric `:densitymatrix`,
-`:exact`, `:wide` or `:sketch`, which keep the boundary of `P` (the ends of a chain, edges,
-domain walls) that the zip-up loop loses (see `mcweeny_purify`); `:densitymatrix`, `:exact`
-and `:wide` at 10–30× the time. With a true-metric product `cutoff = nothing` purifies at
-the size-aware min(1e-8, 1e-4/D), D the dimension of the site space; the marker's own
-products keep the zip-up at 1e-8. A true-metric product you pass reuses a cached projector
-only if it was purified with that product; the default reuses any of the method."""
+default `:sketch` (`:zipup`, the 0.2 loop, up to 0.3.0 and on QN blocks and device arrays);
+a true-metric `:sketch`, `:densitymatrix`, `:exact` or `:wide`, which keep the boundary of
+`P` (the ends of a chain, edges, domain walls) that the zip-up loop loses (see
+`mcweeny_purify`), `:densitymatrix`, `:exact` and `:wide` at 10–30× the time; or `:zipup`,
+`:lean`. With a true-metric product `cutoff = nothing` purifies at the size-aware
+min(1e-8, 1e-4/D), D the dimension of the site space; the marker's own products keep the
+zip-up at 1e-8. A true-metric product you pass reuses a cached projector only if it was
+purified with that product, and `:zipup` or `:lean` only one of the zip-up loop; the default
+reuses one purified with any true-metric product, not a zip-up one (such as an RPA bubble
+leaves)."""
 
 
 # ============================================================
@@ -200,8 +204,8 @@ assigns the same x-coordinate to both A and B sites of each UC.
 - `fermi`     : Fermi level in physical energy units (`:kpm` and `:mcweeny`).
 - `Ncheb`     : Chebyshev order when `method=:kpm` and no cache is present.
 - `maxdim`    : MPO bond dimension during all multiplications.
-- `cutoff`    : truncation threshold during all multiplications (`nothing`: 1e-8; see
-                `product` for the projector's).
+- `cutoff`    : truncation threshold during all multiplications (`nothing`: 1e-8 for the
+                marker's own products; for the projector's, see `product`).
 - `Nel`       : target electron count for SP2 (default: half the number of states,
                 `prod(dim, H.sites) ÷ 2`).
 - `l`         : qubits per direction; inferred as `H.L ÷ 2` if `nothing`.
@@ -944,8 +948,9 @@ For a sublattice model the functions still receive the physical site number
 `uc ∈ 1 … 2^L` and sums over the `n_sub` atoms of that cell (see Returns).
 
 Reuses `H._tn_cache` or `H._density_cache` when available.  `maxdim` and
-`cutoff` (`nothing`: 1e-8) are forwarded to the projector computation and to all
-MPO multiplications in the Chern marker assembly; the columns of
+`cutoff` are forwarded to the projector computation and to all MPO multiplications in
+the Chern marker assembly (`cutoff = nothing`: 1e-8 for the marker's products; for the
+projector's, see `product` below); the columns of
 `evaluation = :columns` are truncated at `column_cutoff` (`nothing`: 1e-13) instead.
 The projector assumes a Hermitian `H`: a purification or KPM density of an `H` with
 ‖H − H†‖/‖H‖ above 1e-6 warns, once per session (see `get_density`).
@@ -1152,7 +1157,8 @@ All remaining arguments are forwarded to `_get_projector` and
 `get_C_op_MPO_from_P`; see those functions for documentation (up to v0.1.1 this function
 was `get_valley_C`). As for `chern_marker`, `sequential = true` is the evaluation to use for
 local values (see **Accuracy** in `get_C_op_MPO_from_P`); PK itself is still formed by
-MPO × MPO products. `cutoff = nothing` is 1e-8.
+MPO × MPO products. `cutoff = nothing` is 1e-8 for those products and for the sign of V;
+for the projector's, see `product` below.
 
 $(_MARKER_PRODUCT_DOC) With `use_sign` the sign of V is purified with
 `product` too (`sign_mpo`).
@@ -1429,7 +1435,7 @@ unit cell, divided by the cell length, is the charge pumped per cycle (see `thou
   `get_pump_xop`).
 - `verbose`  : print progress.
 - `cutoff`   : truncation of the pump's MPO products (`nothing`: 1e-8; see the accuracy
-               note of `thouless_pump`) and of `P(t_k)`.
+               note of `thouless_pump`) and of `P(t_k)` (`nothing`: see `product`).
 - `product`  : the MPO × MPO product of the purifications of `P(t_k)` (`P_method =
                :mcweeny` or `:sp2`; 0.3). As for the markers:
 

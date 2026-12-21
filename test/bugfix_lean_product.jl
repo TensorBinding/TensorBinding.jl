@@ -67,12 +67,12 @@ end
     @testset "McWeeny and SP2 with product = :lean" begin
         G = gapped(6)
         for f in (mcweeny_purify, sp2_purify)
-            G._density_cache = nothing; Pz = dense(f(G))
+            G._density_cache = nothing; Pz = dense(f(G; product = :zipup))
             G._density_cache = nothing; Pl = dense(f(G; product = :lean))
             @test rel(Pl, Pz) < 1e-8
         end
         G._density_cache = nothing; Dl = dense(TB.get_density(G; product = :lean))
-        G._density_cache = nothing; Dz = dense(TB.get_density(G))
+        G._density_cache = nothing; Dz = dense(TB.get_density(G; product = :zipup))
         @test rel(Dl, Dz) < 1e-8
         # the loops take the lean path: it warns at a cutoff below 1e-12, the zip-up does not
         G._density_cache = nothing

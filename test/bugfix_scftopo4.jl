@@ -109,23 +109,28 @@ end
 
 @testset "SP2: no divergence near convergence; default filling counts states" begin
     # 8-site chain, Nel = 3 (gapped: E₄ − E₃ = 0.65): the default tol 1e-5 lies below
-    # the truncation floor, and the loop used to run away to NaN.
+    # the truncation floor of the zip-up loop, and that loop used to run away to NaN. The
+    # noise-floor stop is checked on the zip-up loop (the default up to 0.3.0) and on the
+    # default (:sketch since 0.3.1).
     H = chain()
     ρ0 = TB.purification_initial_guess(H.mpo, 2.5, H.sites)
-    ρ = TB.sp2_purify(ρ0, 3)
-    M = dense_st4(ρ, H.sites)
     Pex = lowest_projector(dense_st4(H.mpo, H.sites), 3)
-    @test all(isfinite, M)
-    @test norm(M - Pex) < 1e-3
-    @test real(tr(M)) ≈ 3 atol = 1e-3
+    for p in (:zipup, nothing)
+        ρ = TB.sp2_purify(ρ0, 3; product = p)
+        M = dense_st4(ρ, H.sites)
+        @test all(isfinite, M)
+        @test norm(M - Pex) < 1e-3
+        @test real(tr(M)) ≈ 3 atol = 1e-3
 
-    # An invalid guess (scale 0.6 below the spectral radius 1.88: spectrum of ρ0 in
-    # [−1.1, 2.1]) overflowed to NaN; it is now a clear error.
-    @test_throws ErrorException TB.sp2_purify(TB.purification_initial_guess(H.mpo, 0.6, H.sites), 4)
+        # An invalid guess (scale 0.6 below the spectral radius 1.88: spectrum of ρ0 in
+        # [−1.1, 2.1]) overflowed to NaN; it is now a clear error.
+        @test_throws ErrorException TB.sp2_purify(TB.purification_initial_guess(H.mpo, 0.6, H.sites), 4;
+                                                  product = p)
 
-    # A tol above the floor still ends the run first.
-    ρa = TB.sp2_purify(ρ0, 4; tol = 1e-3)
-    @test norm(dense_st4(ρa, H.sites) - lowest_projector(dense_st4(H.mpo, H.sites), 4)) < 1e-2
+        # A tol above the floor still ends the run first.
+        ρa = TB.sp2_purify(ρ0, 4; tol = 1e-3, product = p)
+        @test norm(dense_st4(ρa, H.sites) - lowest_projector(dense_st4(H.mpo, H.sites), 4)) < 1e-2
+    end
 
     # Default Nel: half the states (8 of the 16 on the 8-cell SSH chain), not half the
     # cells (4, quarter filling).

@@ -32,8 +32,8 @@ bugs without breaking the API.
   of the sum. Real product test vectors lose such components, basis states included, from 10
   to 40 qubits at s = 16 to 1000. Dense tensors on the CPU only, Diag tensors included.
   Test `test/sketch_products.jl`.
-- **`product = :sketch` for the operator recursions and the purifications** (opt-in; the
-  defaults do not change). The KPM operator recursions (`KPM_Tn`, `get_dos_trace`,
+- **`product = :sketch` for the operator recursions and the purifications** (opt-in for the
+  operator recursions; the default of the purifications, see *Changed results*). The KPM operator recursions (`KPM_Tn`, `get_dos_trace`,
   `get_ldos_spatial` in `:mpo` mode, `get_bands`, `get_qpi`) form each step
   2H̃·T_n − T_{n−1} in one randomized compression, truncated once in the true metric; the
   purifications (`mcweeny_purify`, `sp2_purify`, `get_density`, `sign_mpo`, the SCF loops, the
@@ -153,20 +153,24 @@ bugs without breaking the API.
 
 - **`product = nothing` is the default wherever a CPU function takes a product.** `nothing`
   resolves to a default for each family of methods: `:sketch` for the Chebyshev recursions on
-  vectors from a basis state and for `haydock_cf` from a basis operator, `:auto` for the Krylov
+  vectors from a basis state, for `haydock_cf` from a basis operator and for the purifications
+  (the densities, the SCF loops, the markers' projector; under *Changed results*), `:auto` for the Krylov
   expansion of TDVP (`expand_product`: the sketch where its test vectors see every bond it
   leaves uncovered, else the density matrix; under *Changed results*), and the product of 0.3 elsewhere, where the
   results do not change.
   `:densitymatrix` for the Chebyshev recursions on vectors from other starts and on operators
   (`KPM_Tn`, `get_dos_trace`, `get_ldos_spatial` in `:mpo` mode, `get_bands`, `get_qpi`).
-  `:zipup` for the purifications, the
-  densities, the SCF loops and the markers, and for `haydock_cf` from other seeds, the
+  `:zipup` for `haydock_cf` from other seeds, the
   Haydock bubble's among them (`haydock_product` of `get_bubble_mpo_haydock`). Where a
   default is `:sketch`, it falls back to the product of
   0.3 on tensors the sketch does not take (QN blocks, arrays on a device); an explicit
   `:sketch` throws there. A density matrix requested at the default
-  reuses the cached one at its key, whatever product purified it; an explicit true-metric
-  product still reuses only its own. The `:kpm` density (`get_density`, the markers'
+  reuses a cached one at its key that a true-metric product purified (`:sketch`,
+  `:densitymatrix`, `:exact`, `:wide`), and purifies again over a zip-up one, such as the RPA
+  bubbles leave (they keep `:zipup` and reuse any). An explicit true-metric product still
+  reuses only its own. `:zipup` and `:lean` now reuse only a projector of the zip-up loop:
+  they took any, so after a default call they would have returned the sketched projector in
+  place of the zip-up result they ask for. The `:kpm` density (`get_density`, the markers'
   projector, the SCF loops at `density_method = :kpm`) keeps the zip-up. The correction
   vectors keep `product = :auto`, and the GPU twins (`*_gpu`) their own defaults. Test
   `test/product_defaults.jl`.
@@ -294,6 +298,93 @@ bugs without breaking the API.
   and from a site plus |+⟩ on a 2^40-site chain, recovering the hop that plain TDVP misses;
   the density matrix for the deep product state plus a generic state on a 2^40-site AAH
   chain) and `test/bugfix_tdvp_expand.jl` (its accuracy tests for both products).
+- **The purifications default to `product = :sketch`** (`mcweeny_purify`, `sp2_purify`,
+  `get_density` with `:mcweeny` and `:sp2`, `sign_mpo`, `get_ldos_drho`, `get_dos_drho`, the
+  SCF loops and the markers' projector). Each product is one randomized compression,
+  truncated once in the true metric, with exact sums and the cutoff of the true-metric
+  products, `min(1e-8, 1e-4/D)` (the figures under *Added*). It replaces the zip-up loop of
+  0.2 and 0.3, which truncates in a non-orthonormal basis and loses the boundary and the
+  one-site features of the projector.
+  - **1024 cells of four 2D lattices** (a bond saturated at χ = 32, McWeeny and SP2): the
+    sketched loop came 1.7–7× closer to the exact projector than the zip-up (bulk entries
+    2.7–14×, boundary rows 1.5–12×), and within 0.9–1.5× of `:densitymatrix` at 4–26× less
+    time.
+  - **Deep 2D registers**, χ = 32 and 64, single entries against exact windows:
+    - the lattices: the honeycomb lattice with a mass on 2^12 × 2^12 cells in the `:auto`
+      layout, where the operator recursions' sketch lost, and a staggered square lattice on
+      2^12 × 2^12 and 2^20 × 2^20 cells in the binary order;
+    - in 11 of the 12 runs the sketch's largest entry error was below the zip-up's, and level
+      in the last (5.5e-2 against 5.4e-2): 2e-4 to 9e-4 on the honeycomb (zip-up 7e-2 to
+      0.37), and 5e-4 to 1.4e-2 on the square lattice at χ = 64 (zip-up 5e-2 to 0.18, the
+      larger ones on the y carries of 2^20 × 2^20 cells); at χ = 32 the bond limits the
+      products on the square lattice, at 3e-2 to 6e-2 for the sketch and `:densitymatrix`
+      and 5e-2 to 0.13 for the zip-up;
+    - inside the square lattice it trailed in places: away from the carries its bulk entries
+      were 2–3.6× further than the zip-up's in three of the eight runs (9e-4 against 3e-4);
+    - on the honeycomb its largest entry error was within 0.4–3× of `:densitymatrix`'s
+      (single entries 0.04–9×), and `:densitymatrix` ran 2.4–3.3× faster there;
+    - on 2^20 × 2^20 cells at χ = 64 its interior entries were 2–110× further than
+      `:densitymatrix`'s (most 8–50×; 4e-6 to 1.2e-4 against 1e-7 to 4e-6), a wider gap
+      than the operator recursions' sketch had there (2.5–15×). It was 2–6× closer at the
+      corners (1.4× further at the edge in the SP2 run), and the density matrix took 10–50×
+      the time (78 min against 1.5 min for McWeeny); at equal time (the sketch at χ = 64,
+      `:densitymatrix` at χ = 32) the sketch was closer on 17 of 18 groups of entries;
+    - it took 1.1–2× the zip-up's time;
+    - these are insulators with a wide gap: no deep Chern insulator, BdG or 2D SCF run was
+      made.
+  - **Deep chains at a binding `maxdim`:** at a `maxdim` just below the rank of the
+    projector on registers deeper than about 30 qubits, the sketch can be worse than the
+    zip-up at the boundary, with no warning. On a gapped chain (on-site ±1) of 2^32 to 2^60
+    sites at `maxdim` 8 and 10 its end entries were 0.08–0.8 off in five of sixteen runs,
+    against the zip-up's 6e-2. At `maxdim` 16 and 40 it was the closest of the three: 1e-4 at
+    the ends, where the zip-up was 6e-2 off at the ends and 0.26 on the middle carry hop, as
+    was `:densitymatrix` on 2^60 sites.
+  - **Magnetic Hubbard SCF loops** of six iterations on chains of 2^16 and 2^20 sites with an
+    impurity, against the same six iterations done densely (on 2^10 and 2^11 sites, converged
+    in size): the worst site was 6e-3 to 1e-2 off, as with the density matrix (2e-2 for
+    SP2). With the zip-up it was 7e-2 to 0.2, and SP2's electron number was up to 2 off.
+  - **The trace:** the sketch keeps it less well than the density matrix. On the 1024-cell
+    lattices it was 2e-3 to 1 electron off, against 2e-4 to 0.3 (the zip-up 7e-2 to 3); on
+    the deep 2D registers up to 1400× the density matrix's error; in the SCF loops above the
+    electron number was 5e-4 to 1e-2 off, against 3e-6 to 3e-5. This matters where the
+    particle count is read off ρ (`sp2_purify`, the SCF loops' `particle_error`,
+    `get_dos_drho`).
+  - **Imaginary parts:** the sketch's test vectors are complex, so on a model stored in
+    complex numbers the imaginary parts of the markers and of the BdG pairing amplitudes come
+    out at rounding (1e-14) where the zip-up gave exact zeros.
+  - **An explicit `cutoff`** is now checked against the true-metric default: for example
+    `get_density(H; cutoff = 1e-5)` on 2^12 sites warns that the cutoff can lose the
+    boundary. It is used as given.
+  - **What does not change:** the default falls back to `:zipup` on QN blocks and on arrays
+    on a device. The GPU twins keep their products, the RPA bubbles purify with the zip-up
+    (and reuse any projector cached at their key, so after a default `get_density` its
+    sketched one), and the `:kpm` density is unchanged.
+    `product = :zipup` gives the results of 0.3. To keep that true after a default call, a
+    `:zipup` or `:lean` request no longer reuses a projector of another product (under
+    *Changed*).
+  - **Golden data:** 40 cases move, the same set in both layouts (`scftopo`), and are
+    regenerated:
+    - the idempotency residual of the purified projectors fell from 3e-5–2e-4 to 4e-10–4e-8
+      (in the two cases run at the defaults, from 1.2e-4 and 1.4e-4 to 1.3e-5 and 1.7e-5),
+      and their entries moved by up to 3e-4; ‖S² − 1‖ of `sign_mpo` fell from 3.3e-4 to
+      6e-5;
+    - the SCF densities and pairing amplitudes moved by up to 5e-5;
+    - `cdw_local_mcweeny_complement` now converges at the first iteration (rms 6e-9);
+    - the Chern, winding, valley and pump markers moved by up to 7e-4. The Hofstadter
+      markers of the 4 × 4 test lattice, zero up to noise, fell from 5e-4–7e-4 to
+      3e-5–8e-5;
+    - the quenched pump moved from −7.83e-3 to −7.93e-3;
+    - the gap value of `get_dos_drho` fell from 1.07e-3 to 5.8e-7;
+    - 4 of the 16 ±Inf entries of `plain_sequential_l1` (a degenerate call at `l = 1`)
+      flipped sign.
+
+    The CPU references of the GPU golden data keep the zip-up (`product = :zipup` in their
+    calls). Tests:
+    - `test/product_defaults.jl`: the default of every entry point, the QN fallback and the
+      cache table;
+    - `test/correction_vector_gpu.jl`: the device fallback;
+    - the purification, SCF and marker tests, which now name `:zipup` where they pin the
+      zip-up loop, and check the stop rules on both loops.
 - **The expansion rounds of the correction vectors form `r = (z − H)x − b` with a zip-up
   product** of `H` and `x` at the sweeps' cutoff and bond dimension 2·`maxdim` (at most the
   bound above) and the direct sum of the terms, truncated in canonical form, instead of the

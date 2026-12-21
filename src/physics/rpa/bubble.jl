@@ -48,7 +48,9 @@ function _get_density_matrix(H::TBHamiltonian, ϵF::Real,
                                 "and cannot take a Fermi level (got ϵF = $ϵF); use " *
                                 "purify_method=:mcweeny or P_method=:kpm"))
         Nel = _half_filling(H)
-        cached = _cached_density(H, _density_key(purify_method; ϵF=ϵF, Nel=Nel))
+        # any projector cached at the key: one you computed first (`get_density(H; product)`)
+        # serves the bubble, which otherwise purifies with the zip-up (`_density_matrix`)
+        cached = _cached_density(H, _density_key(purify_method; ϵF=ϵF, Nel=Nel); product = :any)
         if cached !== nothing
             verbose && println("  Reusing cached density matrix")
             return cached

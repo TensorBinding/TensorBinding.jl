@@ -25,9 +25,10 @@
 #
 # 0.3: the initial guess is an exact term sum; the McWeeny loop returns the iterate with
 # the smallest residual and stops at the truncation floor (_mcweeny_iterate); `product`
-# (default :zipup, the 0.2 loop) runs the loops with a true-metric MPO product
-# (core/MPOTools.jl §8), exact sums and the size-aware cutoff (_purification_cutoff), or
-# (:lean) the 0.2 loop with a memory-lean zip-up (_lean_product).
+# runs the loops with a true-metric MPO product (core/MPOTools.jl §8; the default :sketch
+# since 0.3.1), exact sums and the size-aware cutoff (_purification_cutoff), or with the
+# zip-up (:zipup, the 0.2 loop and the default up to 0.3.0) or its memory-lean twin (:lean,
+# _lean_product).
 #
 # Entry points: get_density, mcweeny_purify, sp2_purify, purification_initial_guess,
 #   sign_mpo, get_ldos_drho, get_dos_drho. The dispatcher behind get_density,
@@ -123,8 +124,10 @@ const _MCWEENY_PATIENCE = 3
 
 # The warning of a run that ended above `tol` (`best` the iterate returned, `best_err` its
 # ‖ρ²−ρ‖/‖ρ‖, `best_iter` its iteration, 0 for the input). A truncation at relative weight
-# `cutoff` moves an MPO by ~√cutoff of its norm, so the default pair (tol 1e-5, cutoff 1e-8:
-# floor ~1e-4) ends above tol on most runs, and such runs stay quiet. It warns when the bond
+# `cutoff` moves an MPO by ~√cutoff of its norm, so the zip-up's default pair (tol 1e-5,
+# cutoff 1e-8: floor ~1e-4) ends above tol on most runs, and such runs stay quiet (the
+# true-metric products' default cutoff, min(1e-8, 1e-4/D), puts the floor lower: the default
+# :sketch ends below tol or near it). It warns when the bond
 # of `best` is at `maxdim` (a direct sign that the bond limits the projector) or the residual
 # is above 30√cutoff, once per session; and every time when the residual is above 1e-2 or
 # not finite (the projector is then wrong, not merely truncated). Quiet is not correct: a run
@@ -183,8 +186,9 @@ function _warn_nonhermitian(H::MPO, what::AbstractString)
         @warn "$loop: the mean-field H is not Hermitian, ‖H − H†‖/‖H‖ = " *
               "$(round(defect; sigdigits = 2)) (Frobenius norms; a Hermitian MPO gives below " *
               "1e-7). Check how H0 was built. A Fock term (scf_meanfield with a fock_builder) " *
-              "makes it so at the default zip-up product, whose density matrix is not " *
-              "Hermitian at its cutoff: pass product = :densitymatrix. The result is computed " *
+              "makes it so at the zip-up product (product = :zipup or :lean, and the default on " *
+              "QN blocks and device arrays), whose density matrix is not Hermitian at its " *
+              "cutoff: pass product = :densitymatrix. The result is computed " *
               "as before; shown once per session and loop." maxlog=1 _id=Symbol(:nonhermitian_scf_, loop)
         return defect
     end
@@ -218,12 +222,19 @@ _half_filling(H) = prod(dim, H.sites) ÷ 2
 const _DENSITY_KEY = WeakKeyDict{MPO,Tuple}()
 
 # The MPO × MPO product each cached density was purified with (`product`, 0.3; `:zipup` for
-# the KPM density). A request with a true-metric product reuses only a density of that
-# product; one with the zip-up or lean product reuses any density at its key, as up to 0.2,
-# so that a projector computed first with `get_density(H; product)` serves the callers that
-# keep the zip-up (the RPA bubbles). A request at the default product (`product = nothing`,
-# 0.3.1) also reuses any density at its key, whatever the default resolves to, so that a
-# projector computed with a product of your choice serves the default calls that follow.
+# the KPM density). `_cached_density(H, key; product)` reuses a density at its key:
+# - for a true-metric product, only one purified with that product;
+# - for `:zipup` or `:lean`, only one of the zip-up loop (either of the two; 0.3.1: up to 0.3.0
+#   they took any, and after a default call they would have returned the sketched projector
+#   in place of the zip-up result they ask for);
+# - at the default (`product = nothing`, 0.3.1), any true-metric one, so that a projector
+#   computed with a product of your choice serves the default calls that follow, but not a
+#   zip-up or lean one, which the default (`:sketch`) would not have returned: a marker after
+#   an RPA bubble purifies again rather than take the bubble's projector. Where the default
+#   falls back to the zip-up (QN blocks, device arrays), it reuses any, as up to 0.3.0;
+# - for `:any` (internal: the RPA bubbles, which purify with the zip-up), any, so that a
+#   projector computed first with `get_density(H; product)` serves them.
+# The KPM density (key `:kpm`) is not purified and is reused at its key whatever the product.
 const _DENSITY_PRODUCT = WeakKeyDict{MPO,Symbol}()
 
 # The key of a density matrix: (:mcweeny, ϵF), (:sp2, Nel) or
@@ -247,14 +258,19 @@ function _store_density!(H, ρ::MPO, key::Tuple; product::Symbol = :zipup)
     return ρ
 end
 
-function _cached_density(H, key::Tuple; product::Union{Nothing,Symbol} = :zipup)
+function _cached_density(H, key::Tuple; product::Union{Nothing,Symbol})
     ρ = H._density_cache
     ρ === nothing && return nothing
     stored = get(_DENSITY_KEY, ρ, nothing)
     stored === nothing && return ρ
     stored == key || return nothing
-    product === nothing && return ρ
-    return (_zipup_loop(product) || get(_DENSITY_PRODUCT, ρ, :zipup) === product) ? ρ : nothing
+    (first(key) === :kpm || product === :any) && return ρ
+    made = get(_DENSITY_PRODUCT, ρ, :zipup)
+    if product === nothing
+        _zipup_loop(_resolve_product(:purification, nothing, H.mpo)) && return ρ
+        return _zipup_loop(made) ? nothing : ρ
+    end
+    return (_zipup_loop(product) ? _zipup_loop(made) : made === product) ? ρ : nothing
 end
 
 # `deepcopy(H)` copies the cached density with its record (the record is keyed by the MPO
@@ -320,9 +336,11 @@ Iterate the McWeeny map  ρ_{n+1} = 3ρ_n² - 2ρ_n³  until the
 idempotency residual ‖ρ² - ρ‖/‖ρ‖ < `tol`, or until ‖ρ² - ρ‖ stops falling (the
 truncation floor), or `maxiters` is reached. When `tol` is not reached the iterate with the
 smallest ‖ρ² - ρ‖ is returned (see `_mcweeny_iterate`). The default `tol` (1e-5) is below the
-floor of the default cutoff (√1e-8 = 1e-4), so most runs at the defaults end at that floor,
-quietly; a warning comes when the bond is at `maxdim`, or the residual is above 30√`cutoff`
-(once per session), or above 1e-2 (every time). A quiet run is not necessarily right: see
+floor of the zip-up's cutoff (about √cutoff, 1e-4 at 1e-8), so most zip-up runs at the
+defaults end at that floor, quietly; at their smaller default cutoff the true-metric products
+end below `tol` or near it (1.3e-5 and 1.7e-5 in two 8-site runs). A warning comes when the
+bond is at `maxdim`, or the residual is above 30√`cutoff` (once per session), or above 1e-2
+(every time), in a run that ends above `tol`. A quiet run is not necessarily right: see
 **Products**.
 
 # Arguments
@@ -335,10 +353,12 @@ quietly; a warning comes when the bond is at `maxdim`, or the residual is above 
 - `tol`      : convergence threshold on ‖ρ²−ρ‖/‖ρ‖
 - `verbose`  : print the residual every 15 iterations
 - `product`  : the MPO × MPO product (0.3). `nothing` (default, 0.3.1) is the purifications'
-               default, `:zipup`, the 0.2 loop.
-               `:densitymatrix`, `:exact`, `:wide` or `:sketch` (0.3.1) truncate in the
+               default, `:sketch` (`:zipup` on QN blocks and on arrays on a device, which
+               the sketch does not take; `:zipup` up to 0.3.0).
+               `:sketch`, `:densitymatrix`, `:exact` or `:wide` truncate in the
                true metric (core/MPOTools.jl §8): exact sums, the residual from the exact
-               difference and the size-aware cutoff above. `:lean` is the 0.2 loop
+               difference and the size-aware cutoff above. `:zipup` is the 0.2 loop (see
+               **Products**). `:lean` is the 0.2 loop
                with the zip-up assembled slice by slice (`_lean_product`): the same
                products to rounding, without the zip-up's d²χ³ intermediate (8.6 GB
                at χ = 512 in ComplexF64) once it exceeds the slice budget
@@ -346,30 +366,60 @@ quietly; a warning comes when the bond is at `maxdim`, or the residual is above 
                hundreds, on the GPU. Not more accurate than `:zipup`.
 
 # Products
-The default loop multiplies with the zip-up, which truncates in a non-orthonormal basis,
-and sums the update 3ρ − 2ρ² with the density-matrix `+` at the cutoff. At the default
-cutoff the 0.2 loop lost the ends of a gapped 2^12-site chain (the zip-up: 6e-2 at the end
-site, which a run at the residual floor still returns, quietly) and the bonds across its
-middle from 2^16 sites (the `+`); on a 32 × 32 Chern insulator at a saturated `maxdim` its
-distance to the exact projector grew with the iterations, to 0.66 after 30 (the
+The 0.2 loop (`:zipup`, the default up to 0.3.0) multiplies with the zip-up, which truncates
+in a non-orthonormal basis, and sums the update 3ρ − 2ρ² with the density-matrix `+` at the
+cutoff. At the default cutoff it lost the ends of a gapped 2^12-site chain (the zip-up: 6e-2
+at the end site, which a run at the residual floor still returns, quietly) and the bonds
+across its middle from 2^16 sites (the `+`); on a 32 × 32 Chern insulator at a saturated
+`maxdim` its distance to the exact projector grew with the iterations, to 0.66 after 30 (the
 stop rule now returns the iterate at the residual minimum, whose distance there
 was not measured). Purification does not repair such errors: it removes the diagonal blocks
 of an error and carries a rotation of the occupied subspace unchanged.
+The default `:sketch` (0.3.1) truncates each product in the true metric by randomized
+compression (core/Sketch.jl), with exact sums, the size-aware cutoff, no environments and a
+cost linear in χ. At a bond saturated at `maxdim` (1024 cells, χ = 32: the honeycomb lattice
+with a mass and a Haldane-type Chern insulator in the `:auto` layout, a spinful square
+lattice with Rashba coupling, a staggered square lattice in the binary order; McWeeny and
+SP2) its distance ‖ρ − P‖_F to the exact projector was 1.7–7× smaller than the zip-up's
+(the largest bulk entry error 2.7–14×, on the rows of the boundary cells 1.5–12×), and
+within 0.9–1.5× of `:densitymatrix`'s at 4–26× less time; on a Chern insulator of 2^12 and
+2^14 states, at χ = 32–64, it ran 7–50× faster than `:densitymatrix`, its distance 4–28 %
+smaller.
+On deep 2D registers at χ = 32 and 64 (the honeycomb lattice with a mass, 2^12 × 2^12 cells
+in the `:auto` layout; a staggered square lattice of 2^12 × 2^12 and 2^20 × 2^20 cells in the
+binary order; single entries against exact windows) its largest entry error was below the
+zip-up's in 11 of 12 runs and level in the last, where the bond limited all three products.
+The zip-up lost the corners and, on 2^20 × 2^20 cells, the y carries (up to 0.18 off); inside
+the square lattice, away from the carries, the sketch was up to 3.6× further than the zip-up.
+On the honeycomb its largest entry error was within 0.4–3× of `:densitymatrix`'s (single
+entries 0.04–9×), which ran 2.4–3.3× faster there. Inside the square lattice of 2^20 × 2^20
+cells at χ = 64 it was 2–110× further than `:densitymatrix` (most 8–50×), a wider gap than
+the operator recursions' sketch had there (2.5–15×), though 2–6× closer at the corners and
+10–50× faster; at equal time (the sketch at χ = 64, `:densitymatrix` at χ = 32) it was
+closer on 17 of 18 groups of entries. It took 1.1–2× the zip-up's time on these registers.
+It keeps the trace less well than `:densitymatrix`: 2e-3 to 1 electron against 2e-4 to 0.3
+on the 1024-cell lattices (the zip-up 7e-2 to 3), up to 1400× worse on the deep registers,
+and in SCF loops on chains of 2^16 and 2^20 sites a `particle_error` of 5e-4 to 1e-2 against
+3e-6 to 3e-5. This matters where the particle count is read off ρ (`sp2_purify`, the SCF
+loops' `particle_error`, `get_dos_drho`).
+At a `maxdim` just below the rank of the projector on registers deeper than about 30 qubits
+it can return boundary entries worse than the zip-up's, with no warning: on a gapped chain
+(on-site ±1) of 2^32 to 2^60 sites at `maxdim` 8 and 10 its end entries were 0.08–0.8 off in
+five of sixteen runs (McWeeny and SP2), against the zip-up's 6e-2, where at `maxdim` 16 and
+40 it was the
+closest of the three (1e-4, against 6e-2 for the zip-up, and for `:densitymatrix` on 2^60
+sites). Raise `maxdim` until the bond stays below it.
 `product = :densitymatrix`, with exact sums and its size-aware cutoff, kept the chain up to
-2^24 sites and held the 32 × 32 distance at 4e-2, for 10–30× the time. Its environments
-hold up to 4χ⁴ numbers per bond in the update product, whose second factor has bond 2χ
-(~0.3 GB per bond at χ = 48 in ComplexF64, 1 GB at χ = 64; it warns above half the free
-memory): χ ≈ 50–64 in 2D. `:exact` holds the full product (bond χ²): small systems only.
-`:sketch` (0.3.1) truncates each product in the true metric by randomized compression
-(core/Sketch.jl), with no environments and a cost linear in χ: on a Chern insulator of
-2^12 and 2^14 states, at χ = 32–64, it ran 7–50× faster than `:densitymatrix`, its distance
-to the exact projector 4–28 % smaller and its largest diagonal error smaller. Without it, at
-χ in the hundreds no true-metric product fits (`:wide` at 4·`maxdim` costs ~16× the
-zip-up): there the zip-up runs (`:lean` where its intermediate does not fit in memory),
-with the stop at the residual minimum, and the boundary
-content of the projector (edges, domain walls) is not reliable. For a local Chern marker
-evaluate the columns of P (`chern_marker(…; evaluation = :columns)`, or `sequential = true`)
-rather than operator products.
+2^24 sites and held the 32 × 32 distance at 4e-2, for 10–30× the zip-up's time. Its
+environments hold up to 4χ⁴ numbers per bond in the update product, whose second factor has
+bond 2χ (~0.3 GB per bond at χ = 48 in ComplexF64, 1 GB at χ = 64; it warns above half the
+free memory): χ ≈ 50–64 in 2D. `:exact` holds the full product (bond χ²): small systems only.
+At χ in the hundreds `:sketch` is the true-metric product that fits (`:wide` at 4·`maxdim`
+costs ~16× the zip-up); the zip-up runs there too (`:lean` where its intermediate does not
+fit in memory), with the stop at the residual minimum, but the boundary content of its
+projector (edges, domain walls) is not reliable. For a local Chern marker evaluate the
+columns of P (`chern_marker(…; evaluation = :columns)`, or `sequential = true`) rather than
+operator products.
 
 # Returns
 Purified density matrix MPO.
@@ -744,8 +794,13 @@ same projector (`ϵF` for `:mcweeny` and `:kpm`, `Nel` for `:sp2`, and for `:kpm
 Chebyshev order expanded, `kernel` and `lambda`), or one stored there by hand, it is
 returned immediately, whatever the truncation keywords (`maxdim`, `cutoff`,
 `maxiters`, `tol`); a `product` you pass other than `:zipup` or `:lean` takes only a density
-purified with it, the default (`product = nothing`) takes any. Any other is recomputed (and
-replaced). Set
+purified with it, `:zipup` and `:lean` take only one of the zip-up loop (either of the two),
+and the default (`product = nothing`) takes one purified with a true-metric product
+(`:sketch`, `:densitymatrix`, `:exact`, `:wide`), not a zip-up one such as the RPA bubbles
+leave (0.3.1; up to 0.3.0 the default, `:zipup` and `:lean` took any, and the default still
+does where it falls back to `:zipup`, on QN blocks and on arrays on a device). The RPA
+bubbles take any. The `:kpm` density is reused at its key whatever the product. Any other
+is recomputed (and replaced). Set
 `H._density_cache = nothing` to force a fresh computation. An unknown `method` is an
 error even when a density matrix is cached (up to v0.1.1 the cache answered every
 method, Fermi level, `Nel` and order).
@@ -765,17 +820,17 @@ method, Fermi level, `Nel` and order).
   step function so only convolution kernels are supported.
 - `lambda`  : Jackson kernel damping parameter. Default `4.0`.
 - `maxdim`  : Maximum bond dimension. Default `40`.
-- `cutoff`  : SVD truncation cutoff. `nothing` (default) is `1e-8`, and
-  `min(1e-8, 1e-4/D)` for a purification with a true-metric `product` (see
-  `mcweeny_purify`).
+- `cutoff`  : SVD truncation cutoff. `nothing` (default) is `min(1e-8, 1e-4/D)` for a
+  purification with a true-metric `product`, the default `:sketch` included, and `1e-8`
+  with `:zipup` or `:lean` and for `:kpm` (see `mcweeny_purify`).
 - `Nel`     : Target electron count (`:sp2` only). Default: half the number of
   states, `prod(dim, H.sites) ÷ 2` (`H.N ÷ 2`, half the unit cells, up to v0.1.1).
 - `maxiters`: Maximum purification iterations. Default `30`.
 - `tol`     : Idempotency convergence tolerance (purification). Default `1e-5`.
 - `verbose` : Print iteration progress. Default `false`.
 - `product` : The MPO × MPO product of the purifications (0.3; `nothing`, the default, is
-  the purifications' default `:zipup`; `:zipup`, `:lean`, `:densitymatrix`, `:exact`,
-  `:wide` or `:sketch`; see `mcweeny_purify`). The `:kpm` density takes `:zipup` only: it
+  the purifications' default `:sketch`, 0.3.1; `:sketch`, `:densitymatrix`, `:exact`,
+  `:wide`, `:zipup` or `:lean`; see `mcweeny_purify`). The `:kpm` density takes `:zipup` only: it
   expands the cached Chebyshev list, which `KPM_Tn(H, N; product)` builds with the product
   of your choice.
 

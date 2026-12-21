@@ -208,5 +208,9 @@ using TensorBinding, ITensors, ITensorMPS, LinearAlgebra, Test
         Sg = TB._to_gpu(outer(p3', p3), ComplexF64)
         @test TB._resolve_product(:haydock, nothing, Hg, Sg; start = Sg) === :zipup
         @test length(TB.haydock_cf(Hg, Sg, 3)[1]) == 3
+        # the purifications' default (:sketch, 0.3.1) on device tensors: the zip-up loop
+        @test TB._resolve_product(:purification, nothing, Hg) === :zipup
+        @test TB._purification_product(nothing, "mcweeny_purify", Ig) === :zipup
+        @test sk(() -> TB.mcweeny_purify(Ig; maxiters = 1, product = :sketch))
     end
 end

@@ -89,6 +89,7 @@ using TensorBinding, ITensors, ITensorMPS, LinearAlgebra, Test
         msgs = [string(l.message) for l in logs if occursin("is not Hermitian", string(l.message))]
         @test length(msgs) == 1 && occursin("pass product = :densitymatrix", only(msgs))
         @test isempty(herm_warnings(() -> hf(:densitymatrix)))
+        @test isempty(herm_warnings(() -> hf(nothing)))             # the default (:sketch, 0.3.1)
         # the loop warns under its own name, so in one session (one logger) a non-Hermitian H
         # purified after it still gets its warning; before, both shared "purification"
         @test herm_warnings(() -> (hf(:zipup); TB.get_density(nonhermitian(chain())))) ==

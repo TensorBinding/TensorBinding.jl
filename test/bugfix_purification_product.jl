@@ -4,7 +4,7 @@
 # gapped 2^12-site chain (6e-2 off at the end site) and the bonds across its middle from 2^16
 # sites (9e-2), and purification does not repair it (7 Dec 2026).
 # With a true-metric product, exact sums and the size-aware cutoff min(1e-8, 1e-4/D) the chain
-# is kept; the default (`:zipup`) is the 0.2 loop.
+# is kept. The default was the 0.2 loop (`:zipup`) up to 0.3.0 and is `:sketch` since 0.3.1.
 module PurificationProductTests
 
 using Test, TensorBinding, ITensors, ITensorMPS, LinearAlgebra, Logging
@@ -42,7 +42,7 @@ end
         H = gapped(6); F = eigen(Hermitian(dense(H.mpo)))
         Pex = (V = F.vectors[:, F.values .< 0]; V * V')
         S = F.vectors * Diagonal(sign.(F.values)) * F.vectors'
-        for prod in (:zipup, :densitymatrix, :exact, :wide)
+        for prod in (:zipup, :densitymatrix, :exact, :wide, :sketch)
             H._density_cache = nothing
             @test norm(dense(mcweeny_purify(H; product = prod)) - Pex) / norm(Pex) < 1e-3
             H._density_cache = nothing
@@ -56,8 +56,11 @@ end
             l = TB.get_ldos_drho(H, 1.5; dmu = 0.2, product = prod)
             @test real(tr(l)) ≈ d rtol = 1e-4
         end
-        # the default is the 0.2 loop: cutoff = nothing is 1e-8
+        # the default is :sketch (0.3.1); the 0.2 loop is :zipup, whose cutoff = nothing is 1e-8
         H._density_cache = nothing; a = mcweeny_purify(H)
+        H._density_cache = nothing; b = mcweeny_purify(H; product = :sketch)
+        @test dense(a) == dense(b)
+        H._density_cache = nothing; a = mcweeny_purify(H; product = :zipup)
         H._density_cache = nothing; b = mcweeny_purify(H; cutoff = 1e-8, product = :zipup)
         @test dense(a) == dense(b)
     end

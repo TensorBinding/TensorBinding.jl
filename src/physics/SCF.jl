@@ -100,7 +100,8 @@ function _warn_scf_zipup(product::Symbol, cutoff, sites, fname::AbstractString)
           "on large systems. On a gapped chain at 1e-8 the density at an impurity was off by a " *
           "third of its contrast at 2^12 sites and lost from 2^14; a tighter cutoff only delays " *
           "it (at 1e-12: off by a fifth at 2^18, by two thirds at 2^20). D = $D here. " *
-          "product = :densitymatrix with cutoff = nothing (the size-aware purification cutoff) " *
+          "product = :sketch (the default on dense tensors on the host, 0.3.1) or " *
+          ":densitymatrix, with cutoff = nothing (the size-aware purification cutoff), " *
           "keeps it." maxlog = 1 _id = Symbol(fname, :_zipup_size)
     return nothing
 end
@@ -652,23 +653,26 @@ profile, and `rms_error` is that residual. `history` holds one
 `max_scf_iter` must be at least 1.
 
 **`cutoff` and `product` (0.3).** `product` is the MPO × MPO product of the purification
-(`nothing`, the default, is the purifications' default `:zipup`; `:zipup`, `:lean`,
-`:densitymatrix`, `:exact`, `:wide` or `:sketch`; see
+(`nothing`, the default, is the purifications' default `:sketch`, `:zipup` up to 0.3.0;
+`:sketch`, `:densitymatrix`, `:exact`, `:wide`, `:zipup` or `:lean`; see
 [`mcweeny_purify`](@ref); the `:kpm` density takes `:zipup` only). `cutoff = nothing` (the
 default) is `get_density`'s default for the purification: `1e-8` with `:zipup` or `:lean`,
 `min(1e-8, 1e-4/D)` with a true-metric product; a value you set is passed on. The mean-field
 Hamiltonian and the density mixing are exact sums truncated at the tighter of the cutoff and
 `max(1e-12/D, 1e-26)`, so the cutoff does not limit them (up to 0.2 the mixing ran at the
 cutoff, which lost a one-site feature of the profile from 2^20 sites at `1e-8`);
-`hartree_builder` and `fock_builder` keep their own cutoffs. The zip-up purification at
-`1e-8` loses a feature carried by one site (an impurity) from about 2^14 sites, and the loop
-warns from 2^12; `product = :densitymatrix` keeps it.
+`hartree_builder` and `fock_builder` keep their own cutoffs. The zip-up purification
+(`product = :zipup`, the default up to 0.3.0) at `1e-8` loses a feature carried by one site
+(an impurity) from about 2^14 sites, and the loop warns from 2^12; the default `:sketch` and
+`product = :densitymatrix` keep it.
 
-**With a `fock_builder`, pass `product = :densitymatrix`.** The zip-up density matrix is not
-Hermitian at its cutoff (‖ρ − ρ†‖/‖ρ‖ = 1.6e-4 on an 8-site chain at `1e-8`), the Fock term
-−V ∘ ρ built from it is not either, and the mean-field H of the next iteration is
-non-Hermitian at 2e-5 to 1e-4 there: the loop then warns, once per session. With
-`product = :densitymatrix` they stay Hermitian to 4e-8.
+**With a `fock_builder`, keep a true-metric product** (the default `:sketch`, or
+`:densitymatrix`). The zip-up density matrix is not Hermitian at its cutoff
+(‖ρ − ρ†‖/‖ρ‖ = 1.7e-4 on an 8-site chain at `1e-8`; 1.4e-5 with either true-metric
+product), the Fock term −V ∘ ρ built from it is not either, and the mean-field H of the next
+iteration is non-Hermitian at 2e-5 to 1e-4 there: the loop then warns, once per session.
+With `product = :densitymatrix` they stay Hermitian to 4e-8, and the default warns no more
+than it (0.3.1; up to 0.3.0 the default was the zip-up).
 """
 function scf_meanfield(H0::TBHamiltonian, hartree_builder;
                        initial_density::Union{Nothing,MPS}=nothing,
@@ -802,16 +806,17 @@ and one
 `(; iter, rms_error, rms_up, rms_dn, particle_error)` per iteration in `history`.
 
 **`cutoff` and `product` (0.3).** `product` is the MPO × MPO product of the purification
-(`nothing`, the default, is the purifications' default `:zipup`; `:zipup`, `:lean`,
-`:densitymatrix`, `:exact`, `:wide` or `:sketch`; see
+(`nothing`, the default, is the purifications' default `:sketch`, `:zipup` up to 0.3.0;
+`:sketch`, `:densitymatrix`, `:exact`, `:wide`, `:zipup` or `:lean`; see
 [`mcweeny_purify`](@ref)). `cutoff = nothing` (the default) is `get_density`'s default for
 the purification: `1e-8` with `:zipup` or `:lean`, `min(1e-8, 1e-4/D)` with a true-metric
 product; a value you set is passed on. The mean-field Hamiltonians, the Hartree coefficients
 `n − background`, the interaction kernel's product and the mixing are exact sums truncated at
 the tighter of the cutoff and `max(1e-12/D, 1e-26)`, so the cutoff does not limit them (up
 to 0.2 the profile sums ran at the cutoff, which lost a one-site feature from 2^20 sites at
-`1e-8`). The zip-up purification at `1e-8` loses a feature carried by one site (an impurity)
-from about 2^14 sites, and the loop warns from 2^12; `product = :densitymatrix` keeps it.
+`1e-8`). The zip-up purification (`product = :zipup`, the default up to 0.3.0) at `1e-8`
+loses a feature carried by one site (an impurity) from about 2^14 sites, and the loop warns
+from 2^12; the default `:sketch` and `product = :densitymatrix` keep it.
 """
 function scf_magnetic_hubbard(H0::TBHamiltonian, U::Union{Number, MPO};
                               initial_up::Union{Nothing,MPS}=nothing,
@@ -981,17 +986,18 @@ term-sum rule of the position register, a value you set is used as given (with a
 above `0.3/D`). The solver's `cutoff` does not reach the readouts.
 
 **`cutoff` and `product` (0.3).** `product` is the MPO × MPO product of the purification
-(`nothing`, the default, is the purifications' default `:zipup`; `:zipup`, `:lean`,
-`:densitymatrix`, `:exact`, `:wide` or `:sketch`; see
+(`nothing`, the default, is the purifications' default `:sketch`, `:zipup` up to 0.3.0;
+`:sketch`, `:densitymatrix`, `:exact`, `:wide`, `:zipup` or `:lean`; see
 [`mcweeny_purify`](@ref)). `cutoff = nothing` (the default) is `get_density`'s default for
 the purification: `1e-8` with `:zipup` or `:lean`, `min(1e-8, 1e-4/D)` with a true-metric
 product; and `1e-8` for the gap seed's QTCI tolerance. A value you set is used for both. The
 BdG Hamiltonian, the Hartree coefficients and the mixing of the gap and the densities are
 exact sums truncated at the tighter of the cutoff and `max(1e-12/D, 1e-26)`, so the cutoff
 does not limit them (up to 0.2 the profile sums ran at the cutoff, which lost a one-site
-feature from 2^20 sites at `1e-8`). The zip-up purification at `1e-8` loses a feature
-carried by one site (an impurity) from about 2^14 sites on a normal chain, and the loop warns
-from 2^12; `product = :densitymatrix` keeps it there (the BdG purification was not measured).
+feature from 2^20 sites at `1e-8`). The zip-up purification (`product = :zipup`, the default
+up to 0.3.0) at `1e-8` loses a feature carried by one site (an impurity) from about 2^14
+sites on a normal chain, and the loop warns from 2^12; the default `:sketch` and
+`product = :densitymatrix` keep it there (the BdG purification was not measured).
 """
 function scf_swave_superconducting(H0::TBHamiltonian, g::Number;
                                    initial_delta = 0.1,
@@ -1199,17 +1205,18 @@ term-sum rule of the position register, a value you set is used as given (with a
 above `0.3/D`). The solver's `cutoff` does not reach the readouts.
 
 **`cutoff` and `product` (0.3).** `product` is the MPO × MPO product of the purification
-(`nothing`, the default, is the purifications' default `:zipup`; `:zipup`, `:lean`,
-`:densitymatrix`, `:exact`, `:wide` or `:sketch`; see
+(`nothing`, the default, is the purifications' default `:sketch`, `:zipup` up to 0.3.0;
+`:sketch`, `:densitymatrix`, `:exact`, `:wide`, `:zipup` or `:lean`; see
 [`mcweeny_purify`](@ref)). `cutoff = nothing` (the default) is `get_density`'s default for
 the purification: `1e-8` with `:zipup` or `:lean`, `min(1e-8, 1e-4/D)` with a true-metric
 product; and `1e-8` for the gap seeds' QTCI tolerance. A value you set is used for both. The
 BdG Hamiltonian and the mixing of the gaps are exact sums truncated at the tighter of the
 cutoff and `max(1e-12/D, 1e-26)`, so the cutoff does not limit them (up to 0.2 the mixing ran
 at the cutoff, which lost a one-site feature from 2^20 sites at `1e-8`). The zip-up
-purification at `1e-8` loses a feature carried by one site from about 2^14 sites on a normal
-chain, and the loop warns from 2^12; `product = :densitymatrix` keeps it there (the BdG
-purification was not measured).
+purification (`product = :zipup`, the default up to 0.3.0) at `1e-8` loses a feature carried
+by one site from about 2^14 sites on a normal chain, and the loop warns from 2^12; the
+default `:sketch` and `product = :densitymatrix` keep it there (the BdG purification was not
+measured).
 """
 function scf_pwave_equalspin(H0::TBHamiltonian, V::Number;
                              initial_up = 0.1,

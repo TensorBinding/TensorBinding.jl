@@ -4,9 +4,10 @@
 # was lost from 2^20 (in ρ − 0.5 because that `+` weighs its cutoff against the inputs, in the
 # mixing because the bump is ~1/N of the profile). They are now exact sums truncated at the
 # tighter of the cutoff and the term-sum rule (right to 1e-14 up to 2^30 sites). The
-# purification inside the loops runs the zip-up product at 1e-8, which loses an impurity of the
+# purification inside the loops ran the zip-up product at 1e-8, which loses an impurity of the
 # density matrix from about 2^14 sites: the loops take a `product` keyword (the density-matrix
-# product with `cutoff = nothing` keeps it) and warn on the zip-up path from 2^12 sites.
+# product with `cutoff = nothing` keeps it, and the sketch, their default since 0.3.1) and warn
+# on the zip-up path from 2^12 sites.
 module SCFLoopSumsTests
 
 using Test, TensorBinding, ITensors, ITensorMPS, LinearAlgebra
@@ -80,7 +81,7 @@ end
               [0.1 * bond(nb - 1), 0, 0.1 * bond(nb + 1), 0.1 * bond(nb + Nx)] atol = 1e-10
     end
 
-    @testset "one magnetic SCF iteration keeps an impurity with product = :densitymatrix" begin
+    @testset "one magnetic SCF iteration keeps an impurity with a true-metric product" begin
         Hr, Nr, mr = impurity_chain(8)                 # dense reference (the density is local)
         A = Matrix(TB._mpo_dense_matrix(Hr.mpo)); A = (A + A') / 2
         F = eigen(Hermitian(A)); P = F.vectors[:, 1:(Nr ÷ 2)] * F.vectors[:, 1:(Nr ÷ 2)]'
@@ -98,9 +99,12 @@ end
         @test abs(val(nd, L, N ÷ 4) - nbulk) < 1e-2
         # the mixing keeps it: 0.4·n + 0.6·0.5
         @test val(rd.rho_up, L, m) ≈ 0.4 * val(nd, L, m) + 0.3 atol = 1e-12
-        # the zip-up default warns at this size (and loses the impurity, not pinned here)
-        @test_logs (:warn, r"zip-up product") match_mode = :any run()
+        # the zip-up (the default up to 0.3.0) warns at this size and loses the impurity (6.5e-2,
+        # not pinned here); the default :sketch (0.3.1) does not warn and keeps it
+        @test_logs (:warn, r"zip-up product") match_mode = :any run(; product = :zipup)
         @test_logs min_level = Base.CoreLogging.Warn run(; product = :densitymatrix)
+        rs = @test_logs min_level = Base.CoreLogging.Warn run()
+        @test abs(val(TB.extract_diagonal_to_mps(rs.density_up_mpo), L, m) - nref) < 1e-2  # 2.2e-3 measured
     end
 
     @testset "two fed-back iterations (a non-zero Hartree term) against the dense loop" begin
@@ -126,9 +130,9 @@ end
         flat = TB.constant_mps(collect(H.sites), 0.5)
         run(; kw...) = TB.scf_magnetic_hubbard(H, 1.0; initial_up = flat, initial_dn = flat,
             max_scf_iter = 2, scale = 5.0, verbose = false, kw...)
-        r0 = run(); r1 = run(; cutoff = 1e-8)
+        r0 = run(; product = :zipup); r1 = run(; product = :zipup, cutoff = 1e-8)
         @test TB._mpo_distance(r0.density_up_mpo, r1.density_up_mpo) < 1e-12
-        @test_logs min_level = Base.CoreLogging.Warn run()          # small: no warning
+        @test_logs min_level = Base.CoreLogging.Warn run(; product = :zipup)   # small: no warning
     end
 
     # Each channel's density matrix against the exact projector of the run's own mean-field H.
