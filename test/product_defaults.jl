@@ -175,14 +175,15 @@ end
         end
         # the reason: from |x⟩⟨x| at the carry 011…1 of a chain of 2^40 sites the Lanczos
         # coefficients are those of the infinite chain, a = 0, b = 1, √2, 1, 1, …; the zip-up
-        # at the default cutoff loses the carry hop, the default (the sketch) keeps it
+        # at the cutoff 1e-8 (its default up to 0.3.0) loses the carry hop, the default (the
+        # sketch) keeps it
         H40 = get_Hamiltonian("chain_1d", 1.0; L = 40, layout = :binary)
         pc  = TB.probe_state(H40, 2^39)
         Sc  = outer(pc', pc)
         bex = [1.0; sqrt(2.0); ones(6)]
         a, b = TB.haydock_cf(H40.mpo, Sc, 8; maxdim = 16)
         @test maximum(abs, a) < 1e-10 && maximum(abs, b .- bex) < 1e-10
-        az, bz = TB.haydock_cf(H40.mpo, Sc, 8; maxdim = 16, product = :zipup)
+        az, bz = TB.haydock_cf(H40.mpo, Sc, 8; maxdim = 16, product = :zipup, cutoff = 1e-8)
         @test maximum(abs, bz .- bex) > 0.1
         # a spinful register in the :auto layout: its probes are basis operators too
         Hq = get_Hamiltonian("square_2d", 1.0; L = 4, Lx = 2, layout = :binary)

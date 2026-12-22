@@ -902,7 +902,7 @@ function _hs_sandwich(A::MPO, H::MPO, B::MPO)
 end
 
 """
-    haydock_cf(H_mpo::MPO, seed::MPO, N_steps::Int; maxdim=200, cutoff=1e-8,
+    haydock_cf(H_mpo::MPO, seed::MPO, N_steps::Int; maxdim=200, cutoff=nothing,
                verbose=false, product=nothing)
         -> (a, b, basis, norm0)
 
@@ -943,28 +943,35 @@ factor (bond dimension 1 and one nonzero entry on every site; dense tensors on t
 products, which see a basis operator at any depth but can lose a sum of many, such as the
 identity, on a deep register where `maxdim` binds: on the open square lattice of 2^20 × 2^20
 sites in the binary order, at `maxdim` 16–32, G(z) from the identity and from I + 0.3H was up
-to 16 times further from exact near the band centre than with `:zipup`, while from |x⟩⟨x| at
+to 16 times further from exact near the band centre than with `:zipup` (at `cutoff = 1e-8`;
+at the default of 0.3.1 its G moved by at most 1.4 times there, where `maxdim` binds), while
+from |x⟩⟨x| at
 the carries it was up to 60 times closer at `maxdim` 16–64 in both layouts (at most 1.5 times
 further in those runs, 2.1 times on a spinful lattice with Rashba coupling at `maxdim` 8). The
 rule assumes an `H_mpo` that keeps a basis operator local: under a momentum-frame or rotated
 MPO, which spreads it over the register in one step, pass `product = :zipup`. The sketch does
 not keep a chiral symmetry under truncation: on a bipartite lattice its aₙ are of the order of
 the truncation error where the exact ones vanish (from |x⟩⟨x| up to 1e-3 at `maxdim` 16;
-`:zipup` keeps them at its cutoff level, 1e-6 to 1e-13). On the other side, the zip-up step at
-the default `cutoff` loses the carry hop of a chain from about 2^26 sites (b off by 0.19 at
-2^26, 0.41 from 2^28): a local seed that is not a basis operator, such as a bond operator
-|x⟩⟨x+1| + |x+1⟩⟨x| at a carry, needs `product = :sketch` or a `cutoff` of at most 0.1/D (D
-the dimension of the site space) there.
+`:zipup` keeps them at its cutoff level, 1e-6 to 1e-13).
+
+`cutoff = nothing` (0.3.1) is `min(1e-8, 0.1/D)` for the zip-up step, D the dimension of the
+site space, and `1e-8` for the sketch, whose truncation is relative to the norm of the sum
+it forms. The zip-up step truncates relative to the norm of H·Φₙ, which spreads over the
+register: at a fixed `1e-8` (the default up to 0.3.0) it lost the carry hop of a chain from
+about 2^26 sites (b off by 0.19 at 2^26, 0.41 from 2^28 to 2^40 from |x⟩⟨x| at the carry, so
+G 41–99 % off), which a cutoff of at most about 0.4/D keeps.
 """
 function haydock_cf(H_mpo::MPO, seed::MPO, N_steps::Int;
                     maxdim::Int     = 200,
-                    cutoff::Real    = 1e-8,
+                    cutoff::Union{Nothing,Real} = nothing,
                     verbose::Bool   = false,
                     product::Union{Nothing,Symbol} = nothing)
     product = _resolve_product(:haydock, product, H_mpo, seed; start = seed)
     product in (:zipup, :sketch) || throw(ArgumentError(
         "haydock_cf: product is :zipup or :sketch, got $(repr(product))"))
     product === :sketch && _check_sketch_host(H_mpo, seed)
+    cutoff = something(cutoff, product === :zipup ?
+                       min(1e-8, 0.1 / _site_space_dim(_mpo_ket_sites(seed))) : 1e-8)
 
     a     = zeros(Float64, N_steps)
     b     = zeros(Float64, N_steps)

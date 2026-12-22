@@ -110,12 +110,14 @@ bugs without breaking the API.
   default from a basis operator, under *Changed results*); `get_bubble_mpo_haydock` passes it
   on as `haydock_product`. On a 5-qubit operator space the sketched recursion matches a dense
   Lanczos to 1e-8. Against exact Lanczos coefficients: from |x⟩⟨x| at the carry of a chain of
-  2^40 sites (30 steps, `maxdim` 64) the zip-up at the default cutoff loses the carry hop (b off
-  by 0.41; from about 2^26 sites, the cutoff being relative) and the sketch is exact (1e-14).
+  2^40 sites (30 steps, `maxdim` 64) the zip-up at the cutoff `1e-8` of 0.3 loses the carry hop
+  (b off by 0.41; from about 2^26 sites, the cutoff being relative; its default since 0.3.1
+  keeps it, under *Changed results*) and the sketch is exact (1e-14).
   On open square lattices of 2^10 × 2^10 and 2^20 × 2^20 sites in both layouts (24 steps),
   from |x⟩⟨x| at the carries, G(z) at two energies was up to 60 times closer to exact than
-  with `:zipup` where `maxdim` (16–64) binds, and at most 1.5 times further; on a spinful
-  2^20 × 2^20 lattice with Rashba and Zeeman terms, from |x,σ⟩⟨x,σ|, 8–210 times closer at
+  with `:zipup` at `cutoff = 1e-8` where `maxdim` (16–64) binds, and at most 1.5 times
+  further; on a spinful 2^20 × 2^20 lattice with Rashba and Zeeman terms, from |x,σ⟩⟨x,σ|,
+  8–210 times closer at
   `maxdim` 16–32 and up to 2.1 times further at `maxdim` 8. From the identity and I + 0.3H,
   the operator space's |+⟩, it was closer in 22 of 24 comparisons in the `:auto` layout (the
   two others at errors of 1e-5), but in the binary order up to 16 times further near the band
@@ -267,23 +269,36 @@ bugs without breaking the API.
   to a factor: bond dimension 1, one nonzero entry on every site): aₙ from an exact
   contraction and each step in one randomized compression, truncated once in the true metric
   (the figures under *Added*). On chains from about 2^26 sites this also repairs the default:
-  the zip-up step at the default cutoff loses the carry hop there, and the recursion from a
-  site at a carry came out O(1) wrong (b off by 0.41 at 2^40 sites; 0.43 on a spinful chain),
-  where the sketch is exact. The sketch does not keep a chiral symmetry under truncation: on a
+  the zip-up step at the cutoff of 0.3 (`1e-8`) loses the carry hop there, and the
+  recursion from a site at a carry came out O(1) wrong (b off by 0.41 at 2^40 sites; 0.43 on
+  a spinful chain), where the sketch is exact. The sketch does not keep a chiral symmetry
+  under truncation: on a
   bipartite lattice, from |x⟩⟨x|, the aₙ that vanish exactly reach 1e-3 at `maxdim` 16 (0.3:
   1e-9 to 1e-8), so a particle–hole-symmetric LDOS comes out slightly asymmetric. From any other seed
-  the default stays `:zipup`, the step of 0.3, and the results do not change: the identity
+  the default stays `:zipup`, the step of 0.3, at a cutoff that is now size-aware (the next
+  entry; below 2^23 states the results do not change): the identity
   and sums such as I + aH, which the sketch can lose near the band centre on deep registers in
   the binary order (under *Added*), and by the same rule the seed I⊗P₂ − P₁⊗I of
-  `get_bubble_mpo_haydock` (not measured beyond 24 qubits). On long chains those unchanged
-  results keep the zip-up's loss of the carry hop: a local seed that is not a basis operator
-  (a bond operator at a carry) needs `product = :sketch` or a `cutoff` of at most 0.1/D there
-  (the `haydock_cf` docstring). A basis seed under an MPO that spreads it over the register
-  in one step (a momentum-frame or rotated operator) needs `product = :zipup`.
-  `product = :zipup` gives the results of 0.3, and so does the default on QN blocks and on
-  arrays on a device. The one golden case with a basis seed (`haydock_projector_seed`, 8
-  sites, nothing cut) moves by rounding (3e-15); no golden data are regenerated. Test
-  `test/product_defaults.jl`.
+  `get_bubble_mpo_haydock` (not measured beyond 24 qubits). A basis seed under an MPO that
+  spreads it over the register in one step (a momentum-frame or rotated operator) needs
+  `product = :zipup`.
+  `product = :zipup` with `cutoff = 1e-8` gives the results of 0.3, as does the default on QN
+  blocks and on arrays on a device below 2^23 states. The one golden case with a basis seed
+  (`haydock_projector_seed`, 8 sites, nothing cut) moves by rounding (3e-15); no golden data
+  are regenerated. Test `test/product_defaults.jl`.
+- **The zip-up step of `haydock_cf` defaults to `cutoff = min(1e-8, 0.1/D)`** (D the
+  dimension of the site space; `cutoff = nothing`, and the sketch keeps `1e-8`). The zip-up
+  step truncates relative to the norm of H·Φₙ, which spreads over the register, and at the
+  fixed `1e-8` of 0.3 it lost the carry hop of a chain from about 2^26 sites: from |x⟩⟨x| at
+  the carry the b were 0.19 off at 2^26 sites and 0.41 from 2^28 to 2^40, so G was 41–99 %
+  off; a bond seed at the carry likewise. At the new default they are exact to 2e-14 up to
+  2^40 sites (3e-13 at 2^48, 2.5e-10 at 2^60), in the same time. On 2D sum seeds (the
+  identity and I + 0.3H on 2^20 × 2^20 sites at `maxdim` 16 and 32), where `maxdim` binds, G
+  is as close to exact within 1.4 times either way, and a run takes up to 2.2 times longer
+  (3.7 s against 2.8 s at most). Below 2^23 states the default is `1e-8` as before: no golden
+  case moves. `get_bubble_mpo_haydock` passes its own `cutoff = 1e-8` and is unchanged. Test
+  `test/bugfix_haydock_cutoff.jl`; `test/product_defaults.jl` now names `cutoff = 1e-8` where
+  it shows the loss.
 - **The Krylov basis expansion of TDVP defaults to `expand_product = :auto`** (`tdvp_evolve`
   and `evolve_with_tdvp` with `expand_basis = true`): each vector H^k|ψ⟩ is formed by the
   sketch where its test vectors see every bond it leaves uncovered, and by the density-matrix
