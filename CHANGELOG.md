@@ -255,6 +255,14 @@ bugs without breaking the API.
   on one of the four at 2^16 and on none at 2^10. The flags are those of the loop's last
   square, not of the product that made the returned iterate: a rule from these runs, not a
   bound. Test `test/bugfix_sketch_blind_warning.jl`.
+- **Keywords that a call does not use were dropped without a word.** `get_Hamiltonian` on
+  the multi-atom lattices (honeycomb, kagome, Lieb and the other sublattice presets) ignores
+  `cutoff` (their build tolerance is `tol`; `cutoff` is the name in the direct builders) and
+  a boundary other than open (`bc` or `boundary`, `bc` first as in the builders; they are
+  built open), and `get_scf(H, U, :pwave)` in the binary order does not pass `distance` on
+  (its bonds are nearest neighbours). Each now warns once per session, naming the keyword or
+  function to use (`tol`, or `scf_pwave_equalspin(H0, U; distance)`); the results are
+  unchanged. Test `test/bugfix_ignored_keywords.jl`.
 
 ### Changed results
 

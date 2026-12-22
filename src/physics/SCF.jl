@@ -1824,7 +1824,13 @@ function get_scf(H0::TBHamiltonian, U, channel::Symbol;
     elseif ch === :pwave
         U isa Number || error("get_scf(..., :pwave) requires numeric U.")
         # the layout needs the bond displacement: `distance` goes to the driver there (in the
-        # binary order it is not forwarded, as before: the driver keeps its distance = 1)
+        # binary order it is not forwarded, as before: the driver keeps its distance = 1, and
+        # a `distance` given there warns since 0.3.1, where it was silently ignored)
+        _in_layout(H0) || distance == 1 ||
+            @warn "get_scf(…, :pwave): in the binary order `distance` is not passed on " *
+                  "(distance = $(repr(distance)) is ignored): the p-wave bonds are " *
+                  "nearest neighbours. Call scf_pwave_equalspin(H0, U; distance) for another " *
+                  "pair distance. The result is computed as before." maxlog=1 _id=:get_scf_pwave_distance
         layout_kw = _in_layout(H0) ? (; distance) : (;)
         return scf_pwave_equalspin(H0, U; layout_kw...,
                                    density_method=dmethod,
