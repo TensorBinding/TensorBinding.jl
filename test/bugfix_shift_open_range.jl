@@ -37,4 +37,20 @@ end
     @test maxlinkdim(TB.shift_mpo(s62, 2^61; cyclic = false)) == 2
 end
 
+# The hops built on such a shift vanish: the adders leave H as it was, with no NaN.
+@testset "open hops past the register add nothing" begin
+    for layout in (:binary, :auto)
+        H = get_Hamiltonian("chain_1d", 1.0; L = 4, layout)
+        M0 = TB._mpo_dense_matrix(H.mpo)
+        for nn in (16, 40)
+            add_hopping!(H, 0.3; nn)
+            @test TB._mpo_dense_matrix(H.mpo) ≈ M0 atol = 1e-12
+        end
+        add_nh_nonreciprocal_hopping!(H, 1.0, 0.5; nn = 16)
+        M1 = TB._mpo_dense_matrix(H.mpo)
+        @test M1 ≈ M0 atol = 1e-12
+        @test !any(isnan, M1)
+    end
+end
+
 end # module
