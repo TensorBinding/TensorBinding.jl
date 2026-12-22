@@ -422,8 +422,14 @@ bugs without breaking the API.
     particle count is read off ρ (`sp2_purify`, the SCF loops' `particle_error`,
     `get_dos_drho`).
   - **Imaginary parts:** the sketch's test vectors are complex, so on a model stored in
-    complex numbers the imaginary parts of the markers and of the BdG pairing amplitudes come
-    out at rounding (1e-14) where the zip-up gave exact zeros.
+    complex numbers the imaginary parts that the zip-up gave as exact zeros come out at the
+    level of the truncation: 1e-14 to 1e-13 in the markers where little is cut, up to 4e-6 on
+    the diagonal of ρ in a default magnetic loop on 2^7 sites. The SCF loops read their
+    Hartree densities from the real part of that diagonal, so their mean-field H stays
+    Hermitian to rounding (read as they were, these parts made it non-Hermitian at 1e-6 and
+    the magnetic and s-wave loops warned on every iteration; test
+    `test/bugfix_scf_real_profiles.jl`). The BdG pairing amplitudes, complex in general, are
+    read as they are.
   - **An explicit `cutoff`** is now checked against the true-metric default: for example
     `get_density(H; cutoff = 1e-5)` on 2^12 sites warns that the cutoff can lose the
     boundary. It is used as given.

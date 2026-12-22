@@ -81,6 +81,21 @@ function _hermitian_part(ρ::MPO; maxdim = nothing)
     return _sum_terms(0.5 * ρ, 0.5 * swapprime(dag(ρ), 0, 1); cutoff = _sum_cutoff(D), maxdim)
 end
 
+# The real part (ψ + ψ*)/2 of a density profile, the diagonal of the Hermitian part of ρ: what
+# the SCF loops read their Hartree densities from (0.3.1). The sketched product, the default of
+# the purifications, has complex test vectors, so on a model stored in complex numbers the
+# diagonal of ρ carries imaginary parts at the level of the truncation (up to 2e-6 in a default
+# magnetic loop on 2^7 sites); read as a Hartree potential they made the mean-field H
+# non-Hermitian at that level, and the loops warned on a Hermitian model. A profile whose
+# entries are real (the zip-up and density-matrix products on a real model) is returned as it
+# is; otherwise an exact sum, truncated at the rule of the term sums.
+_has_imag(T::ITensor) = !(eltype(T) <: Real) && any(x -> !iszero(imag(x)), ITensors.array(T))
+function _real_profile(ψ::MPS; maxdim = nothing)
+    any(_has_imag, ψ) || return ψ
+    return _sum_terms(0.5 * ψ, 0.5 * dag(ψ);
+                      cutoff = _sum_cutoff(_site_space_dim(siteinds(ψ))), maxdim)
+end
+
 # The cutoffs of an SCF loop (0.3). `cutoff = nothing` (the default) is get_density's own default
 # for the purification: 1e-8 with the zip-up or lean product, the size-aware min(1e-8, 1e-4/D)
 # with a true-metric one (`_purification_cutoff`); and 1e-8, the 0.2 value, for the pairing
@@ -754,7 +769,8 @@ function scf_meanfield(H0::TBHamiltonian, hartree_builder;
                         verbose=false,
                         product=product)
         end
-        density_new = density_profile_from_dm(density_mpo, sites; mode=density_mode)
+        density_new = _real_profile(density_profile_from_dm(density_mpo, sites; mode=density_mode);
+                                    maxdim)
         err = rms_error(density_new, density_mps)
         particle_err = abs(real(tr(density_mpo)) - float(Nel))
 
@@ -923,8 +939,8 @@ function scf_magnetic_hubbard(H0::TBHamiltonian, U::Union{Number, MPO};
                         product=product)
         end
 
-        rho_up_new = density_profile_from_dm(density_up_mpo, sites)
-        rho_dn_new = density_profile_from_dm(density_dn_mpo, sites)
+        rho_up_new = _real_profile(density_profile_from_dm(density_up_mpo, sites); maxdim)
+        rho_dn_new = _real_profile(density_profile_from_dm(density_dn_mpo, sites); maxdim)
 
         err_up = rms_error(rho_up_new, rho_up)
         err_dn = rms_error(rho_dn_new, rho_dn)
@@ -1109,6 +1125,8 @@ function scf_swave_superconducting(H0::TBHamiltonian, g::Number;
                                                                mode=normal_density_mode,
                                                                maxdim=maxdim,
                                                                cutoff=readout_cutoff)
+            rho_up_new = _real_profile(rho_up_new; maxdim)
+            rho_dn_new = _real_profile(rho_dn_new; maxdim)
             err_up = rms_error(rho_up_new, rho_up)
             err_dn = rms_error(rho_dn_new, rho_dn)
         end
