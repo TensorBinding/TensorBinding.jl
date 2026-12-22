@@ -229,6 +229,7 @@ include("bugfix_tdvp_expand.jl")             # Krylov-enlarged TDVP, expand_basi
 include("bugfix_thouless_pump_endpoint.jl")  # the pump reads U(k·dt) with P(k·dt) (0.3)
 include("bugfix_valley_marker_normalisation.jl")  # the valley marker is doubled (0.3)
 include("bugfix_shift_open_range.jl")        # an open shift by q >= 2^L is zero (0.3.1)
+include("bugfix_green_krylov_sites.jl")      # get_green_krylov on non-qubit sites (0.3.1)
 
 # The lattice builders as exact carry automata (src/lattice/automata.jl).
 _binary_include("automata.jl")

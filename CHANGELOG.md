@@ -222,6 +222,13 @@ bugs without breaking the API.
   `add_hopping!(H, t; nn = 2^L)` added an on-site 2·Re t, and `kineticNNN` and the 1D
   non-Hermitian directional hops with a range of 2^L or more a shorter hop. Shifts by
   |q| < 2^L and every cyclic shift are unchanged. Test `test/bugfix_shift_open_range.jl`.
+- **`get_green_krylov` failed on a Hamiltonian with a site of dimension other than 2** (the
+  sublattice site of kagome, Lieb and dice, or a spin or Nambu factor fused there): its
+  vectorized register was `siteinds("Qubit", 2N)`, and building the start threw a "different
+  space" error, as did `get_bubble_mpo(…; GF_method = :krylov)` on such a lattice. Each site
+  of H now gives two sites of its own dimension; on qubits the register is built as before.
+  On a kagome lattice of 2 × 2 cells, G is within 1e-6 of the dense inverse. Test
+  `test/bugfix_green_krylov_sites.jl`.
 
 ### Changed results
 

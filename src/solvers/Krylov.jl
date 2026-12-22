@@ -545,6 +545,13 @@ function _residual_skipped_info(fname::AbstractString, x::MPS, A::MPO, then::Abs
 end
 
 
+# The interleaved register of the vectorized G (row r on the odd sites, column c on the
+# even ones): sites 2k − 1 and 2k have the dimension of site k of H. Qubits when every site
+# is one, as up to 0.3.0, whose `siteinds("Qubit", 2N)` failed on a site of another
+# dimension (the sublattice site of kagome, Lieb, dice; a spin or Nambu factor fused there).
+_vec_sites(sites) = all(s -> dim(s) == 2, sites) ? siteinds("Qubit", 2length(sites)) :
+                    [Index(dim(sites[(k + 1) ÷ 2]), "Site,n=$k") for k in 1:2length(sites)]
+
 # Start of the linsolve sweeps of get_green_krylov. :random (from v0.2.2): |I⟩⟩ plus
 # 0.1·(a random MPS of bond dimension 8 from `rng`), with its bond bases enlarged by an
 # 8-vector global Krylov expansion along A. :identity (up to v0.2.1): |I⟩⟩ with a
@@ -644,7 +651,7 @@ function get_green_krylov(H_mpo::MPO, sites::Vector{<:Index}, ω_phys::Real;
     D      = _site_space_dim(sites)
     cutoff = something(cutoff, _green_krylov_cutoff(D))
     N      = length(sites)
-    sites2 = siteinds("Qubit", 2N)
+    sites2 = _vec_sites(sites)
     z      = ComplexF64(ω_phys + im * η)
     rhs    = _vec_mps_from_mpo(MPO(sites, "Id"), sites2)
 
