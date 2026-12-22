@@ -211,7 +211,7 @@ bugs without breaking the API.
   large bond dimension.** Its products `H·v` were density-matrix `apply`s, whose
   environments hold (χ_v·χ_H)² numbers at every bond, all at a time, and the first one
   starts from the probe itself: for a one-bond current source on a 16×16 pair register
-  (χ_b = 162, χ_H = 113) that was 10.8 GiB, and the cold starts ran out of a 16 GB job.
+  (χ_b = 162, χ_H = 113) that was 10.8 GiB, and the cold starts ran out of 16 GB.
   Where a product would hold more than 3·2^27 numbers (about 6 GiB: its environments and
   one step), it is now a zip-up, bounded as the residual's products above and truncated to
   `seed_maxdim` in canonical form, with a message once per session; below, the seed is that

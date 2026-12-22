@@ -64,7 +64,7 @@ end
 # halve the loss per qubit of real ones (E log = −0.31 against −0.69, the same for every φ), and
 # phase vectors give a basis state (a probe, a carry, a matrix unit of an MPO) the weight 1
 # exactly, at any depth: enough for up to about s/4 basis states at a bond (s/4 phase vectors
-# of s), and with more the sketch widened in every test (the Fable review of 17 Dec 2026). A
+# of s), and with more the sketch widened in every test. A
 # real sum takes the real and imaginary parts of these columns as two
 # real test vectors (_sketch_left), so its result stays real.
 function _sketch_vectors(::Type{T}, d::Int, m::Int, seed::Integer, j::Int) where {T}

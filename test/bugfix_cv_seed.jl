@@ -6,7 +6,7 @@ using TensorBinding: get_correction_vector, exciton_hamiltonian, mpsexciton,
 # The cold-start Krylov seed of the correction vectors, b + Σₖ Hᵏb/‖Hᵏb‖, multiplied by H
 # with the density-matrix `apply`, whose environments hold (χ_v·χ_H)² numbers at every
 # bond, all at a time: from a one-bond current source on a 16×16 pair register (χ_b = 162,
-# χ_H = 113) its first product needed 10.8 GiB and ran out of a 16 GB job. Where it would
+# χ_H = 113) its first product needed 10.8 GiB and ran out of 16 GB. Where it would
 # hold more than 3·2^27 numbers (environments and one step), the products are now zip-ups
 # (_zipup_mps, bounded by _zipup_maxdim), truncated in canonical form; below, the seed is
 # that of 0.3.0, bit for bit.

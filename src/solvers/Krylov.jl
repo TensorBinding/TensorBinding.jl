@@ -175,10 +175,9 @@ const _RESIDUAL_MAX_ELEMENTS = Ref(2.0^27)
 # ‖r‖² from the inner products is known to ± FLOOR_FACTOR·eps·S (measured: up to
 # 5.8·eps·S with the rms value alone), ‖r‖ from the direct sum to
 # ± EXACT_FLOOR_FACTOR·eps·√S (measured: up to 37·eps·√S), over correction vectors at
-# η = 1e-2…1e-8, Green's functions and Dyson systems of condition number up to 1e5
-# (examples/nontracked/fixes_checks/review_022/residual_floor.jl). The rms value alone
-# is too small a scale when A is large on a few states only: with one bond of strength
-# 1e3–1e5 on a chain the rounding reached 2e4·eps·S (review_022/rereview/b3_*).
+# η = 1e-2…1e-8, Green's functions and Dyson systems of condition number up to 1e5.
+# The rms value alone is too small a scale when A is large on a few states only: with one
+# bond of strength 1e3–1e5 on a chain the rounding reached 2e4·eps·S.
 const _RESIDUAL_FLOOR_FACTOR       = 32.0
 const _RESIDUAL_EXACT_FLOOR_FACTOR = 64.0
 
@@ -311,7 +310,7 @@ end
 # on a 2^30-site chain in that order. The steps truncate at cutoff·σ²/‖A‖_F² instead, which
 # drops at most about √cutoff·σ‖x‖ of Ax per step (times up to √w, the norm of the
 # remainder), whatever the gauge and the bit order: on those chains the product then agrees
-# with the density-matrix one to 4e-9 (examples/nontracked/fixes_checks/cv_seed/). Where σ
+# with the density-matrix one to 4e-9. Where σ
 # is not positive (Ax = 0 on the probe of the estimate), cutoff/D.
 #
 # `capped` says that `maxdim` cut singular values above the step cutoff at some step: y then
@@ -490,8 +489,8 @@ end
 # of r that is not a basis state (the phase vectors see those, and so what a stalled carry hop
 # leaves, at any depth) can drop out of the bases even far above the flat part of r, and ρ
 # reads low with a small floor (|+⟩ on 100 qubits at weight 0.03 read 6e-11; real test
-# vectors, which missed basis states too, read a residual of 1.0 as 6e-9 on 80 qubits, the
-# Fable review of 17 Dec 2026). There a residual that would be certified goes to the zip-up
+# vectors, which missed basis states too, read a residual of 1.0 as 6e-9 on 80 qubits).
+# There a residual that would be certified goes to the zip-up
 # estimate instead
 # (_linsolve_residual_product, method :product), which keeps such components;
 # one above `threshold` is not certified either way and stays, possibly low. The test vectors
@@ -597,7 +596,7 @@ end
 #
 # Measured at the default settings on open chains, clean and with one impurity (V = 2),
 # at ω = 2.3, 0.5 (η = 0.1), −2.05 (η = 0.05) and 1.0 (η = 0.03), against analytic
-# elements (examples/nontracked/fixes_checks/green_krylov_sizeaware_cutoff*.jl):
+# elements:
 #   2^14–2^30 sites: chain ends, middle bond (both directions) and impurity site to 4e-6
 #     or better; ‖G(z − H) − 1‖_F ≤ 4e-2; no warning.
 #   2^34, 2^36: the same elements to 1e-4, except the impurity chain at the band edge

@@ -377,8 +377,7 @@ end
 # Lindhard bubble of half-filled chains and rings of 1024–4096 sites at ω = 0, η = 0.03,
 # V = U·1 (they fall with the size: 0.75, 0.90, 0.96, 0.98, 0.99 at 32 sites, where the
 # warning then starts at ρ ≈ 0.75–0.85). Another band structure, η or dimension shifts
-# them; only this family was measured
-# (examples/nontracked/fixes_checks/review_022/rereview/d1_wynn_estimate.*).
+# them; only this family was measured.
 const _WYNN_RHO_THRESHOLDS = (0.55, 0.70, 0.77, 0.81, 0.83)
 
 # The Wynn-accelerated Neumann series behind rpa_wynn_from_bubbles,

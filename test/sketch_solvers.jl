@@ -275,7 +275,7 @@ end
     end
 end
 
-# Deeper than the test vectors see (the Fable review of 17 Dec 2026): r = −β·b plus a flat tail
+# Deeper than the test vectors see: r = −β·b plus a flat tail
 # of rank χ(w + 1) and weight 8c (c the per-bond cutoff of the check), on 100 qubits. With real
 # test vectors a basis state b, what a stalled hop leaves, dropped out of the sketch (it read
 # 3e-11 for 0.03 and certified it); the phase vectors keep it, and a component they do not see,
