@@ -317,9 +317,10 @@ function _warn_sketch_memory(terms, n::Int, cols::Int, ::Type{T}) where {T}
                   for t in terms for j in 1:(n - 1))
     bytes = sizeof(T) * cols * numbers
     bytes > 0.5 * Sys.free_memory() &&
-        @warn "the sketched MPO product holds sketches of its left blocks of about " *
+        @warn "the sketched product holds sketches of its left blocks of about " *
               "$(round(bytes / 2^30; digits = 1)) GB here, more than half of the free " *
-              "memory; product = :zipup or :lean needs less." maxlog=1 _id=:sketch_product_memory
+              "memory; a smaller maxdim needs less (and for MPO × MPO products, as in the " *
+              "purifications, so does product = :zipup or :lean)." maxlog=1 _id=:sketch_product_memory
     return nothing
 end
 
