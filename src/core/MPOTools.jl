@@ -429,18 +429,19 @@ end
 #   :sketch         successive randomized compression (0.3.1; _sketch_product, core/Sketch.jl):
 #                   one pass at about 1.5× the bond of the result, then one SVD sweep in the
 #                   true metric; no environments, no product bond χ_A·χ_B, a cost linear in
-#                   χ_A. `seed` fixes its test vectors. Dense CPU tensors only.
+#                   χ_A. `seed` fixes its test vectors; a Ref `info` receives its flags
+#                   (`_sketch_mpo_sum`). Dense CPU tensors only.
 # The cutoff of :exact, :densitymatrix, :wide and :sketch is relative to ‖AB‖².
 # `_lean_product` (below) is the zip-up again, with less memory: the purification loops take it
 # (`product = :lean`), the KPM recursions do not (they need the true metric).
 function _mpo_product(A::MPO, B::MPO; alg::Symbol = :zipup, cutoff::Real, maxdim = nothing,
-                      seed::Integer = 0)
+                      seed::Integer = 0, info = nothing)
     mkw = maxdim === nothing ? (;) : (; maxdim)
     if alg === :zipup
         return apply(A, B; cutoff, mkw...)
     elseif alg === :sketch
         _check_sketch_host(A, B)
-        return _sketch_product(A, B; cutoff, maxdim, seed)
+        return _sketch_product(A, B; cutoff, maxdim, seed, info)
     elseif alg === :exact
         P = apply(A, B; alg = "naive", truncate = false)
     elseif alg === :densitymatrix

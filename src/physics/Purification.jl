@@ -176,6 +176,26 @@ function _warn_not_purified(name::AbstractString, tol, cutoff, maxdim, best::MPO
     return nothing
 end
 
+# The warning of a sketched run (0.3.1) whose last product was cut at `maxdim` (`capped`) on a
+# bond deeper than the sketch's test vectors see (`blind`, _sketch_blind_bond): the bond's
+# basis is then chosen from what the test vectors see, and the boundary and the carries can
+# drop out. On a gapped chain (on-site ±1) of 2^16 to 2^60 sites, McWeeny and SP2 at maxdim
+# 6–40 (60 converged runs), the 26 runs whose end entries were more than 1e-3 off (2.8e-3 to
+# 0.8, all at maxdim 6–10) had their last product capped and blind; of the other 34 (1.2e-4
+# to 4.2e-4 off) one had (4.2e-4: SP2 at maxdim 8 on 2^16 sites). Deep 2D registers at a binding bond set it too (four models at χ = 32: all
+# from 2^24 states, one of four at 2^16, none at 2^10), where maxdim limits every product.
+# `sk` is the Ref the loop passed to its products (`nothing` off the sketch). Once per
+# session and loop.
+function _warn_sketch_blind(name::AbstractString, sk, maxdim)
+    (sk !== nothing && sk[] !== nothing && sk[].capped && sk[].blind) || return nothing
+    @warn "$name purification (product = :sketch): maxdim = $maxdim cut the bond of its last " *
+          "product on a register deeper than the sketch's test vectors resolve, where the " *
+          "boundary and the carries can drop out (on a gapped chain of 2^16 to 2^60 sites the " *
+          "end entries of such runs were up to 0.8 off, against 2e-4 at a maxdim the bond " *
+          "stayed below). Raise maxdim until it no longer binds. The result is computed as before." maxlog=1 _id=Symbol(name, :_sketch_blind)
+    return nothing
+end
+
 
 # The Hermiticity check of the purifications, the KPM density, `sign_mpo` and the GPU SCF
 # loop (0.3). They assume a Hermitian H; a non-Hermitian one otherwise shows up only as a
@@ -423,12 +443,17 @@ and in SCF loops on chains of 2^16 and 2^20 sites a `particle_error` of 5e-4 to 
 3e-6 to 3e-5. This matters where the particle count is read off ρ (`sp2_purify`, the SCF
 loops' `particle_error`, `get_dos_drho`).
 At a `maxdim` just below the rank of the projector on registers deeper than about 30 qubits
-it can return boundary entries worse than the zip-up's, with no warning: on a gapped chain
+it can return boundary entries worse than the zip-up's: on a gapped chain
 (on-site ±1) of 2^32 to 2^60 sites at `maxdim` 8 and 10 its end entries were 0.08–0.8 off in
 five of sixteen runs (McWeeny and SP2), against the zip-up's 6e-2, where at `maxdim` 16 and
 40 it was the
 closest of the three (1e-4, against 6e-2 for the zip-up, and for `:densitymatrix` on 2^60
-sites). Raise `maxdim` until the bond stays below it.
+sites). Raise `maxdim` until the bond stays below it. Since 0.3.1 the loops warn (once per
+session) when the last product was cut at `maxdim` on a bond deeper than the sketch's test
+vectors see: on such chains of 2^16 to 2^60 sites at `maxdim` 6 to 40 every run whose end
+entries were more than 1e-3 off did so, and one of the 34 others (4e-4 off); deep 2D
+registers at a binding bond (from about 2^24 states at χ = 32) set it as well, where
+`maxdim` limits every product.
 `product = :densitymatrix`, with exact sums and its size-aware cutoff, kept the chain up to
 2^24 sites and held the 32 × 32 distance at 4e-2, for 10–30× the zip-up's time. Its
 environments hold up to 4χ⁴ numbers per bond in the update product, whose second factor has
@@ -501,18 +526,19 @@ function _mcweeny_iterate(ρ::MPO; maxiters::Int, maxdim::Int, cutoff::Real, tol
                           progress = nothing, after_step = nothing)
     trunc_kwargs = _trunc_kwargs(trunc, maxdim, cutoff)
     true_metric  = !_zipup_loop(product)
+    sk = product === :sketch ? Ref{Any}(nothing) : nothing   # flags of the last product
     best, best_res, best_err, best_iter, stale = ρ, Inf, Inf, 0, 0
     reason = "maxiters = $maxiters reached"
     for iter in 1:(maxiters + 1)
         if true_metric
-            ρ2  = _mpo_product(ρ, ρ; alg = product, cutoff, maxdim, seed = 2iter)
+            ρ2  = _mpo_product(ρ, ρ; alg = product, cutoff, maxdim, seed = 2iter, info = sk)
             err, res = _idempotency_distances(ρ, ρ2)
         else
             ρ2  = _mpo_sq(ρ; maxdim, cutoff, trunc, product)
             err, res = _idempotency_residuals(ρ, ρ2)
         end
         iter <= maxiters && progress !== nothing && progress(iter, err, ρ)
-        err < tol && return ρ
+        err < tol && (_warn_sketch_blind("McWeeny", sk, maxdim); return ρ)
         if res < best_res
             best, best_res, best_err, best_iter, stale = ρ, res, err, iter, 0
         else
@@ -531,7 +557,8 @@ function _mcweeny_iterate(ρ::MPO; maxiters::Int, maxdim::Int, cutoff::Real, tol
             T = eltype(ρ[1])
             ρ_inte = _dsum(T(3) * ρ, T(-2) * ρ2)
             ITensorMPS.truncate!(ρ_inte; cutoff, maxdim = 2maxdim)
-            ρ = _mpo_product(ρ, ρ_inte; alg = product, cutoff, maxdim, seed = 2iter + 1)
+            ρ = _mpo_product(ρ, ρ_inte; alg = product, cutoff, maxdim, seed = 2iter + 1,
+                             info = sk)
         else
             ρ_inte = +(3.0 * ρ , -2.0 * ρ2; cutoff)
             ρ  = _zipup_apply(ρ, ρ_inte; maxdim, cutoff, product)
@@ -539,6 +566,7 @@ function _mcweeny_iterate(ρ::MPO; maxiters::Int, maxdim::Int, cutoff::Real, tol
         end
         after_step === nothing || after_step()
     end
+    _warn_sketch_blind("McWeeny", sk, maxdim)
     _warn_not_purified("McWeeny", tol, cutoff, maxdim, best, best_err, best_iter, reason)
     return best
 end
@@ -634,10 +662,11 @@ function _sp2_iterate(ρ::MPO, Nel::Real; maxiters::Int, maxdim::Int, cutoff::Re
     trunc_kwargs = _trunc_kwargs(trunc, maxdim, cutoff)
     add_kwargs   = _trunc_kwargs(add_trunc, maxdim, cutoff)
     true_metric  = !_zipup_loop(product)
+    sk = product === :sketch ? Ref{Any}(nothing) : nothing   # flags of the last product
     best, best_err = ρ, Inf
     for iter in 1:maxiters
         if true_metric
-            ρ2  = _mpo_product(ρ, ρ; alg = product, cutoff, maxdim, seed = iter)
+            ρ2  = _mpo_product(ρ, ρ; alg = product, cutoff, maxdim, seed = iter, info = sk)
             err = first(_idempotency_distances(ρ, ρ2))
         else
             ρ2  = _mpo_sq(ρ; maxdim, cutoff, trunc, product)
@@ -650,7 +679,7 @@ function _sp2_iterate(ρ::MPO, Nel::Real; maxiters::Int, maxdim::Int, cutoff::Re
         # Spectrum outside [0, 1]: the noise floor is reached (see above), unless no
         # iterate came near a projector.
         if tr_ρ2 > real(tr(ρ))
-            best_err < 0.1 && return best
+            best_err < 0.1 && (_warn_sketch_blind("SP2", sk, maxdim); return best)
             error("SP2 purification failed: the spectrum left [0, 1] (Tr ρ² > Tr ρ) at " *
                   "iteration $iter with the smallest residual ‖ρ²−ρ‖/‖ρ‖ still $best_err. " *
                   "Check that the Hamiltonian is Hermitian and that its scale bounds the " *
@@ -671,6 +700,7 @@ function _sp2_iterate(ρ::MPO, Nel::Real; maxiters::Int, maxdim::Int, cutoff::Re
         end
         after_step === nothing || after_step()
     end
+    _warn_sketch_blind("SP2", sk, maxdim)
     return ρ
 end
 

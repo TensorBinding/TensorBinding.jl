@@ -241,6 +241,20 @@ bugs without breaking the API.
   per session and function; the result is computed as before. The `TBHamiltonian` methods
   build their start in Float64 (to 3e-7 of the Float64 run from a Float32 H), so only a
   start passed by hand reaches this. Test `test/bugfix_purification_precision.jl`.
+- **A sketched purification at a binding `maxdim` on a deep register could lose the
+  boundary with no warning** (the default product since this release). Where the last
+  product of the loop was cut at `maxdim` on a bond deeper than the sketch's test vectors
+  see (its `capped` and `blind` flags), the loops now warn, once per session and loop, that
+  the boundary and the carries can drop out and that `maxdim` should be raised; the result is
+  computed as before. On a gapped chain (on-site ±1) of 2^16 to 2^60 sites, McWeeny and SP2
+  at `maxdim` 6 to 40 (60 converged runs), the 26 runs whose end entries were more than 1e-3
+  off (2.8e-3 to 0.8, all at `maxdim` 6 to 10) warn, and one of the 34 others (4.2e-4 off;
+  the rest 1.2e-4 to 2.3e-4). On 2D lattices at χ = 32 (the honeycomb lattice with a mass, a
+  Haldane-type Chern insulator, a spinful square lattice with spin–orbit coupling, a
+  staggered square lattice) it warns from 2^24 states, where `maxdim` limits every product,
+  on one of the four at 2^16 and on none at 2^10. The flags are those of the loop's last
+  square, not of the product that made the returned iterate: a rule from these runs, not a
+  bound. Test `test/bugfix_sketch_blind_warning.jl`.
 
 ### Changed results
 
@@ -375,8 +389,9 @@ bugs without breaking the API.
       made.
   - **Deep chains at a binding `maxdim`:** at a `maxdim` just below the rank of the
     projector on registers deeper than about 30 qubits, the sketch can be worse than the
-    zip-up at the boundary, with no warning. On a gapped chain (on-site ±1) of 2^32 to 2^60
-    sites at `maxdim` 8 and 10 its end entries were 0.08–0.8 off in five of sixteen runs,
+    zip-up at the boundary (it then warns: under *Fixed*). On a gapped chain (on-site ±1)
+    of 2^32 to 2^60 sites at `maxdim` 8 and 10 its end entries were 0.08–0.8 off in five of
+    sixteen runs,
     against the zip-up's 6e-2. At `maxdim` 16 and 40 it was the closest of the three: 1e-4 at
     the ends, where the zip-up was 6e-2 off at the ends and 0.26 on the middle carry hop, as
     was `:densitymatrix` on 2^60 sites.
