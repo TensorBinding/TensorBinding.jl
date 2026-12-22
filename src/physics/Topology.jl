@@ -85,8 +85,8 @@ Compute or retrieve the ground-state projector P for `H`.
 - `product`: the MPO × MPO product of the purifications (0.3; see `mcweeny_purify`);
   `nothing` (0.3.1) is the purifications' default (`:sketch`), `:zipup` with `:kpm`, which
   takes `:zipup` only. A cached projector answers a true-metric `product` only if it was
-  purified with it; `:zipup` and `:lean` take any cached projector of the method, and
-  `nothing` one purified with a true-metric product (see `get_density`).
+  purified with it; `:zipup` and `:lean` only one of the zip-up loop, and `nothing` one
+  purified with a true-metric product (see `get_density`).
 
 The projector comes from `get_density`'s dispatcher (`_density_matrix`,
 physics/Purification.jl), with the rules above: `:kpm` here, unlike `get_density`'s,
