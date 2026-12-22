@@ -118,6 +118,26 @@ _purification_cutoff(cutoff, product::Symbol, ρ::MPO, fname::AbstractString) =
     _kpm_cutoff(cutoff, _zipup_loop(product) ? :zipup : product,
                 _site_space_dim(_mpo_ket_sites(ρ)), fname)
 
+# A 32-bit start purified on the host (0.3.1): the loop runs in the start's element type, and
+# single precision does not resolve the rows a deep register sets apart (the chain ends, the
+# carries: weights ~1/D of ρ). On a gapped chain the McWeeny result from a Float32 start was
+# off the Float64 one by 2e-4 at 2^20 sites, 4e-3 at 2^28, 7e-3 at 2^32 and 5e-2 at 2^40, and
+# no cutoff repaired it (a floor at 10·eps(Float32)² zeroed the carry hop at 2^40). The
+# TBHamiltonian methods build their start in Float64 (the identity of the guess promotes it),
+# so only a start passed by hand reaches this; GPU arrays have their own conventions.
+function _warn_single_precision(ρ::MPO, fname::AbstractString)
+    T = real(eltype(ρ[1]))
+    (T <: Union{Float16,Float32} && !_sketch_on_device(ρ[1])) || return nothing
+    D = _site_space_dim(_mpo_ket_sites(ρ))
+    D > 2.0^24 &&
+        @warn "$fname: the start is $(eltype(ρ[1])) on $(Float64(D)) states, and the loop " *
+              "runs in that precision, which does not resolve the boundary and the carries of " *
+              "a register this large (on a 2^28–2^40-site chain the result was 4e-3 to 5e-2 " *
+              "off the Float64 one, whatever the cutoff): purify a Float64 start. The result " *
+              "is computed as before." maxlog=1 _id=Symbol(fname, :_single_precision)
+    return nothing
+end
+
 # A McWeeny run stops when its residual has not gone below its smallest value for this many
 # iterations in a row: the truncation floor (see _mcweeny_iterate).
 const _MCWEENY_PATIENCE = 3
@@ -433,6 +453,7 @@ function mcweeny_purify(ρ0::MPO;
                         product::Union{Nothing,Symbol} = nothing)
     product = _purification_product(product, "mcweeny_purify", ρ0)
     cut = _purification_cutoff(cutoff, product, ρ0, "mcweeny_purify")
+    _warn_single_precision(ρ0, "mcweeny_purify")
     progress = verbose ? function (iter, err, ρ)
         iter % 15 == 0 &&
             println("McWeeny iter $iter: ‖ρ²-ρ‖/‖ρ‖ = $err, maxlinkdim = $(ITensorMPS.maxlinkdim(ρ))")
@@ -564,6 +585,7 @@ function sp2_purify(ρ0::MPO, Nel::Real;
                     product::Union{Nothing,Symbol} = nothing)
     product = _purification_product(product, "sp2_purify", ρ0)
     cut = _purification_cutoff(cutoff, product, ρ0, "sp2_purify")
+    _warn_single_precision(ρ0, "sp2_purify")
     progress = verbose ? function (iter, err, ρ)
         println("SP2 iter $iter: ‖ρ²-ρ‖/‖ρ‖ = $err, maxlinkdim = $(ITensorMPS.maxlinkdim(ρ))")
     end : nothing

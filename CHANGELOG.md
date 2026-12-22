@@ -231,6 +231,16 @@ bugs without breaking the API.
   of H now gives two sites of its own dimension; on qubits the register is built as before.
   On a kagome lattice of 2 × 2 cells, G is within 1e-6 of the dense inverse. Test
   `test/bugfix_green_krylov_sites.jl`.
+- **A single-precision start of the purifications lost the boundary of a deep register with
+  no warning.** `mcweeny_purify(ρ0)` and `sp2_purify(ρ0, Nel)` run in the element type of
+  `ρ0`, and Float32 does not resolve the rows that a deep register sets apart (the chain
+  ends, the carries: weights of about 1/D of ρ). On a gapped chain the McWeeny result from a
+  Float32 start was off the Float64 one by 2e-4 at 2^20 sites, 4e-3 at 2^28, 7e-3 at 2^32
+  and 5e-2 at 2^40, at any cutoff (a floor at 10·eps(Float32)² zeroed the carry hop at
+  2^40). A Float16 or Float32 start on the host with more than 2^24 states now warns, once
+  per session and function; the result is computed as before. The `TBHamiltonian` methods
+  build their start in Float64 (to 3e-7 of the Float64 run from a Float32 H), so only a
+  start passed by hand reaches this. Test `test/bugfix_purification_precision.jl`.
 
 ### Changed results
 
