@@ -479,6 +479,15 @@ bugs without breaking the API.
   see. It is now the norm of the direct sum, which can only read larger: a loop can run longer
   and stop elsewhere. No golden case moves. `scf_magnetic_hubbard_gpu` keeps its own residual.
   Test `test/bugfix_rms_error.jl`.
+- **`scf_meanfield` gives its `fock_builder` the Hermitian part** (ρ + ρ†)/2 of the density
+  matrix, an exact sum truncated at the rule of the term sums and capped at the loop's
+  `maxdim` (the sum has up to twice the bond of ρ). A truncated density matrix is Hermitian
+  only to its cutoff (‖ρ − ρ†‖/‖ρ‖ = 1.7e-4 for the zip-up one on an 8-site chain at `1e-8`,
+  1.4e-5 with either true-metric product); the builder was given ρ itself, the Fock term
+  −V ∘ ρ copied its defect, and the mean-field H of the next iteration was non-Hermitian at
+  2e-5 to 1e-4 with the zip-up product, with a warning. The Fock loops are now quiet with
+  every product, and the loops' Hermiticity warning no longer advises `:densitymatrix` for
+  them. No golden case moves. Test `test/bugfix_hermiticity_warning.jl`.
 
 ## [0.3.0] — 2026-12-15
 

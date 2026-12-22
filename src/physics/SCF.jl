@@ -68,6 +68,19 @@ _profile_cutoff(cutoff::Real, ψ::MPS) = min(Float64(cutoff), _sum_cutoff(_site_
 _sum_profiles(ψs::MPS...; cutoff::Real, maxdim) =
     _sum_terms(ψs...; cutoff = _profile_cutoff(cutoff, first(ψs)), maxdim)
 
+# The Hermitian part (ρ + ρ†)/2 of a density matrix, an exact sum truncated at the rule of the
+# term sums on its site space: what scf_meanfield gives its fock_builder (0.3.1). A density
+# matrix of a truncated purification is Hermitian only to its cutoff (the zip-up one to 1.7e-4
+# on an 8-site chain at 1e-8), and up to 0.3.0 the Fock term −V ∘ ρ copied the defect into the
+# mean-field H of the next iteration. The sum has up to twice the bond of ρ, its anti-Hermitian
+# directions weighing about the defect squared, far above the cutoff: `maxdim` (the loop's)
+# caps it, so the builder gets no larger bond than ρ had (an SVD truncation of a Hermitian MPO
+# stays Hermitian where the cut splits no degenerate weights).
+function _hermitian_part(ρ::MPO; maxdim = nothing)
+    D = _site_space_dim(_mpo_ket_sites(ρ))
+    return _sum_terms(0.5 * ρ, 0.5 * swapprime(dag(ρ), 0, 1); cutoff = _sum_cutoff(D), maxdim)
+end
+
 # The cutoffs of an SCF loop (0.3). `cutoff = nothing` (the default) is get_density's own default
 # for the purification: 1e-8 with the zip-up or lean product, the size-aware min(1e-8, 1e-4/D)
 # with a true-metric one (`_purification_cutoff`); and 1e-8, the 0.2 value, for the pairing
@@ -666,13 +679,12 @@ cutoff, which lost a one-site feature of the profile from 2^20 sites at `1e-8`);
 (an impurity) from about 2^14 sites, and the loop warns from 2^12; the default `:sketch` and
 `product = :densitymatrix` keep it.
 
-**With a `fock_builder`, keep a true-metric product** (the default `:sketch`, or
-`:densitymatrix`). The zip-up density matrix is not Hermitian at its cutoff
-(‖ρ − ρ†‖/‖ρ‖ = 1.7e-4 on an 8-site chain at `1e-8`; 1.4e-5 with either true-metric
-product), the Fock term −V ∘ ρ built from it is not either, and the mean-field H of the next
-iteration is non-Hermitian at 2e-5 to 1e-4 there: the loop then warns, once per session.
-With `product = :densitymatrix` they stay Hermitian to 4e-8, and the default warns no more
-than it (0.3.1; up to 0.3.0 the default was the zip-up).
+**The `fock_builder` is given the Hermitian part** (ρ + ρ†)/2 of the density matrix (0.3.1),
+so the Fock term of a Hermitian kernel V is Hermitian whatever the product. A truncated
+density matrix is Hermitian only to its cutoff (‖ρ − ρ†‖/‖ρ‖ = 1.7e-4 for the zip-up one on
+an 8-site chain at `1e-8`, 1.4e-5 with either true-metric product); up to 0.3.0 the builder
+was given ρ itself, the Fock term −V ∘ ρ copied its defect, and the mean-field H of the next
+iteration was non-Hermitian at 2e-5 to 1e-4 with the zip-up product.
 """
 function scf_meanfield(H0::TBHamiltonian, hartree_builder;
                        initial_density::Union{Nothing,MPS}=nothing,
@@ -777,7 +789,7 @@ function scf_meanfield(H0::TBHamiltonian, hartree_builder;
         density_mps = mixed_density
         hartree_mpo = hartree_builder(density_mps, sites)
         fock_builder === nothing ||
-            (fock_mpo = fock_builder(density_mpo, sites))
+            (fock_mpo = fock_builder(_hermitian_part(density_mpo; maxdim), sites))
     end
 
     return (converged=false, stopped_by_residual_increase=false,

@@ -209,9 +209,8 @@ end
 # large systems, so no warning is not a proof that H is Hermitian.
 #
 # The SCF loops purify a mean-field H they build themselves. Inside `_scf_hermiticity(f, loop)`
-# (task-local) the check warns under the loop's name, once per session and loop, with the way
-# out of the Fock case: an SCF loop does not use up the warning of the user's own
-# purifications.
+# (task-local) the check warns under the loop's name, once per session and loop: an SCF loop
+# does not use up the warning of the user's own purifications.
 const _HERMITICITY_WARN_TOL = 1e-6
 
 _scf_hermiticity(f, loop::AbstractString) = task_local_storage(f, :tb_scf_hermiticity, loop)
@@ -225,10 +224,9 @@ function _warn_nonhermitian(H::MPO, what::AbstractString)
     if loop !== nothing
         @warn "$loop: the mean-field H is not Hermitian, ‖H − H†‖/‖H‖ = " *
               "$(round(defect; sigdigits = 2)) (Frobenius norms; a Hermitian MPO gives below " *
-              "1e-7). Check how H0 was built. A Fock term (scf_meanfield with a fock_builder) " *
-              "makes it so at the zip-up product (product = :zipup or :lean, and the default on " *
-              "QN blocks and device arrays), whose density matrix is not Hermitian at its " *
-              "cutoff: pass product = :densitymatrix. The result is computed " *
+              "1e-7). Check how H0 was built, and the kernels of the Hartree and Fock " *
+              "builders (the Fock builder is given the Hermitian part of the density matrix, " *
+              "so its term is Hermitian when its kernel is). The result is computed " *
               "as before; shown once per session and loop." maxlog=1 _id=Symbol(:nonhermitian_scf_, loop)
         return defect
     end

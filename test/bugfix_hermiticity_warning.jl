@@ -69,8 +69,9 @@ using TensorBinding, ITensors, ITensorMPS, LinearAlgebra, Test
     end
 
     # The Hartree-Fock loop of examples/manybody/scf_examples.ipynb: the zip-up density
-    # matrix is not Hermitian (1.6e-4 here), the Fock term −V∘ρ copies it, and the next
-    # purification warns, with the way out; the true-metric product stays Hermitian.
+    # matrix is not Hermitian (1.6e-4 here). Up to 0.3.0 the Fock term −V∘ρ copied it and the
+    # next purification warned; since 0.3.1 the Fock builder is given (ρ + ρ†)/2 and every
+    # product stays quiet.
     @testset "SCF loop with a Fock term" begin
         Vf(i, j) = i == j ? 0.0 : 0.8 * exp(-abs(i - j) / 4.0) / sqrt((i - j)^2 + 0.7^2)
         Hf = TB.get_Hamiltonian("chain_1d", 1.0; L = 3, scale = 4.0, layout = :binary)
@@ -85,25 +86,28 @@ using TensorBinding, ITensors, ITensorMPS, LinearAlgebra, Test
                                        max_scf_iter = 2, mix = 0.65, maxdim = 120,
                                        cutoff = 1e-8, purif_maxiter = 35, purif_tol = 1e-6,
                                        product, verbose = false)
-        logs, _ = Test.collect_test_logs(() -> hf(:zipup); min_level = Base.CoreLogging.Warn)
-        msgs = [string(l.message) for l in logs if occursin("is not Hermitian", string(l.message))]
-        @test length(msgs) == 1 && occursin("pass product = :densitymatrix", only(msgs))
-        @test isempty(herm_warnings(() -> hf(:densitymatrix)))
-        @test isempty(herm_warnings(() -> hf(nothing)))             # the default (:sketch, 0.3.1)
-        # the loop warns under its own name, so in one session (one logger) a non-Hermitian H
-        # purified after it still gets its warning; before, both shared "purification"
-        @test herm_warnings(() -> (hf(:zipup); TB.get_density(nonhermitian(chain())))) ==
-              ["scf_meanfield", "purification"]
-        # a loop without a Fock term: the warning points at H0
+        for product in (:zipup, :densitymatrix, nothing)            # nothing: :sketch (0.3.1)
+            @test isempty(herm_warnings(() -> hf(product)))
+        end
+        # the Hermitian part the builder is given: (ρ + ρ†)/2, Hermitian to rounding
+        ρn = +(0.5 * MPO(Hf.sites, "Id"), 1e-3im * Hf.mpo; alg = "directsum")  # ρ − ρ† ≠ 0
+        ρh = TB._hermitian_part(ρn)
+        dn = TB._mpo_dense_matrix(ρn)
+        @test TB._mpo_dense_matrix(ρh) ≈ (dn + dn') / 2 atol = 1e-14
+        @test TB._hermiticity_defect(ρn) > 1e-4 && TB._hermiticity_defect(ρh) < 1e-7
+        # a loop with a non-Hermitian H0: the warning points at H0, under the loop's name, so
+        # in one session (one logger) a non-Hermitian H purified after it still gets its own
+        # warning; before 0.3, both shared "purification"
         Hs = TB.get_Hamiltonian("chain_1d", 1.0; L = 3, layout = :binary)
         TB.add_spin!(Hs)
-        logs, _ = Test.collect_test_logs(min_level = Base.CoreLogging.Warn) do
-            TB.scf_magnetic_hubbard(nonhermitian(Hs), 1.0; scale = 3.0, max_scf_iter = 1,
-                                    verbose = false)
-        end
+        mag() = TB.scf_magnetic_hubbard(nonhermitian(Hs), 1.0; scale = 3.0, max_scf_iter = 1,
+                                        verbose = false)
+        logs, _ = Test.collect_test_logs(mag; min_level = Base.CoreLogging.Warn)
         msgs = [string(l.message) for l in logs if occursin("is not Hermitian", string(l.message))]
         @test length(msgs) == 1 && startswith(only(msgs), "scf_magnetic_hubbard: the mean-field H") &&
               occursin("Check how H0 was built", only(msgs))
+        @test herm_warnings(() -> (mag(); TB.get_density(nonhermitian(chain())))) ==
+              ["scf_magnetic_hubbard", "purification"]
     end
 
     @testset "GPU SCF loop" begin
