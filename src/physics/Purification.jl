@@ -458,7 +458,10 @@ environments hold up to 4χ⁴ numbers per bond in the update product, whose sec
 bond 2χ (~0.3 GB per bond at χ = 48 in ComplexF64, 1 GB at χ = 64; it warns above half the
 free memory): χ ≈ 50–64 in 2D. `:exact` holds the full product (bond χ²): small systems only.
 At χ in the hundreds `:sketch` is the true-metric product that fits (`:wide` at 4·`maxdim`
-costs ~16× the zip-up); the zip-up runs there too (`:lean` where its intermediate does not
+costs ~16× the zip-up), but it holds a sketch of every left block until its backward pass,
+about 3nχ³ numbers in the update product on n sites against the zip-up's 8χ³ (0.3 GB more
+at χ = 96 on 14 sites, tens of GB at χ = 500; it warns above half the free memory); the
+zip-up runs there too (`:lean` where its intermediate does not
 fit in memory), with the stop at the residual minimum, but the boundary content of its
 projector (edges, domain walls) is not reliable. For a local Chern marker evaluate the
 columns of P (`chern_marker(…; evaluation = :columns)`, or `sequential = true`) rather than

@@ -38,7 +38,10 @@ bugs without breaking the API.
   2H̃·T_n − T_{n−1} in one randomized compression, truncated once in the true metric; the
   purifications (`mcweeny_purify`, `sp2_purify`, `get_density`, `sign_mpo`, the SCF loops, the
   markers' projector) multiply with it. It holds no environments and its cost is linear in
-  the bond dimension of the first factor. On the open 2^20-site chain and the 2^12 × 2^12
+  the bond dimension of the first factor, but it keeps a sketch of every left block until
+  its backward pass: about 3nχ³ numbers in the McWeeny update on n sites, against the
+  zip-up's 8χ³ (0.3 GB more than the zip-up at χ = 96 on 14 sites, tens of GB at χ = 500);
+  it warns when that exceeds half of the free memory. On the open 2^20-site chain and the 2^12 × 2^12
   square lattice of the true-metric test, the ends, edges and corners of `T_n` hold to 1e-6,
   as with `:densitymatrix`. On a Chern insulator (bond dimension of H 8), a single step at
   χ = 64–128 on 2^12 and 2^16 states ran 1.5–5× faster than with `:densitymatrix`, its error

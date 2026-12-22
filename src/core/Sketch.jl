@@ -305,6 +305,24 @@ function _sketch_rank_bounds(terms, dout::Vector{Int})
     return out
 end
 
+# The sketches of the left blocks are held until the backward pass: Σ_j Σ_terms χ_W,j·χ_x,j
+# numbers per test vector (the bond of the exact product at each cut), about 3nχ³ in the
+# McWeeny update (second factor at bond 2χ, s ≈ 1.5χ) against the zip-up's 8χ³ once: 0.3 GB
+# above the zip-up's peak at χ = 96 on 14 sites (measured), tens of GB at χ = 500. A warning
+# (once) when that exceeds half of the free memory, as for the density-matrix environments
+# (core/MPOTools.jl); nothing is clamped.
+function _warn_sketch_memory(terms, n::Int, cols::Int, ::Type{T}) where {T}
+    n > 1 || return nothing
+    numbers = sum(Float64(size(t[3][j], 3)) * (t[2] === nothing ? 1 : size(t[2][j], 4))
+                  for t in terms for j in 1:(n - 1))
+    bytes = sizeof(T) * cols * numbers
+    bytes > 0.5 * Sys.free_memory() &&
+        @warn "the sketched MPO product holds sketches of its left blocks of about " *
+              "$(round(bytes / 2^30; digits = 1)) GB here, more than half of the free " *
+              "memory; product = :zipup or :lean needs less." maxlog=1 _id=:sketch_product_memory
+    return nothing
+end
+
 # One pass at sketch size `sz` (`number[j]` vectors at bond j). Returns the cores y[α, (o,e), c],
 # whether a kept bond was not covered by its oversampling (`short`), the weight the
 # truncation dropped (Σ s², absolute) and whether `maxdim` bound a bond (the cutoff alone would
@@ -317,6 +335,7 @@ function _sketch_pass(terms, sz::Int, number::Vector{Int}, rank::Vector{Int}, ma
     # 1. sketches of the left blocks: sk[j + 1] for sites 1..j. A real sum carries ⌈sz/2⌉
     #    complex vectors as their real and imaginary parts (columns 2l − 1, 2l).
     nv = T <: Real ? cld(sz, 2) : sz
+    _warn_sketch_memory(terms, n, T <: Real ? 2nv : sz, T)
     sk = Vector{Vector{Array{T,3}}}(undef, n)
     sk[1] = [T <: Real ? reshape(repeat(T[1, 0], nv), 1, 1, 2nv) : ones(T, 1, 1, sz)
              for _ in 1:nt]
