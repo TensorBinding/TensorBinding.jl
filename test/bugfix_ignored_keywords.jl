@@ -1,6 +1,6 @@
 # Keywords that were dropped without a word warn (0.3.1); the results are unchanged.
 #   - get_Hamiltonian on the multi-atom lattices: `cutoff` (their build tolerance is `tol`)
-#     and a boundary other than open (they are built open);
+#     and a boundary other than open (they are built open; `:obc` and `:OBC` are open);
 #   - get_scf(…, :pwave) in the binary order: `distance` (the driver keeps distance = 1).
 module IgnoredKeywordsTests
 
@@ -27,6 +27,9 @@ dense(H) = TB._mpo_dense_matrix(H.mpo)
         n, _ = warnings_with(() -> get_Hamiltonian("lieb", 1.0; L = 4, layout, boundary = :open,
                                                    tol = 1e-10), "is ignored")
         @test n == 0
+        n, _ = warnings_with(() -> get_Hamiltonian("lieb", 1.0; L = 4, layout, bc = :OBC),
+                             "is ignored")
+        @test n == 0                                             # :OBC is open, as in the builders
     end
 end
 

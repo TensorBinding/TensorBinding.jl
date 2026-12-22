@@ -229,7 +229,7 @@ function _warn_sublattice_kwargs(name::AbstractString, kwargs)
               "tolerance of the multi-atom lattices is `tol` (`cutoff` is the name in the " *
               "direct builders)." maxlog=1 _id=Symbol(:sublattice_cutoff_, name)
     b = something(get(kwargs, :bc, nothing), get(kwargs, :boundary, nothing), :open)  # bc first
-    Symbol(b) in (:open, :obc) ||
+    Symbol(b) in (:open, :obc, :OBC) ||
         @warn "get_Hamiltonian(\"$name\"): boundary = $(repr(b)) is ignored: the multi-atom " *
               "lattices are built with open boundaries." maxlog=1 _id=Symbol(:sublattice_boundary_, name)
     return nothing
