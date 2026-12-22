@@ -22,6 +22,18 @@ CurrentModule = TensorBinding
   kernel for `Ncheb − 1` moments, whose weight on the last moment is zero, so its
   resolution is that of `Ncheb − 1` moments. The non-Hermitian KPM and the low-rank
   `cheb2d` bubbles use the kernel for all `N` moments.
+- **Non-Hermitian KPM.** `nh_spectrum_grid` and the `get_nh_dos_*_gpu` functions return
+  `(s²/π)·ρ(z)`, not ρ(z): `s` is the NH scale (`scale`) and ρ the eigenvalue density per
+  unit area of the complex plane, smoothed over a radius of about `3.2·s/N_c` with
+  `N_c = 2n` Chebyshev terms. A map therefore integrates to about `N·s²/π` for `N` states;
+  `ρ = (π/s²)·output` holds at one explicit `scale` for the whole grid (`nh_kpm_scale`
+  depends on the points it is given and on a DMRG bound, so a grid computed in several
+  calls without `scale` mixes normalisations). The output is not positive: an isolated
+  eigenvalue has a negative ring of about −5 % of its peak and a tail ∝ −r⁻⁴. For a
+  non-normal H (non-reciprocal hopping, the skin effect) the weight follows the
+  pseudospectrum at that resolution. The term of Chebyshev order `m` takes the Jackson
+  weight `g_{m−1}`, one order below the textbook `g_m`, which raises peaks by about
+  `1 + 4/N_c`. Quote maps relative to their maximum, or convert at a fixed `scale`.
 - **Momenta.** A momentum label `k` (`get_bands`, `get_bands_gpu`, `conjugate_by_qft`,
   `get_spect_k`, the χ(q) readouts of the RPA drivers, the exciton bands) is the Bloch
   wave `e^{+2πi k·r}` of crystal momentum `+k`. In 2D the label is `(ky << Lx) | kx`

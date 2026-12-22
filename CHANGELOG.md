@@ -263,6 +263,14 @@ bugs without breaking the API.
   (its bonds are nearest neighbours). Each now warns once per session, naming the keyword or
   function to use (`tol`, or `scf_pwave_equalspin(H0, U; distance)`); the results are
   unchanged. Test `test/bugfix_ignored_keywords.jl`.
+- **Documentation.** The non-Hermitian KPM outputs are (s²/π)·ρ(z), s the scale, smoothed
+  over about 3.2·s/N_c, integrating to N·s²/π (one site's density with `mode = :mps`: s²/π)
+  and not positive: a Conventions bullet of the Solvers page and the docstrings of
+  `nh_spectrum_grid`, `nh_reconstruct_spectral_mps` (whose formula now matches the code, with
+  the Jackson weight one order below the textbook one) and the four GPU twins say so. The
+  `honeycomb_nnn_hamiltonian` docstring notes that a complex `t2` is not C₃-symmetric (its
+  bonds along (1, 0) carry the opposite phase of their C₃ partners; the `"chernhex"` preset
+  builds Haldane-type phases).
 
 ### Changed results
 

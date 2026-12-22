@@ -260,8 +260,12 @@ triangular Bravais directions.  The sublattice operator is the 2×2 identity
 - diagonal (shift ±(1−Nx)):        A(n) ↔ A(n±(1−Nx)), same for B
 
 `t` and `t2` may be complex; `conj(t)` and `conj(t2)` are used for the backward hops
-so that the Hamiltonian is Hermitian.  For Haldane-type NNN (sublattice-dependent phases)
-construct the NN and NNN terms manually.
+so that the Hamiltonian is Hermitian.  A complex `t2` is not C₃-symmetric: of the three
+forward directions (1, 0), (0, 1) and (1, −1) (at 0°, 60° and −60°), the last two are C₃
+partners of (−1, 0), the reverse of the first, so the bonds along (1, 0) carry the opposite
+phase.
+A real `t2` is symmetric. For Haldane-type NNN (sublattice-dependent phases) construct the
+NN and NNN terms manually, or use the `"chernhex"` preset.
 """
 function honeycomb_nnn_hamiltonian(Lx::Integer, Ly::Integer,
                                    t::Number = 1.0, t2::Number = 0.0;

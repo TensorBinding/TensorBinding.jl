@@ -314,14 +314,17 @@ end
     nh_reconstruct_spectral_mps(partials, n, block_s; maxdim=100,
                                 row=2, col=1) -> (A_mps, dos)
 
-Apply the old Jackson reconstruction to the even partial terms:
+Apply the Jackson reconstruction to the even partial terms:
 
 ```text
-A = 2/(pi^2 (2n+1)) * sum_l (-1)^(l/2-1) g_l diag(P_l)
+A = 2/(pi^2 (N+1)) * (D_1 + sum_l (-1)^(l/2-1) w_(l-1) D_l),   N = 2n
 ```
 
-where `l = 2, 4, ..., 2n` in one-based Julia indexing of the partial list.
-Returns the diagonal spectral MPS and its summed value.
+where `D_l` is the diagonal of the `l`-th partial and `w = _kpm_kernel(N + 1, :jackson)[1:N]`
+the unnormalised Jackson weights, `l = 2, 4, ..., 2n` in one-based Julia indexing of both
+(`w_(l-1)` is `g_(l-2)` in zero-based kernel indexing: one order below the textbook weight of
+that term). Returns the diagonal spectral MPS and its summed value, `(s²/π)` times the
+density, not the density (see `nh_spectrum_grid`).
 """
 function nh_reconstruct_spectral_mps(partials::AbstractVector{<:MPO}, n::Int,
                                      block_s::Index;
@@ -822,6 +825,14 @@ Evaluate the NH KPM spectral weight on a rectangular complex energy grid.
 prints `Ncheb = 2n`). Set `verbose=true` to print one progress line per Re(z) column.
 If `scale` is omitted or zero, a single conservative scale is estimated from
 `nh_kpm_scale` and reused over the whole grid.
+
+**Normalisation.** `Z` is `(s²/π)·ρ(z)`, not the eigenvalue density ρ(z) per unit area:
+`s` is the NH scale, and ρ is smoothed over a radius of about `3.2·s/(2n)`, so a map
+integrates to about `N·s²/π` for `N` states (`:mps`: the density of one site, about `s²/π`).
+It is not positive (an isolated eigenvalue has
+a negative ring of about −5 % of its peak). Quote maps relative to their maximum, or take
+ρ = (π/s²)·`Z` at one explicit `scale` for the whole grid (see the Conventions of the
+Solvers page).
 """
 function nh_spectrum_grid(H::TBHamiltonian, xlims, nx::Int, ylims, ny::Int, n::Int;
                           scale::Union{Nothing,Real} = nothing,
