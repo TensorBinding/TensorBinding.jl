@@ -59,8 +59,8 @@ _cv_x_to_host(r) = merge(r, (; x = _to_cpu_mps(r.x)))
 
 """
     get_correction_vector_gpu(H, b::MPS, ω; <get_correction_vector keywords>)
-        -> (; G, x, residual, residual_floor, residual_method, converged, maxlinkdim,
-              sweeps, rounds)
+        -> (; G, x, residual, residual_floor, converged, maxlinkdim, sweeps, rounds,
+              residual_method)
 
 `get_correction_vector` on a GPU: the same arguments, keywords and result, with `x` on
 the CPU (ComplexF64). `H` (a `TBHamiltonian` or an MPO), `b` and `x0` are uploaded in

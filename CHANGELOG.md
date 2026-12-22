@@ -202,7 +202,8 @@ bugs without breaking the API.
   Where not even a product of bond dimension 1 fits, `residual = NaN` and no round runs.
   Either way `converged = false` and the call warns, at every call (on an `eta_path`, at
   its last point). The result gains `residual_method` (`:inner`, `:exact`, `:product` or
-  `:skipped`). The GPU twins run the same code. Test `test/bugfix_cv_stall.jl`.
+  `:skipped`), as its last field. The GPU twins run the same code. Test
+  `test/bugfix_cv_stall.jl`.
 - **The cold-start Krylov seed of `get_correction_vector` ran out of memory for a probe of
   large bond dimension.** Its products `H·v` were density-matrix `apply`s, whose
   environments hold (χ_v·χ_H)² numbers at every bond, all at a time, and the first one

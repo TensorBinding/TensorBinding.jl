@@ -244,9 +244,10 @@ function _cv_point(Hm::MPO, b::MPS, x::MPS, z::Complex; nsweeps::Int, gtol::Real
               "$(round(info.estimate; sigdigits = 3)) (rtol = $rtol); residual = Inf, " *
               "converged = false."
     end
+    # residual_method (0.3.1) comes last, so that a result read by position keeps the order of 0.3
     return (; G = inner(b, x), x, residual = res, residual_floor = info.floor,
-              residual_method = info.method, converged = res <= rtol,
-              maxlinkdim = maxlinkdim(x), sweeps = n, rounds = k)
+              converged = res <= rtol, maxlinkdim = maxlinkdim(x), sweeps = n, rounds = k,
+              residual_method = info.method)
 end
 
 function _cv_check_solver(Hm::MPO, solver::Symbol, fname::String)
@@ -266,8 +267,8 @@ end
                           solver=:gmres, maxdim=400, cutoff=1e-12, nsweeps=12,
                           gtol=1e-6, rtol=0.02, rounds=3, seed_krylov=40,
                           seed_maxdim=64, tol=1e-10, krylovdim=30, maxiter=30, product=:auto)
-        -> (; G, x, residual, residual_floor, residual_method, converged, maxlinkdim,
-              sweeps, rounds)
+        -> (; G, x, residual, residual_floor, converged, maxlinkdim, sweeps, rounds,
+              residual_method)
 
 The correction vector `x = (ω + iη − H)⁻¹|b⟩` of the probe `|b⟩` and
 `G = ⟨b|x⟩ = ⟨b|(ω + iη − H)⁻¹|b⟩`, the resolvent projected on the probe, with η =
