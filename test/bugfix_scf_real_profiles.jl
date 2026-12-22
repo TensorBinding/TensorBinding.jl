@@ -6,7 +6,7 @@
 # iteration that H was not Hermitian.
 
 using Test, Logging
-using TensorBinding, ITensors, ITensorMPS, LinearAlgebra
+using TensorBinding, ITensors, ITensorMPS, LinearAlgebra, Random
 
 const _TBR = TensorBinding
 
@@ -15,6 +15,7 @@ _rp_herm(M::MPO) = (A = _TBR._mpo_dense_matrix(M); norm(A - A') / norm(A))
 _rp_hermwarn(logs) = count(l -> l.level >= Logging.Warn && occursin("not Hermitian", string(l.message)), logs)
 
 @testset "SCF loops: the Hartree densities are real" begin
+    Random.seed!(20261222)
     @testset "_real_profile" begin
         s = siteinds("Qubit", 4)
         ψr = random_mps(s; linkdims = 3)
@@ -23,6 +24,9 @@ _rp_hermwarn(logs) = count(l -> l.level >= Logging.Warn && occursin("not Hermiti
         ψre = _TBR._real_profile(ψc)
         @test maximum(abs ∘ imag, _rp_dense(ψre)) < 1e-14
         @test norm(_rp_dense(ψre) - real.(_rp_dense(ψc))) < 1e-13 * norm(_rp_dense(ψc))
+        sq = siteinds("Electron", 3; conserve_qns = true)        # conj keeps the QN arrows
+        ψq = random_mps(ComplexF64, sq, ["Up", "Dn", "Emp"]; linkdims = 2)
+        @test flux(_TBR._real_profile(ψq)) == flux(ψq)
     end
 
     @testset "magnetic loop at the default product" begin
@@ -35,6 +39,12 @@ _rp_hermwarn(logs) = count(l -> l.level >= Logging.Warn && occursin("not Hermiti
         @test maximum(abs ∘ imag, _rp_dense(r.rho_up)) < 1e-12
         @test _rp_herm(r.H_up.mpo) < 1e-12
         @test _rp_herm(r.H_dn.mpo) < 1e-12
+        # the values, against the density-matrix loop: 1.3e-4 apart after four iterations
+        rm = with_logger(NullLogger()) do
+            get_scf(Hs, 2.0, :magnetic; maxiters = 4, verbose = false, product = :densitymatrix)
+        end
+        @test maximum(abs, _rp_dense(r.rho_up) - _rp_dense(rm.rho_up)) < 1e-3
+        @test maximum(abs, _rp_dense(r.rho_dn) - _rp_dense(rm.rho_dn)) < 1e-3
     end
 
     @testset "s-wave loop with Hartree at the default product" begin

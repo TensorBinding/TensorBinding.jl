@@ -86,13 +86,17 @@ end
 # the purifications, has complex test vectors, so on a model stored in complex numbers the
 # diagonal of ρ carries imaginary parts at the level of the truncation (up to 2e-6 in a default
 # magnetic loop on 2^7 sites); read as a Hartree potential they made the mean-field H
-# non-Hermitian at that level, and the loops warned on a Hermitian model. A profile whose
-# entries are real (the zip-up and density-matrix products on a real model) is returned as it
-# is; otherwise an exact sum, truncated at the rule of the term sums.
+# non-Hermitian at that level, and the loops warned on a Hermitian model. The reading holds
+# under every product: a zip-up ρ, Hermitian only to its cutoff, also leaves imaginary parts on
+# its diagonal on a complex-valued model. A profile whose entries are real (the zip-up and
+# density-matrix products on a real model) is returned as it is; otherwise an exact sum,
+# truncated at the rule of the term sums. The conjugate is taken tensor by tensor (`conj`, not
+# `dag`), so the arrows of QN blocks stay as they are.
 _has_imag(T::ITensor) = !(eltype(T) <: Real) && any(x -> !iszero(imag(x)), ITensors.array(T))
 function _real_profile(ψ::MPS; maxdim = nothing)
     any(_has_imag, ψ) || return ψ
-    return _sum_terms(0.5 * ψ, 0.5 * dag(ψ);
+    ψc = MPS([conj(T) for T in ψ])
+    return _sum_terms(0.5 * ψ, 0.5 * ψc;
                       cutoff = _sum_cutoff(_site_space_dim(siteinds(ψ))), maxdim)
 end
 

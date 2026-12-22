@@ -432,8 +432,10 @@ bugs without breaking the API.
     Hartree densities from the real part of that diagonal, so their mean-field H stays
     Hermitian to rounding (read as they were, these parts made it non-Hermitian at 1e-6 and
     the magnetic and s-wave loops warned on every iteration; test
-    `test/bugfix_scf_real_profiles.jl`). The BdG pairing amplitudes, complex in general, are
-    read as they are.
+    `test/bugfix_scf_real_profiles.jl`). They do so under every product: a zip-up ρ, Hermitian
+    only to its cutoff, leaves such parts on a complex-valued model too, and there the loops
+    move from 0.3 at that level (not measured; on a real model nothing changes). The BdG
+    pairing amplitudes, complex in general, are read as they are.
   - **An explicit `cutoff`** is now checked against the true-metric default: for example
     `get_density(H; cutoff = 1e-5)` on 2^12 sites warns that the cutoff can lose the
     boundary. It is used as given.
@@ -441,8 +443,10 @@ bugs without breaking the API.
     on a device. The GPU twins keep their products, the RPA bubbles purify with the zip-up
     (and reuse any projector cached at their key, so after a default `get_density` its
     sketched one), and the `:kpm` density is unchanged.
-    `product = :zipup` gives the results of 0.3. To keep that true after a default call, a
-    `:zipup` or `:lean` request no longer reuses a projector of another product (under
+    `product = :zipup` gives the results of 0.3, except in the SCF loops on a complex-valued
+    model, which the reading of the densities above and the Hermitian part of ρ (an entry
+    below) move at the level of ρ's Hermiticity defect. To keep that true after a default
+    call, a `:zipup` or `:lean` request no longer reuses a projector of another product (under
     *Changed*).
   - **Golden data:** 40 cases move, the same set in both layouts (`scftopo`), and are
     regenerated:
