@@ -228,6 +228,7 @@ include("bugfix_layout_dense_warn_order.jl")   # the layout readers print no ITe
 include("bugfix_tdvp_expand.jl")             # Krylov-enlarged TDVP, expand_basis (0.3)
 include("bugfix_thouless_pump_endpoint.jl")  # the pump reads U(k·dt) with P(k·dt) (0.3)
 include("bugfix_valley_marker_normalisation.jl")  # the valley marker is doubled (0.3)
+include("bugfix_shift_open_range.jl")        # an open shift by q >= 2^L is zero (0.3.1)
 
 # The lattice builders as exact carry automata (src/lattice/automata.jl).
 _binary_include("automata.jl")

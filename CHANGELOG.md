@@ -213,6 +213,15 @@ bugs without breaking the API.
   seed has an overlap of 1 − 4e-12 with the density-matrix one and is built 4.8 times
   faster. The seed also starts `refine_bound_state` and the LDOS scans, and the GPU twins
   run the same code. Test `test/bugfix_cv_seed.jl`.
+- **An open shift past the register was not zero.** `build_shift_mpo` keeps the low L bits
+  of q in its carry chain: right on a torus (the shift by q mod 2^L), but an open shift by
+  |q| ≥ 2^L leaves the register from every state, and `shift_mpo(sites, q; cyclic = false)`,
+  `build_shift_mpo(sites, q, false)` and `shift_pair_mpos` returned the open shift by
+  |q| mod 2^L instead (by 2^L: the identity; ‖K − exact‖ = 2.83 at q = ±8 on 3 qubits). They
+  now return the zero operator there, and the hops built on them vanish: an open
+  `add_hopping!(H, t; nn = 2^L)` added an on-site 2·Re t, and `kineticNNN` and the 1D
+  non-Hermitian directional hops with a range of 2^L or more a shorter hop. Shifts by
+  |q| < 2^L and every cyclic shift are unchanged. Test `test/bugfix_shift_open_range.jl`.
 
 ### Changed results
 

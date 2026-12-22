@@ -80,15 +80,19 @@ end
     build_shift_mpo(sites, q; cyclic=false) -> MPO
 
 Binary adder `|n⟩ → |n + q⟩` on the `L = length(sites)` qubits (site 1 the most
-significant bit), a bond-dimension-2 carry MPO, for `0 ≤ q < 2^L`: modulo `2^L` with
-`cyclic = true`, otherwise the states with `n + q ≥ 2^L` are mapped to zero. The keyword
-form defaults to the open shift; the positional `cyclic` has no default (its former
-default `true` was never reached: a two-argument call dispatches to the keyword method).
-Negative shifts: `shift_mpo`.
+significant bit), a bond-dimension-2 carry MPO, for `q ≥ 0`: modulo `2^L` with
+`cyclic = true`, otherwise the states with `n + q ≥ 2^L` are mapped to zero, so an open
+shift by `q ≥ 2^L` is the zero operator (up to 0.3.0 it was the shift by `q mod 2^L`).
+The keyword form defaults to the open shift; the positional `cyclic` has no default (its
+former default `true` was never reached: a two-argument call dispatches to the keyword
+method). Negative shifts: `shift_mpo`.
 """
 function build_shift_mpo(sites, q, cyclic)
     _require_label_sites(sites, "shift_mpo")
     N      = length(sites)
+    # The carry below keeps the low N bits of q: right on a torus (q mod 2^N), but an open
+    # shift by 2^N or more leaves the register from every state.
+    !cyclic && q > 0 && ndigits(q; base = 2) > N && return 0.0 * MPO(collect(sites), "Id")
     q_bits = [(q >> (N - i)) & 1 for i in 1:N]
     links  = [Index(2, "Link,l$n") for n in 0:N+1]
     mpo    = MPO(sites)
