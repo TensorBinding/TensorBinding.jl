@@ -18,6 +18,7 @@
 # Rerun with --only from src/ tree 3782a4b7b46d: topology/pump/get_thouless_pump, topology/pump/thouless_pump; every other entry kept as stored.
 # Rerun with --only from src/ tree fa3a31a321dc: topology/valley/C_K, topology/valley/C_K_prime_nosign_flat; every other entry kept as stored.
 # Rerun with --only from src/ tree c5874586ba63: purification/dos_drho, purification/get_density/mcweeny, purification/get_density/sp2, purification/mcweeny_mpo_defaults, purification/mcweeny_tb, purification/sign_mpo, purification/sp2_mpo_Nel3_defaults, purification/sp2_tb, scf/get_scf/cdw_local_mcweeny_complement, scf/get_scf/magnetic_spinless_mcweeny, scf/get_scf/pwave, scf/get_scf/pwave_eta_initial_dn, scf/get_scf/swave_hole_complement_mu_seed, scf/get_scf/swave_hubbard, scf/pwave_profiles, scf/scf_meanfield/fock_builder, scf/scf_pwave_equalspin/converges_first_iteration, scf/scf_swave_hubbard/direct, scf/scf_swave_superconducting/converges_first_iteration, scf/scf_swave_superconducting/pairing_only_sp2, scf/swave_profiles, topology/_get_projector/mcweeny, topology/_get_projector/sp2_Nel, topology/get_C/hofstadter_auto_geometry_staggered, topology/get_C/hofstadter_mcweeny, topology/get_C/hofstadter_mcweeny_sequential_Lambda, topology/get_C/hofstadter_sp2_flat, topology/get_C_op_MPO_from_P/pk_mpo, topology/get_C_op_MPO_from_P/plain_flat, topology/get_C_op_MPO_from_P/plain_quenched, topology/get_C_op_MPO_from_P/plain_sequential_l1, topology/get_W/mcweeny_explicit_xfunc, topology/get_W/mcweeny_l_Lambda, topology/get_W/sp2_default_Nel, topology/get_W/sp2_half_filling, topology/get_W/trivial_mcweeny_flat, topology/pump/get_thouless_pump, topology/pump/thouless_pump, topology/valley/C_K, topology/valley/C_K_prime_nosign_flat; every other entry kept as stored.
+# Rerun with --only from src/ tree 14a56a32c0b8: topology/get_C_op_MPO_from_P/plain_sequential_l1; every other entry kept as stored.
 #
 # Each entry is (name, throws, expected): `name` selects a case of
 # ScftopoGolden.CASES (test/golden_scftopo.jl); `throws` is the name of the
@@ -25,7 +26,7 @@
 # is the case's value, or for a throwing case the first 60 characters of
 # its message (`message_prefix`, `nothing` when the exception has no message).
 #
-# 195 cases, 27 of them pinned as throwing.
+# 195 cases, 28 of them pinned as throwing.
 
 SCFTOPO_GOLDEN_CASES = Any[]
 
@@ -416,8 +417,8 @@ push!(SCFTOPO_GOLDEN_CASES, (name = "topology/get_C_op_MPO_from_P/plain_quenched
 push!(SCFTOPO_GOLDEN_CASES, (name = "topology/get_C_op_MPO_from_P/plain_flat", throws = nothing,
     expected = ComplexF64[-3.412936112567052e-5 + 0.0im, 2.1286498107560667e-5 + 0.0im, 2.2893313848893996e-5 + 0.0im, -2.8473655418530497e-5 + 0.0im, 1.668064612161525e-5 + 0.0im, -3.094398254664126e-5 + 0.0im, -9.474680756949902e-6 + 0.0im, 1.8870275391580526e-5 + 0.0im, 1.663075938028419e-5 + 0.0im, -3.094049837314686e-5 + 0.0im, -9.459648083933545e-6 + 0.0im, 1.883544827767029e-5 + 0.0im, -3.404548556637974e-5 + 0.0im, 2.1330879704639335e-5 + 0.0im, 2.2942488256229845e-5 + 0.0im, -2.8381390729288044e-5 + 0.0im]))
 
-push!(SCFTOPO_GOLDEN_CASES, (name = "topology/get_C_op_MPO_from_P/plain_sequential_l1", throws = nothing,
-    expected = ComplexF64[-Inf + 0.0im, Inf + 0.0im, Inf + 0.0im, -Inf + 0.0im, Inf + 0.0im, -Inf + 0.0im, -Inf + 0.0im, Inf + 0.0im, Inf + 0.0im, -Inf + 0.0im, -Inf + 0.0im, Inf + 0.0im, -Inf + 0.0im, Inf + 0.0im, Inf + 0.0im, -Inf + 0.0im]))
+push!(SCFTOPO_GOLDEN_CASES, (name = "topology/get_C_op_MPO_from_P/plain_sequential_l1", throws = "ArgumentError",
+    expected = (message_prefix = "Chern marker: the unit cells 0, 1 and 2^l = 2 give a cell ar",)))
 
 push!(SCFTOPO_GOLDEN_CASES, (name = "topology/get_C_op_MPO_from_P/pk_mpo", throws = nothing,
     expected = (quenched = ComplexF64[-3.1947275683084574e-5 + 0.0im, 3.461856093613136e-5 + 0.0im, 3.461856093806886e-5 + 0.0im, -3.1947275688421505e-5 + 0.0im, -5.027254935736014e-6 + 0.0im, -1.0218487228225306e-5 + 0.0im, -1.0218487218241618e-5 + 0.0im, -5.027254935012014e-6 + 0.0im, -5.027254935155355e-6 + 0.0im, -1.0218487230535878e-5 + 0.0im, -1.0218487222491496e-5 + 0.0im, -5.027254945386055e-6 + 0.0im, -3.194727570208035e-5 + 0.0im, 3.4618560929403186e-5 + 0.0im, 3.461856093506306e-5 + 0.0im, -3.194727570198119e-5 + 0.0im], flat = ComplexF64[-3.174639994282455e-5 + 0.0im, 2.525093380592071e-5 + 0.0im, 2.0361974566761266e-5 + 0.0im, -3.2361628232009665e-5 + 0.0im, -7.785592808312591e-6 + 0.0im, -2.1747847025951894e-5 + 0.0im, -5.857059380026675e-6 + 0.0im, 6.838332621897369e-7 + 0.0im, -8.910485581839489e-6 + 0.0im, -2.1369981785764047e-5 + 0.0im, -5.471423582301127e-6 + 0.0im, -4.3027722627236864e-7 + 0.0im, -3.0017704456330313e-5 + 0.0im, 2.5995754557486817e-5 + 0.0im, 2.1110040236433508e-5 + 0.0im, -3.062670245119678e-5 + 0.0im], sequential = ComplexF64[-2.570359926322188e-5 + 0.0im, 2.087665806393859e-5 + 0.0im, 2.087665806782119e-5 + 0.0im, -2.5703599277160805e-5 + 0.0im, 1.2813963531001079e-5 + 0.0im, -1.1560376538951966e-5 + 0.0im, -1.1560376538805106e-5 + 0.0im, 1.281396352969126e-5 + 0.0im, 1.2813963539596745e-5 + 0.0im, -1.1560376545167735e-5 + 0.0im, -1.1560376539597748e-5 + 0.0im, 1.2813963523677915e-5 + 0.0im, -2.570359926268249e-5 + 0.0im, 2.0876658063262443e-5 + 0.0im, 2.087665805999209e-5 + 0.0im, -2.57035992776348e-5 + 0.0im])))

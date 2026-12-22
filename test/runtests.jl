@@ -234,6 +234,7 @@ include("bugfix_haydock_cutoff.jl")          # the size-aware zip-up cutoff of h
 include("bugfix_purification_precision.jl")  # a single-precision start warns (0.3.1)
 include("bugfix_sketch_blind_warning.jl")    # a sketched purification cut on a deep register warns (0.3.1)
 include("bugfix_ignored_keywords.jl")        # ignored keywords warn (0.3.1)
+include("bugfix_marker_cell_area.jl")        # a zero cell area is an error (0.3.1)
 include("bugfix_rms_error.jl")               # rms_error from the exact difference (0.3.1)
 
 # The lattice builders as exact carry automata (src/lattice/automata.jl).

@@ -671,6 +671,12 @@ function _chern_marker(P, L, sites, xfunc, yfunc;
     a2x = xfunc_pos(L_chain, L_chain) - xfunc_pos(0, L_chain)
     a2y = yfunc_pos(L_chain, L_chain) - yfunc_pos(0, L_chain)
     A_cell = abs(a1x * a2y - a1y * a2x)
+    # Cells 0, 1 and 2^l on one line (an l that is not the row length of xfunc/yfunc, e.g.
+    # l = 1 on a 4 × 4 lattice): every local marker was ±Inf or NaN up to 0.3.0.
+    (isfinite(A_cell) && A_cell > 0) || throw(ArgumentError(
+        "Chern marker: the unit cells 0, 1 and 2^l = $L_chain give a cell area of $A_cell " *
+        "(|a₁ × a₂| with a₁ = ($a1x, $a1y), a₂ = ($a2x, $a2y)): check that 2^l is the row " *
+        "length of xfunc and yfunc (l = $l_bits)"))
 
     # Q = I − P (-1.0 * P is -P: the same values on the CPU, while on a 32-bit GPU MPO
     # the Float64 factor promotes that site, as chern_marker_gpu always did).

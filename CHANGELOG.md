@@ -488,6 +488,13 @@ bugs without breaking the API.
   2e-5 to 1e-4 with the zip-up product, with a warning. The Fock loops are now quiet with
   every product, and the loops' Hermiticity warning no longer advises `:densitymatrix` for
   them. No golden case moves. Test `test/bugfix_hermiticity_warning.jl`.
+- **A Chern marker whose cell area is zero is an `ArgumentError`.** The marker divides by
+  the area |a₁ × a₂| of the unit cell, with a₂ read at cell 2^l; when 2^l is not the row
+  length of `xfunc` and `yfunc` (`l = 0`, or `l = 1` on a 4 × 4 lattice: a₂ = (2, 0) ∥ a₁)
+  the area was 0 and every local marker ±Inf or NaN, with no error. The error names the
+  cells and the vectors. The golden case `plain_sequential_l1` (both layouts), which pinned
+  that degenerate call, now pins the error and is regenerated. Test
+  `test/bugfix_marker_cell_area.jl`.
 
 ## [0.3.0] — 2026-12-15
 
