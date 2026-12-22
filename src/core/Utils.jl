@@ -1206,14 +1206,18 @@ end
 """
     rms_error(a, b) -> Float64
 
-RMS distance between two MPS objects over all computational-basis states.
+RMS distance between two MPS objects over all computational-basis states, from their exact
+difference.
 """
 function rms_error(a::MPS, b::MPS)
-    diff = a - b
-    n = prod(dim(s) for s in siteinds(a))
-    # ⟨diff|diff⟩ with matching site indices (inner(diff', diff), up to v0.1.1, went
-    # through ITensors' deprecated index matching: the same contraction, with a warning)
-    return sqrt(abs(real(inner(diff, diff))) / n)
+    # The exact difference (a direct sum), orthogonalised, so that its norm is read off one
+    # tensor. Up to 0.3.0 it was `a - b`, ITensorMPS's density-matrix sum, which truncates
+    # against the norms of a and b: a difference far below the profiles was partly or wholly
+    # dropped (a 1e-6 bump on 4 of 128 sites over 0.5, rms 1.8e-7, read 4.4e-8), so the SCF
+    # loops, which stop on it, could stop on a residual they did not see.
+    diff = orthogonalize!(_dsum(a, -1.0 * b), 1)
+    n = prod(Float64(dim(s)) for s in siteinds(a))    # no Int overflow from 63 qubits
+    return norm(diff) / sqrt(n)
 end
 
 """

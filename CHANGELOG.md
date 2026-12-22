@@ -472,6 +472,13 @@ bugs without breaking the API.
   register at η = 1e-3, seeds equal to 1 − 3e-14 in overlap ended with `G` 5e-5 apart, both
   with a residual below `rtol` (8e-5 and 6e-4). Below the bound nothing changes; no golden
   case moves.
+- **`rms_error`, which the SCF loops stop on, reads the exact difference.** It took the norm
+  of `a - b`, ITensorMPS's density-matrix sum, which truncates against the norms of `a` and
+  `b`: a difference far below the profiles was partly or wholly dropped (a 1e-6 bump on 4 of
+  128 sites over 0.5, rms 1.8e-7, read 4.4e-8), so a loop could stop on a residual it did not
+  see. It is now the norm of the direct sum, which can only read larger: a loop can run longer
+  and stop elsewhere. No golden case moves. `scf_magnetic_hubbard_gpu` keeps its own residual.
+  Test `test/bugfix_rms_error.jl`.
 
 ## [0.3.0] — 2026-12-15
 
