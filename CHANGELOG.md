@@ -39,9 +39,11 @@ bugs without breaking the API.
   purifications (`mcweeny_purify`, `sp2_purify`, `get_density`, `sign_mpo`, the SCF loops, the
   markers' projector) multiply with it. It holds no environments and its cost is linear in
   the bond dimension of the first factor, but it keeps a sketch of every left block until
-  its backward pass: about 3nχ³ numbers in the McWeeny update on n sites, against the
-  zip-up's 8χ³ (0.3 GB more than the zip-up at χ = 96 on 14 sites, tens of GB at χ = 500);
-  it warns when that exceeds half of the free memory. On the open 2^20-site chain and the 2^12 × 2^12
+  its backward pass: about 3χ³ numbers per bond in the McWeeny update, against the 8χ³ of the
+  zip-up's largest intermediate (0.3 GB more than the zip-up at χ = 96 on 14 sites, 92 GB of
+  sketches at χ = 500 on 24 sites in ComplexF64); it warns when that exceeds half of the free
+  memory, and the purifications' default has a fixed limit (under *Changed results*). On the
+  open 2^20-site chain and the 2^12 × 2^12
   square lattice of the true-metric test, the ends, edges and corners of `T_n` hold to 1e-6,
   as with `:densitymatrix`. On a Chern insulator (bond dimension of H 8), a single step at
   χ = 64–128 on 2^12 and 2^16 states ran 1.5–5× faster than with `:densitymatrix`, its error
@@ -439,6 +441,27 @@ bugs without breaking the API.
   - **An explicit `cutoff`** is now checked against the true-metric default: for example
     `get_density(H; cutoff = 1e-5)` on 2^12 sites warns that the cutoff can lose the
     boundary. It is used as given.
+  - **Memory:** the sketch holds a sketch of every left block until its backward pass, about
+    3χ³ numbers per bond in the McWeeny update against the 8χ³ of the zip-up's largest
+    intermediate. At χ = 500 on 24 sites in ComplexF64 that is 92 GB of sketches and 188 GB
+    with the transients of a step, where that intermediate is 16 GB. The default therefore
+    computes by the zip-up each product whose pass would need more than 4 GiB, counted where
+    the kernel sizes the pass (from the bonds of the two factors, `maxdim` and the sketch
+    size, not from the free memory; a count of the arrays a pass holds and its steps
+    allocate, which the resident peak exceeded by 1.4× in one measurement, the rest garbage
+    not yet collected): in the update on two-level sites at a binding `maxdim` from
+    χ ≈ 185 / 167 / 155 on 2^20 / 2^30 / 2^40 states (146 / 132 / 122 in complex numbers),
+    and from χ ≈ 116 / 105 / 97 (92 / 83 / 77) with `maxdim` well above the bond, where the
+    first sketch is sized from twice the bond of the second factor; a smaller bond under a
+    large `maxdim` stays sketched (at χ = 30 a pass needs at most 0.25 GiB up to 2^40
+    states). Such a product is assembled as for `product = :lean`, slice by slice
+    and with less memory than the sketch, at the loop's cutoff but not below 1e-11 (the
+    default cutoff is lower from about 2^24 states; a note of its own says so), and truncated
+    once at the loop's cutoff and `maxdim`; the loop keeps its exact sums and residual. It
+    says so once per session, a run that stops above `tol` names these products in its
+    warning, and a `product = :sketch` request does not reuse a projector from such a loop.
+    `product = :sketch` sketches every product. No golden case reaches the limit. Test
+    `test/bugfix_sketch_default_limit.jl`.
   - **What does not change:** the default falls back to `:zipup` on QN blocks and on arrays
     on a device. The GPU twins keep their products, the RPA bubbles purify with the zip-up
     (and reuse any projector cached at their key, so after a default `get_density` its

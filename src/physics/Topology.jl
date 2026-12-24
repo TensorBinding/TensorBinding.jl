@@ -117,14 +117,14 @@ function _get_projector(H::TBHamiltonian;
         cached === nothing || return cached
         return _density_matrix(H, :mcweeny; ϵF=fermi, maxiters=30, maxdim=maxdim,
                                cutoff=cutoff, tol=1e-5, verbose=false,
-                               product=_purification_product(product, "_get_projector", H.mpo))
+                               product=product)  # as given: the purification resolves its default
     elseif method == :sp2
         Nel_val = Nel === nothing ? _half_filling(H) : Int(Nel)
         cached = _cached_density(H, _density_key(:sp2; Nel=Nel_val); product)
         cached === nothing || return cached
         return _density_matrix(H, :sp2; Nel=Nel_val, maxiters=40, maxdim=maxdim,
                                cutoff=cutoff, tol=1e-5, verbose=false,
-                               product=_purification_product(product, "_get_projector", H.mpo))
+                               product=product)  # as given: the purification resolves its default
     else
         error("Unknown method: :$method. Choose :kpm, :mcweeny, or :sp2")
     end

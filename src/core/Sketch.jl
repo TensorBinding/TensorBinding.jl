@@ -306,11 +306,14 @@ function _sketch_rank_bounds(terms, dout::Vector{Int})
 end
 
 # The sketches of the left blocks are held until the backward pass: Σ_j Σ_terms χ_W,j·χ_x,j
-# numbers per test vector (the bond of the exact product at each cut), about 3nχ³ in the
-# McWeeny update (second factor at bond 2χ, s ≈ 1.5χ) against the zip-up's 8χ³ once: 0.3 GB
-# above the zip-up's peak at χ = 96 on 14 sites (measured), tens of GB at χ = 500. A warning
-# (once) when that exceeds half of the free memory, as for the density-matrix environments
-# (core/MPOTools.jl); nothing is clamped.
+# numbers per test vector (the bond of the exact product at each cut), about 3χ³ per bond in
+# the McWeeny update (second factor at bond 2χ, s ≈ 1.5χ) against the 8χ³ of the zip-up's
+# largest intermediate: 0.3 GB above the zip-up's peak at χ = 96 on 14 sites (measured), 92 GB
+# at χ = 500 on 24 sites in ComplexF64 (counted). A warning (once) when that exceeds half of
+# the free memory, as for the
+# density-matrix environments (core/MPOTools.jl); nothing is clamped. The purifications'
+# default has a fixed limit instead, on the pass with its transients (_sketch_pass_bytes;
+# physics/Purification.jl, _SKETCH_DEFAULT_LIMIT).
 function _warn_sketch_memory(terms, n::Int, cols::Int, ::Type{T}) where {T}
     n > 1 || return nothing
     numbers = sum(Float64(size(t[3][j], 3)) * (t[2] === nothing ? 1 : size(t[2][j], 4))
@@ -318,10 +321,69 @@ function _warn_sketch_memory(terms, n::Int, cols::Int, ::Type{T}) where {T}
     bytes = sizeof(T) * cols * numbers
     bytes > 0.5 * Sys.free_memory() &&
         @warn "the sketched product holds sketches of its left blocks of about " *
-              "$(round(bytes / 2^30; digits = 1)) GB here, more than half of the free " *
+              "$(round(bytes / 2^30; digits = 1)) GiB here, more than half of the free " *
               "memory; a smaller maxdim needs less (and for MPO × MPO products, as in the " *
               "purifications, so does product = :zipup or :lean)." maxlog=1 _id=:sketch_product_memory
     return nothing
+end
+
+# The columns of a pass at sketch size `sz`: a real sum carries ⌈sz/2⌉ complex vectors as
+# their real and imaginary parts.
+_sketch_cols(sz::Integer, ::Type{T}) where {T} = T <: Real ? 2 * cld(sz, 2) : sz
+
+# The numbers per column that a pass holds, from the terms' bonds (W[k, o, m, r] at site j has
+# bonds χ_W,j−1 = k and χ_W,j = r, x[a, d_x, b] has χ_x,j−1 = a and χ_x,j = b):
+# - held[j] = Σ_terms χ_W,j·χ_x,j, the sketch of the left block of sites 1..j, held until the
+#   backward pass reaches it;
+# - fwd[j], the arrays of the forward step at site j (_sketch_left): x·S and its permutation,
+#   d_x·χ_x,j·χ_W,j−1 each, and Ω·W and its permutation, d_x·χ_W,j−1·χ_W,j each, one more for
+#   the real and imaginary parts of a real sum;
+# - bwd[j], those of the backward step (_sketch_carry), per column of the carry: x·P and its
+#   permutation, d_x·χ_x,j−1·χ_W,j each, their product with W and the returned matrix,
+#   d_out·χ_x,j−1·χ_W,j−1 each.
+function _sketch_pass_shape(terms, dout::Vector{Int}, ::Type{T}) where {T}
+    n    = length(dout)
+    ow   = T <: Real ? 3 : 2
+    held = zeros(n - 1)
+    fwd  = zeros(n - 1)
+    bwd  = zeros(n)
+    for t in terms, j in 1:n
+        a, d, b = size(t[3][j])
+        k, r    = t[2] === nothing ? (1, 1) : (size(t[2][j], 1), size(t[2][j], 4))
+        j < n && (held[j] += Float64(b) * r)
+        if t[2] === nothing                     # x·S and x·P only
+            j < n && (fwd[j] += Float64(d) * b)
+            bwd[j] += Float64(a) * d
+        else
+            j < n && (fwd[j] += Float64(d) * k * (2b + ow * r))
+            bwd[j] += 2.0 * a * (d * r + dout[j] * k)
+        end
+    end
+    return (; held, fwd, bwd)
+end
+
+# The bytes of one pass at sketch size `sz` (`_sketch_cols(sz, T)` columns): every sketch held,
+# plus the largest step, forward or backward (a backward step at site j carries min(sz,
+# rank[j]) columns). The steps are counted with every sketch held, which the forward ones are
+# not: an upper bound there. A count of the arrays a pass holds and its steps allocate (not
+# all live at once): the resident peak is larger by the garbage not yet collected (the arrays
+# of earlier steps, a narrower pass that doubled), 1.4× the count in one measurement (a real
+# product of bonds 96 and 192 on 14 sites, 24 Dec 2026: 690 MB against 498 MB). The limit of
+# the purifications' default (`limit` of _sketch_compress).
+function _sketch_pass_bytes(shape, sz::Integer, rank::AbstractVector{<:Integer},
+                            ::Type{T}) where {T}
+    isempty(shape.held) && return 0.0
+    cols = _sketch_cols(sz, T)
+    n    = length(shape.bwd)
+    step = max(cols * maximum(shape.fwd),
+               maximum(shape.bwd[j] * (j == n ? 1 : min(sz, rank[j])) for j in 1:n))
+    return Float64(sizeof(T)) * (cols * sum(shape.held) + step)
+end
+
+# What _sketch_compress returns in place of the cores when its next pass would need more than
+# `limit` bytes (`bytes`, _sketch_pass_bytes); _sketch_mpo_sum passes it on.
+struct _OverLimit
+    bytes::Float64
 end
 
 # One pass at sketch size `sz` (`number[j]` vectors at bond j). Returns the cores y[α, (o,e), c],
@@ -418,16 +480,23 @@ _sketch_blind_bond(number::Integer, rank::Integer, bits::Real, complex::Bool) =
 # The passes: from a sketch of `guess` (oversampled), doubled while short, up to the full size
 # that `maxdim` or the rank bounds allow. A pass ends short only below the full size: there
 # every bond the sketch does not cover has `full` vectors, at least the oversampling of what
-# `maxdim` lets it keep.
+# `maxdim` lets it keep. With `limit` (bytes) a pass that would need more
+# (_sketch_pass_bytes) is not run: the result is `_OverLimit(bytes)` (a narrower pass that
+# came out short has then run for nothing).
 function _sketch_compress(terms, dout::Vector{Int}, ::Type{T}; maxdim, cutoff, seed, guess,
-                          info, absolute::Bool = false) where {T}
+                          info, absolute::Bool = false, limit = nothing) where {T}
     rank = _sketch_rank_bounds(terms, dout)
     top  = maximum(rank; init = 1)
     md   = maxdim === nothing ? typemax(Int) : Int(maxdim)
     full = min(top, _sketch_size(min(top, md)))
     sz   = max(1, min(full, _sketch_size(min(top, guess))))
+    shape = limit === nothing ? nothing : _sketch_pass_shape(terms, dout, T)
     passes = 0
     while true
+        if limit !== nothing
+            bytes = _sketch_pass_bytes(shape, sz, rank, T)
+            bytes > limit && return _OverLimit(bytes)
+        end
         passes += 1
         number = Int[min(sz, r) for r in rank]
         cores, short, dropped, capped = _sketch_pass(terms, sz, number, rank, md, cutoff, dout,
@@ -534,10 +603,11 @@ end
 # MPO, `Bᵢ` acting first (`apply(A, B)`), by successive randomized compression of the `Bᵢ` read
 # as states of their leg pairs (s', s). Every `Aᵢ` and `Bᵢ` lives on the site indices of the
 # first `Bᵢ`, and the result does too. Keywords as `_sketch_sum`; the cutoff is relative to the
-# squared Frobenius norm of the sum.
+# squared Frobenius norm of the sum. With `limit` (bytes) it returns `_OverLimit` instead of
+# running a pass that would need more (_sketch_compress): the purifications' default.
 function _sketch_mpo_sum(terms; cutoff::Real, maxdim = nothing, seed::Integer = 0,
                          growth::Real = 2.0, guess = nothing, info = nothing,
-                         absolute::Bool = false)
+                         absolute::Bool = false, limit = nothing)
     terms = collect(terms)
     _sketch_args(terms, maxdim, cutoff, MPO)
     s = _mpo_ket_sites(terms[1][3])
@@ -549,7 +619,8 @@ function _sketch_mpo_sum(terms; cutoff::Real, maxdim = nothing, seed::Integer = 
          _sketch_state_arrays(B, prime.(s), T; t = s, what = "an MPO of the sum"))
     end
     cores = _sketch_compress(arrs, dim.(s) .^ 2, T; maxdim, cutoff, seed,
-                             guess = _sketch_guess(terms, guess, growth), info, absolute)
+                             guess = _sketch_guess(terms, guess, growth), info, absolute, limit)
+    cores isa _OverLimit && return cores          # `limit`: the pass would need more
     n = length(cores)
     links = _sketch_links(cores)
     P = MPO(map(1:n) do j
@@ -655,7 +726,11 @@ end
 # the true-metric products (up to 1400× the density matrix's error), and at a maxdim just
 # below the rank of P on chains of 2^32–2^60 sites it lost the chain ends worse than the
 # zip-up, unwarned (mcweeny_purify, **Products**). A default request for a cached
-# projector reuses only a true-metric one (Purification.jl, _cached_density).
+# projector reuses only a true-metric one (Purification.jl, _cached_density). The default
+# computes by the zip-up a product whose pass would need more than 4 GiB (in the McWeeny update
+# from χ ≈ 77–185 on 2^20–2^40 states, by `maxdim` and element type; Purification.jl,
+# _SKETCH_DEFAULT_LIMIT), where the sketch holds several times the zip-up's memory; the vector
+# recursions have no such limit, since their fallback needs more memory than their sketch.
 # The operator recursions keep the density matrix: at a bond saturated at maxdim their sketch
 # truncated the interior of T_n worse on two of the lattices measured, the square lattice in
 # the binary order (2^20 × 2^20 sites, χ = 64: 2.5–15×) and the honeycomb lattice in the

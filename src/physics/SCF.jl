@@ -732,10 +732,10 @@ function scf_meanfield(H0::TBHamiltonian, hartree_builder;
     # max_scf_iter = 0 ended in a MethodError (no best state to return) up to v0.1.1
     max_scf_iter >= 1 ||
         throw(ArgumentError("scf_meanfield: max_scf_iter must be at least 1, got $max_scf_iter"))
-    product = _purification_product(product, "scf_meanfield", H0.mpo; method = density_method)
+    used = _purification_product(product, "scf_meanfield", H0.mpo; method = density_method)
     cut = _scf_cutoff(cutoff)
     sites = H0.sites
-    density_method === :kpm || _warn_scf_zipup(product, cutoff, sites, "scf_meanfield")
+    density_method === :kpm || _warn_scf_zipup(used, cutoff, sites, "scf_meanfield")
     density_mps = initial_density === nothing ?
         constant_mps(collect(sites), float(Nel) / float(H0.N)) :
         initial_density
@@ -871,12 +871,12 @@ function scf_magnetic_hubbard(H0::TBHamiltonian, U::Union{Number, MPO};
                               purif_tol::Real = 1e-6,
                               verbose::Bool = true)
     _in_layout(H0) || _require_binary_site_order(H0, "scf_magnetic_hubbard")
-    product = _purification_product(product, "scf_magnetic_hubbard", H0.mpo;
-                                    method = density_method)
+    used = _purification_product(product, "scf_magnetic_hubbard", H0.mpo;
+                                 method = density_method)
     cut = _scf_cutoff(cutoff)
     H0_up, H0_dn = _split_spin_channels(H0)
     sites = H0_up.sites
-    density_method === :kpm || _warn_scf_zipup(product, cutoff, sites, "scf_magnetic_hubbard")
+    density_method === :kpm || _warn_scf_zipup(used, cutoff, sites, "scf_magnetic_hubbard")
     if initial_up === nothing || initial_dn === nothing
         rho_up, rho_dn = staggered_magnetic_initial(H0; background=background)
         initial_up === nothing || (rho_up = initial_up)
@@ -1057,12 +1057,12 @@ function scf_swave_superconducting(H0::TBHamiltonian, g::Number;
                                    purif_tol::Real = 1e-6,
                                    verbose::Bool = true)
     _in_layout(H0) || _require_binary_site_order(H0, "scf_swave_superconducting")
-    product = _purification_product(product, "scf_swave_superconducting", H0.mpo;
-                                    method = density_method)
+    used = _purification_product(product, "scf_swave_superconducting", H0.mpo;
+                                 method = density_method)
     cut = _scf_cutoff(cutoff)
     H_base_up, _ = _split_spin_channels(!has_aux(H0, :spin) ? (Htmp = deepcopy(H0); add_spin!(Htmp; maxdim=maxdim); Htmp) : H0)
     sites = H_base_up.sites
-    density_method === :kpm || _warn_scf_zipup(product, cutoff, sites, "scf_swave_superconducting")
+    density_method === :kpm || _warn_scf_zipup(used, cutoff, sites, "scf_swave_superconducting")
     delta = _in_layout(H0) ?
         _layout_pairing_profile_mps(initial_delta, H_base_up; type=ComplexF64, tol=cut) :
         _pairing_profile_mps(initial_delta, H_base_up.L, sites;
@@ -1273,8 +1273,8 @@ function scf_pwave_equalspin(H0::TBHamiltonian, V::Number;
                              purif_maxiter::Int = 40,
                              purif_tol::Real = 1e-6,
                              verbose::Bool = true)
-    product = _purification_product(product, "scf_pwave_equalspin", H0.mpo;
-                                    method = density_method)
+    used = _purification_product(product, "scf_pwave_equalspin", H0.mpo;
+                                 method = density_method)
     cut = _scf_cutoff(cutoff)
     if _in_layout(H0)
         _layout_bond_displacement(distance)          # a displacement (dx, dy), checked early
@@ -1288,7 +1288,7 @@ function scf_pwave_equalspin(H0::TBHamiltonian, V::Number;
     end
     H_base_up, _ = _split_spin_channels(!has_aux(H0, :spin) ? (Htmp = deepcopy(H0); add_spin!(Htmp; maxdim=maxdim); Htmp) : H0)
     sites = H_base_up.sites
-    density_method === :kpm || _warn_scf_zipup(product, cutoff, sites, "scf_pwave_equalspin")
+    density_method === :kpm || _warn_scf_zipup(used, cutoff, sites, "scf_pwave_equalspin")
     if _in_layout(H0)
         # the bonds act on the position sites: a position-only spin block
         _layout_position_only(H_base_up, "scf_pwave_equalspin")
