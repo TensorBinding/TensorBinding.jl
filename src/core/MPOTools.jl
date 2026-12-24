@@ -10,7 +10,7 @@
 # and single truncation of every term sum (_sum_terms, _dsum, _with_links) at _sum_cutoff /
 # _term_cutoff on the whole site space. (sum_mpos, the left-to-right compressed sum the
 # builders used up to 0.2, is gone with its last caller.) §8 (0.3): MPO × MPO products that
-# truncate in the true metric (_mpo_product: :zipup, :exact, :densitymatrix, :wide).
+# truncate in the true metric (_mpo_product: :zipup, :exact, :densitymatrix, :wide, :sketch).
 #
 # Main entry points: mpo_kron, interleave_mpo, interleave_mpo_tb, compose_power.
 #
@@ -346,16 +346,21 @@ function _term_cutoff(value, D::Real, fname::AbstractString; keyword::AbstractSt
     return value
 end
 
-# W with a dimension-1 link on every bond that has none (the direct sum needs them).
+# W with a dimension-1 link on every bond that has none (the direct sum needs them). The
+# padding tensor lives where W does: a host tensor on the CPU, one in W's array type for
+# tensors on a device (which does not contract a host tensor).
 function _with_links(W::Union{MPO,MPS})
     n = length(W)
     all(i -> linkind(W, i) !== nothing, 1:(n - 1)) && return W
-    V = copy(W)
+    V  = copy(W)
+    dt = NDTensors.unwrap_array_type(W[1])
+    pad(l) = (dt <: AbstractArray && !(dt <: Array)) ?
+             NDTensors.Adapt.adapt(dt, ITensor(one(eltype(dt)), l)) : ITensor(1.0, l)
     for i in 1:(n - 1)
         linkind(V, i) === nothing || continue
         l = Index(1, "Link,l=$i")
-        V[i] = V[i] * ITensor(1.0, l)
-        V[i + 1] = V[i + 1] * ITensor(1.0, l)
+        V[i] = V[i] * pad(l)
+        V[i + 1] = V[i + 1] * pad(l)
     end
     return V
 end
@@ -421,13 +426,22 @@ end
 #                   resolves it in single precision too) and `4·maxdim`, then one
 #                   `truncate!(cutoff, maxdim)`: close to the true metric at ~16× the zip-up's
 #                   time and 4× its memory; for the GPU.
-# The cutoff of :exact, :densitymatrix and :wide is relative to ‖AB‖².
+#   :sketch         successive randomized compression (0.3.1; _sketch_product, core/Sketch.jl):
+#                   one pass at about 1.5× the bond of the result, then one SVD sweep in the
+#                   true metric; no environments, no product bond χ_A·χ_B, a cost linear in
+#                   χ_A. `seed` fixes its test vectors; a Ref `info` receives its flags
+#                   (`_sketch_mpo_sum`). Dense CPU tensors only.
+# The cutoff of :exact, :densitymatrix, :wide and :sketch is relative to ‖AB‖².
 # `_lean_product` (below) is the zip-up again, with less memory: the purification loops take it
 # (`product = :lean`), the KPM recursions do not (they need the true metric).
-function _mpo_product(A::MPO, B::MPO; alg::Symbol = :zipup, cutoff::Real, maxdim = nothing)
+function _mpo_product(A::MPO, B::MPO; alg::Symbol = :zipup, cutoff::Real, maxdim = nothing,
+                      seed::Integer = 0, info = nothing)
     mkw = maxdim === nothing ? (;) : (; maxdim)
     if alg === :zipup
         return apply(A, B; cutoff, mkw...)
+    elseif alg === :sketch
+        _check_sketch_host(A, B)
+        return _sketch_product(A, B; cutoff, maxdim, seed, info)
     elseif alg === :exact
         P = apply(A, B; alg = "naive", truncate = false)
     elseif alg === :densitymatrix
@@ -437,8 +451,8 @@ function _mpo_product(A::MPO, B::MPO; alg::Symbol = :zipup, cutoff::Real, maxdim
         P = apply(A, B; cutoff = min(cutoff / D, 1e-12),
                   (maxdim === nothing ? (;) : (; maxdim = 4 * maxdim))...)
     else
-        throw(ArgumentError("the MPO product is :zipup, :exact, :densitymatrix or :wide, " *
-                            "got $(repr(alg))"))
+        throw(ArgumentError("the MPO product is :zipup, :exact, :densitymatrix, :wide or " *
+                            ":sketch, got $(repr(alg))"))
     end
     ITensorMPS.truncate!(P; cutoff, mkw...)
     return P

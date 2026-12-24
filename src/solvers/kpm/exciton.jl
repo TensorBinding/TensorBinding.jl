@@ -24,8 +24,8 @@
                              X_list=nothing, X_groups=nothing, x_groups=nothing,
                              num_x=H.N, num_avg=1, x_start=1, x_end=H.N,
                              kernel=:jackson, lambda=4.0, eta=0.0, m_order=4,
-                             maxdim=100, cutoff=1e-8, verbose=false,
-                             printinfo=false, return_maxlinkdim=false)
+                             maxdim=100, cutoff=1e-8, product=nothing,
+                             verbose=false, printinfo=false, return_maxlinkdim=false)
         -> Matrix{Float64}, or (; ldos, maxlinkdims) with return_maxlinkdim=true
 
 CPU spatial exciton LDOS. For each bound exciton position `X` (electron = hole =
@@ -41,7 +41,10 @@ are generated over `x_start:x_end`, with `num_avg` subpositions per group.
 `kernel=:hodc` uses the HODC reconstruction (`eta`, `m_order`; `eta=0` means
 `1/(Ncheb+1)`); otherwise the standard KPM kernels are available (`:jackson`,
 `:lorentz` with `lambda`, `:fejer`, `:dirichlet`). `maxdim` and `cutoff` truncate
-each MPS recursion step; `verbose` or `printinfo` prints progress every 5 columns.
+each MPS recursion step, and `product` (0.3.1: `:sketch` or `:densitymatrix`, the step of 0.3;
+`nothing`, the default, is the vector recursions' default `:sketch`; see [`KPM_Tn_mps`](@ref))
+chooses its product; `verbose` or `printinfo` prints progress
+every 5 columns.
 
 `return_maxlinkdim=true` returns `(; ldos = result, maxlinkdims)` instead of just
 `result`, where `maxlinkdims::Vector{Int}` is the reached MPS bond dimension per output
@@ -69,9 +72,11 @@ function get_exciton_ldos_spatial(H::TBHamiltonian, Ncheb::Int, omega_phys_vals;
                                   m_order::Int     = 4,
                                   maxdim::Int      = 100,
                                   cutoff::Real     = 1e-8,
+                                  product::Union{Nothing,Symbol} = nothing,
                                   verbose::Bool    = false,
                                   printinfo::Bool  = false,
                                   return_maxlinkdim::Bool = false)
+    product = _vector_product(product, "get_exciton_ldos_spatial", H.mpo; start = true)
     _ensure_scale!(H)
     _is_exciton_register(H) ||
         error("get_exciton_ldos_spatial: H is not an exciton Hamiltonian (expected the 2L-site electron-hole register of exciton_hamiltonian).")
@@ -126,7 +131,7 @@ function get_exciton_ldos_spatial(H::TBHamiltonian, Ncheb::Int, omega_phys_vals;
             psi0 = mpsexciton(X, H.sites)
             last_linkdim = _run_kpm_mps!(Ham_n, psi0, Ncheb, W, valid, accum_group;
                                          weight=1.0 / length(group),
-                                         cutoff=cutoff, maxdim=maxdim)
+                                         cutoff=cutoff, maxdim=maxdim, product)
         end
 
         for iomega in 1:Nomega
@@ -145,7 +150,7 @@ end
 """
     get_exciton_ldos(H::TBHamiltonian, X::Int, omega_phys::Real; Ncheb=200,
                      kernel=:jackson, lambda=4.0, eta=0.0, m_order=4, maxdim=40,
-                     cutoff=1e-8, verbose=false) -> Float64
+                     cutoff=1e-8, product=nothing, verbose=false) -> Float64
     get_exciton_ldos(H::TBHamiltonian, X::Int, omega_phys_vals; <same keywords>)
         -> Vector{Float64}
 
@@ -153,7 +158,8 @@ Bound-pair exciton LDOS at the single position `X` (1-indexed in `1:H.N`): a
 one-column call of `get_exciton_ldos_spatial` with `X_list=[X]`. Note that the
 Chebyshev order is the keyword `Ncheb` here, and that `maxdim` defaults to `40`
 (`get_exciton_ldos_spatial`: `100`). The normalisation is that of
-`get_exciton_ldos_spatial` (the package's KPM convention, `1/π` per state).
+`get_exciton_ldos_spatial` (the package's KPM convention, `1/π` per state). `product` is
+that of `get_exciton_ldos_spatial`.
 """
 function get_exciton_ldos(H::TBHamiltonian, X::Int, omega_phys::Real;
                           Ncheb::Int     = 200,
@@ -163,12 +169,13 @@ function get_exciton_ldos(H::TBHamiltonian, X::Int, omega_phys::Real;
                           m_order::Int   = 4,
                           maxdim::Int    = 40,
                           cutoff::Real   = 1e-8,
+                          product::Union{Nothing,Symbol} = nothing,
                           verbose::Bool  = false)
     ldos = get_exciton_ldos_spatial(H, Ncheb, [omega_phys];
                                     X_list=[X], kernel=kernel,
                                     lambda=lambda, eta=eta,
                                     m_order=m_order, maxdim=maxdim,
-                                    cutoff=cutoff, verbose=verbose)
+                                    cutoff=cutoff, product, verbose=verbose)
     return ldos[1, 1]
 end
 
@@ -180,12 +187,13 @@ function get_exciton_ldos(H::TBHamiltonian, X::Int, omega_phys_vals;
                           m_order::Int   = 4,
                           maxdim::Int    = 40,
                           cutoff::Real   = 1e-8,
+                          product::Union{Nothing,Symbol} = nothing,
                           verbose::Bool  = false)
     ldos = get_exciton_ldos_spatial(H, Ncheb, omega_phys_vals;
                                     X_list=[X], kernel=kernel,
                                     lambda=lambda, eta=eta,
                                     m_order=m_order, maxdim=maxdim,
-                                    cutoff=cutoff, verbose=verbose)
+                                    cutoff=cutoff, product, verbose=verbose)
     return vec(ldos[:, 1])
 end
 
@@ -197,8 +205,8 @@ end
 """
     get_exciton_ldos_separation(H, Ncheb, omega_phys_vals; d_list, R_list=1:H.N,
                                 boundary=:open, kernel=:jackson, lambda=4.0, eta=0.0,
-                                m_order=4, maxdim=100, cutoff=1e-8, verbose=false,
-                                printinfo=false) -> Array{Float64,3}
+                                m_order=4, maxdim=100, cutoff=1e-8, product=nothing,
+                                verbose=false, printinfo=false) -> Array{Float64,3}
 
 Relative-separation-resolved exciton LDOS
 
@@ -218,7 +226,8 @@ Chebyshev recursion accumulates all energies in one pass, exactly as in
 
 Returns an `(Nomega, length(d_list), length(R_list))` array. Cost is
 `length(d_list) * length(R_list)` Chebyshev recursions, so keep these (and `Ncheb`)
-small for a first pass.
+small for a first pass. `maxdim`, `cutoff` and `product` are those of
+`get_exciton_ldos_spatial`.
 """
 function get_exciton_ldos_separation(H::TBHamiltonian, Ncheb::Int, omega_phys_vals;
                                      d_list,
@@ -230,8 +239,10 @@ function get_exciton_ldos_separation(H::TBHamiltonian, Ncheb::Int, omega_phys_va
                                      m_order::Int     = 4,
                                      maxdim::Int      = 100,
                                      cutoff::Real     = 1e-8,
+                                     product::Union{Nothing,Symbol} = nothing,
                                      verbose::Bool    = false,
                                      printinfo::Bool  = false)
+    product = _vector_product(product, "get_exciton_ldos_separation", H.mpo; start = true)
     _ensure_scale!(H)
     _is_exciton_register(H) ||
         error("get_exciton_ldos_separation: H is not an exciton Hamiltonian (expected the 2L-site electron-hole register of exciton_hamiltonian).")
@@ -261,7 +272,7 @@ function get_exciton_ldos_separation(H::TBHamiltonian, Ncheb::Int, omega_phys_va
         psi0  = mpsexciton(xe, R, H.sites)
         accum = zeros(Float64, Nomega)
         last_linkdim = _run_kpm_mps!(Ham_n, psi0, Ncheb, W, valid, accum;
-                                     cutoff=cutoff, maxdim=maxdim)
+                                     cutoff=cutoff, maxdim=maxdim, product)
 
         for iomega in 1:Nomega
             valid[iomega] || continue

@@ -811,10 +811,12 @@ const YF8 = (i, _) -> Float64(i ÷ 4)
 
 const CKW = (maxdim = 64, cutoff = 1e-10)
 
+# The CPU references keep the zip-up loop of the stored data and of the GPU twins (`product =
+# :zipup`): the CPU purifications default to the sketch since 0.3.1.
 function chern_case!(name, setup, xy, kw, ucs; tol = TOL64, cpu_rtol = 1e-4, cpu_atol = 1e-5)
     case!(name, setup,
         H -> (C = ComplexF64[TB.chern_marker_gpu(H, xy...; kw...)(uc) for uc in ucs],),
-        H -> (C = ComplexF64[TB.chern_marker(H, xy...; (k => v for (k, v) in pairs(kw) if k ∉ (:dtype,))...)(uc)
+        H -> (C = ComplexF64[TB.chern_marker(H, xy...; product = :zipup, (k => v for (k, v) in pairs(kw) if k ∉ (:dtype,))...)(uc)
                              for uc in ucs],);
         tol = tol, cpu_rtol = cpu_rtol, cpu_atol = cpu_atol)
 end
@@ -881,7 +883,7 @@ case!("scf_hubbard_local_U_pipeline_c64",
            bands_Ak = bands.Ak, bands_omega = bands.omega)
     end,
     H -> begin
-        res = TB.scf_magnetic_hubbard(H, 2.0; density_method = :mcweeny, SKW...)
+        res = TB.scf_magnetic_hubbard(H, 2.0; density_method = :mcweeny, product = :zipup, SKW...)
         # Post-hoc observables of the CPU result, evaluated densely / with get_bands.
         plan = TB.spatial_sampling_plan(3; Lx = 1, grid = true, num_x = 2, num_y = 2)
         Ak = TB.get_bands(res.H_up, 10, OMEGA; num_x = 4, maxdim = 64, cutoff = 1e-12) .+
@@ -900,12 +902,14 @@ case!("scf_hubbard_U_mpo_initial_up_c64",
     inp -> _scf_core(TB.scf_magnetic_hubbard_gpu(inp.H, inp.U; initial_up = inp.init, SKW...,
                                                  dtype = ComplexF64)),
     inp -> _scf_core(TB.scf_magnetic_hubbard(inp.H, inp.U; initial_up = inp.init,
-                                             density_method = :mcweeny, SKW...));
+                                             density_method = :mcweeny, product = :zipup,
+                                             SKW...));
     cpu_rtol = 1e-4, cpu_atol = 1e-5)
 
 # A CPU SCF result (no GPU fields) is uploaded as ComplexF32; block reduction.
 case!("scf_magnetization_cpu_res_block_f32",
-    () -> TB.scf_magnetic_hubbard(scf_chain(), 2.0; density_method = :mcweeny, SKW...),
+    () -> TB.scf_magnetic_hubbard(scf_chain(), 2.0; density_method = :mcweeny, product = :zipup,
+                                SKW...),
     res -> _mag_out(TB.get_scf_magnetization_gpu(res; reduce = :block, num_x = 2, num_y = 2)),
     res -> begin
         up = real.(diag(dense_matrix(res.density_up_mpo)))

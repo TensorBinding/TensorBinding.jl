@@ -23,7 +23,7 @@
 #   evolve_with_tdvp_timedep, evolve_with_propagator, evolve_rk4_dm_timedep,
 #   evolve_rk4_dm_nh, observables_trajectory, bond_current_x_trajectory
 # Depends on: core/Utils.jl (binary_to_MPS, matrix_checker), core/Hamiltonian.jl
-#   (hopping2MPO), core/TBSystem.jl (TBHamiltonian).
+#   (hopping2MPO), core/TBSystem.jl (TBHamiltonian), core/Sketch.jl (`expand_product = :sketch`).
 
 using ITensors
 using ITensorMPS
@@ -73,11 +73,26 @@ _warn_no_reverse_step(fname, reverse_step; keyword = "reverse_step") =
 # The state is unchanged (to 2e-15 at the default expand_cutoff; a much smaller one keeps
 # eigenvalues at the rounding floor of the projected density matrix and can move it: 1.3e-6
 # once at 1e-14). After the evolution code of Tiago Antão (Dec 2026).
-function _krylov_expand(H, psi; krylovdim, expand_cutoff, maxdim, cutoff)
+# `product = :sketch` (`expand_product`, 0.3.1) forms each vector by the randomized
+# compression of core/Sketch.jl (_sketch_apply), truncated once at `maxdim` and `cutoff` in the
+# true metric, in place of the density-matrix `apply`: the expansion of the paper behind it
+# (Camaño, Epperly and Tropp, arXiv:2504.06475). `:auto` (since 0.3.1 the default of
+# tdvp_evolve and evolve_with_tdvp, through _resolve_product; this function's own default
+# stays the density matrix) decides for each vector: the sketch where no bond it leaves
+# uncovered lies deeper than its test vectors see (_sketch_sees, the `blind` rule: simulated
+# depths, not a guarantee), else `apply`. On a deep register the sketch can drop the directions the enlargement is for (the
+# reasons at core/Sketch.jl §5), and nothing in the evolution would show it.
+function _krylov_expand(H, psi; krylovdim, expand_cutoff, maxdim, cutoff,
+                        product = :densitymatrix)
+    product === :sketch && _check_sketch_host(H, psi)
     refs = MPS[]
     prev = psi
-    for _ in 1:krylovdim
-        r  = apply(H, prev; maxdim = maxdim, cutoff = cutoff)
+    for k in 1:krylovdim
+        sk = product === :sketch ||
+             (product === :auto && _sketch_takes(H) && _sketch_takes(prev) &&
+              _sketch_sees(H, prev; maxdim))
+        r  = sk ? _sketch_apply(H, prev; maxdim, cutoff, seed = k) :
+                  apply(H, prev; maxdim = maxdim, cutoff = cutoff)
         nr = norm(r)
         (isfinite(nr) && nr > 0) || break
         prev = r / nr
@@ -90,8 +105,11 @@ end
 # The keywords of the enlargement, checked before the first step. One-site TDVP never
 # truncates (ITensorMPS's one-site update takes no maxdim or cutoff), so each enlargement
 # would grow the bonds for good: expand_basis needs nsite = 2.
-function _check_expand_basis(fname, H, expand_basis, nsite; kwargs...)
+function _check_expand_basis(fname, H, expand_basis, nsite; product = :densitymatrix, kwargs...)
     expand_basis || return nothing
+    product in (:auto, :densitymatrix, :sketch) ||
+        throw(ArgumentError("$fname: expand_product is :auto, :densitymatrix or :sketch, got " *
+                            "$(repr(product))"))
     H isa MPO || throw(ArgumentError("$fname: expand_basis = true needs the generator as one " *
                                      "MPO, got $(typeof(H))"))
     nsite == 2 || throw(ArgumentError("$fname: expand_basis = true needs nsite = 2 (one-site " *
@@ -307,7 +325,7 @@ end
 """
     tdvp_evolve(H, psi, dt; maxdim=200, cutoff=1e-10, normalize=true,
                 reverse_step=true, outputlevel=0, nsite=2, expand_basis=false,
-                expand_krylovdim=2, expand_cutoff=1e-10) -> MPS
+                expand_krylovdim=2, expand_cutoff=1e-10, expand_product=nothing) -> MPS
 
 Apply one TDVP step to `psi` under Hamiltonian `H` for time `dt`.
 
@@ -323,7 +341,8 @@ twice, so the step is wrong at O(dt); it warns. The default was `false` up to v0
 `expand_basis = true` (0.3, opt-in) enlarges the basis of `psi` with `expand_krylovdim`
 Krylov vectors before the step, as [`evolve_with_tdvp`](@ref) describes, with its limits
 at a finite `cutoff` (`H` must then be one `MPO`, and `nsite = 2`). A loop of single steps
-decides itself how often to enlarge: once is not enough at a finite `cutoff`.
+decides itself how often to enlarge: once is not enough at a finite `cutoff`. `expand_product`
+is as in [`evolve_with_tdvp`](@ref).
 
 A `TBHamiltonian` overload applies `-im` internally:
 `tdvp_evolve(H::TBHamiltonian, psi, dt; ...)`.
@@ -341,11 +360,15 @@ function tdvp_evolve(
     expand_basis = false,
     expand_krylovdim = 2,
     expand_cutoff = 1e-10,
+    expand_product = nothing,
 )
     _warn_no_reverse_step("tdvp_evolve", reverse_step)
-    _check_expand_basis("tdvp_evolve", H, expand_basis, nsite; expand_krylovdim)
+    expand_product = _resolve_product(:tdvp_expand, expand_product, H isa MPO ? H : nothing, psi)
+    _check_expand_basis("tdvp_evolve", H, expand_basis, nsite; expand_krylovdim,
+                        product = expand_product)
     if expand_basis
-        psi = _krylov_expand(H, psi; krylovdim = expand_krylovdim, expand_cutoff, maxdim, cutoff)
+        psi = _krylov_expand(H, psi; krylovdim = expand_krylovdim, expand_cutoff, maxdim, cutoff,
+                             product = expand_product)
     end
     return _tdvp_step(
         H,
@@ -409,7 +432,7 @@ end
     evolve_with_tdvp(H, psi0, nsteps, dt; normalize_each_step=true, maxdim=200,
                      cutoff=1e-10, reverse_step=true, outputlevel=0, nsite=2,
                      expand_basis=false, expand_every=4, expand_krylovdim=2,
-                     expand_cutoff=1e-10)
+                     expand_cutoff=1e-10, expand_product=nothing)
         -> Vector{MPS}
 
 Run a TDVP loop for `nsteps` steps of size `dt` under a fixed Hamiltonian `H`,
@@ -431,10 +454,35 @@ before every `expand_every`-th step, the first included, with the part of the ba
 Krylov vectors H|ψ⟩, …, H^k|ψ⟩ (`k = expand_krylovdim`) orthogonal to them: the loop of
 `ITensorMPS.expand(…; alg = "global_krylov")` (Yang and White, Phys. Rev. B 102, 094315
 (2020)). The vectors are truncated at `maxdim` and `cutoff`, the added basis at
-`expand_cutoff`. The state is unchanged (keep `expand_cutoff` well above the rounding
-floor: at 1e-14 it once moved a state by 1.3e-6). Between an enlargement and the step the
-bonds exceed `maxdim` (16 at `maxdim = 12` below); the step truncates them. In the runs
-below the enlarged evolution took up to 2.2 times as long as plain TDVP.
+`expand_cutoff`. `expand_product` sets how the vectors are formed:
+- `:densitymatrix`, the vectors of 0.3, by the density-matrix `apply`;
+- `:sketch`, by successive randomized compression (Camaño, Epperly and Tropp,
+  arXiv:2504.06475), truncated once in the true metric;
+- `:auto`, to which the default `nothing` resolves since 0.3.1: each vector by the sketch
+  where no bond it leaves uncovered lies deeper than its test vectors see (the rule of the
+  sketch's `blind` flag, from simulated depths, not a guarantee), else by `apply`. QN blocks
+  and arrays on a device take `apply` (the sketch takes neither).
+
+Under hopping terms the bond of H|ψ⟩ is at most χ + 2 on a chain and 2χ + 2 on the x bonds
+of a 2D binary register. The sketch, of max(1.5m, m + 10) vectors at `maxdim = m`, holds the
+first exactly and the second while it fits, and there the two products give the same
+vectors: from sites, blocks and random amplitudes on open square lattices of 2^20 × 2^20
+sites in both layouts, and from a standing wave plus a site in the binary one, they gave the
+same state to three digits. Where a term multiplies the bond (a potential) and the state sits
+near `maxdim`, the sketch truncates, and on a deep register it can drop the very directions
+the enlargement is for, with nothing to show it: on a 2^60-site AAH chain, from a deep product
+state plus a generic state of bond 12 at `maxdim = 16`, the sketched vectors missed the
+momenta that the potential adds, and the product-state part of the state came out 89 times
+further from its exact evolution than with `:densitymatrix` (25 times at 2^40). `:auto`
+takes `apply` there. On a 2^10 × 2^10 lattice, from a state of bond dimension 40 at
+`maxdim = 64`, the sketched vectors made the evolution 3 times faster in the binary layout
+(one run each) and as fast in the `:auto` layout.
+
+The state is unchanged (keep `expand_cutoff` well above the rounding floor: at 1e-14 it once
+moved a state by 1.3e-6). Between an enlargement and the step the bonds exceed `maxdim` (16
+at `maxdim = 12` below); the step truncates them. In the first two series below the enlarged
+evolution took up to 2.2 times as long as plain TDVP (plain TDVP collapses the block of the
+third to bond dimension 1).
 
 At a finite `cutoff` the enlargement has to be repeated, and it helps only where a hop moves
 enough weight in one step: the added directions start empty, and the step keeps one only if
@@ -457,7 +505,8 @@ propagation:
 - At `cutoff = 0` the step does not remove singular values at the rounding level, and in
   these runs they let the hops in (1.6e-8 and 2.6e-6 from the first two starts, at bond
   dimension `maxdim`; nothing guarantees it). With the enlargement every four steps:
-  1.8e-11 and 1.6e-7; done once (`expand_every > nsteps`): 9e-14 and 3.9e-10.
+  2.2e-10 and 3.8e-7 (with `:densitymatrix` 1.8e-11 and 1.6e-7); done once
+  (`expand_every > nsteps`): 1.0e-13 and 1.3e-13 (9e-14 and 3.9e-10).
 
 `H` must then be one `MPO`, and `nsite = 2` (one-site TDVP does not truncate, so the
 enlarged bonds would only grow); without `expand_basis` the other `expand_*` keywords are
@@ -480,14 +529,17 @@ function evolve_with_tdvp(H, psi0, nsteps, dt;
     expand_every = 4,
     expand_krylovdim = 2,
     expand_cutoff = 1e-10,
+    expand_product = nothing,
 )
     _warn_no_reverse_step("evolve_with_tdvp", reverse_step)
+    expand_product = _resolve_product(:tdvp_expand, expand_product, H isa MPO ? H : nothing,
+                                      psi0)
     _check_expand_basis("evolve_with_tdvp", H, expand_basis, nsite; expand_every,
-                        expand_krylovdim)
+                        expand_krylovdim, product = expand_product)
     return _trajectory(psi0, nsteps, MPS) do step, psi
         if expand_basis && (step - 1) % expand_every == 0
             psi = _krylov_expand(H, psi; krylovdim = expand_krylovdim, expand_cutoff, maxdim,
-                                 cutoff)
+                                 cutoff, product = expand_product)
         end
         return _tdvp_step(
             H,

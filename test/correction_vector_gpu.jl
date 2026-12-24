@@ -67,11 +67,55 @@ using TensorBinding, ITensors, ITensorMPS, LinearAlgebra, Test
         badc = TB.get_correction_vector(H, b, 0.3; eta = 0.05, maxdim = 2, seed_maxdim = 2, rounds = 1)
         @test !bad.converged && bad.rounds == 1
         @test bad.residual ≈ badc.residual rtol = 1e-6
-        # the skipped residual check: NaN and not converged
+        # above the size guard: the residual from zip-up products on the device, and the
+        # expansion round on it (the stall of test/bugfix_cv_stall.jl: h·ΣZ + t·X⊗…⊗X from
+        # x0 = |0…0⟩, the operator at bond 48), also for a probe without link indices (padded
+        # on the device); a bond dimension bound that binds gives Inf, and where nothing fits,
+        # NaN; neither is converged
         old = TB._RESIDUAL_MAX_ELEMENTS[]
         try
+            sq = siteinds("Qubit", 6)
+            os = OpSum()
+            for j in 1:6
+                os += 0.5, "Z", j
+            end
+            os += (0.8, Iterators.flatten(("X", j) for j in 1:6)...)
+            Hq = +(fill(0.0625 * MPO(os, sq), 16)...; alg = "directsum")
+            bq = MPS(sq, "0")
+            gq = (5.0 + 0.1im) / ((-1.0 + 0.1im) * (5.0 + 0.1im) - 0.64)
+            TB._RESIDUAL_MAX_ELEMENTS[] = 4096.0                # md ≥ 4 at χ ≤ 3
+            rq  = get_correction_vector_gpu(Hq, bq, 2.0; eta = 0.1, x0 = bq)
+            rqc = TB.get_correction_vector(Hq, bq, 2.0; eta = 0.1, x0 = bq)
+            @test rq.residual_method === :product && rq.converged && rq.rounds >= 1
+            @test rq.G ≈ rqc.G rtol = 1e-8
+            @test rq.G ≈ gq rtol = 1e-8
+            bn = MPS([state(sq[j], "0") for j in 1:6])
+            rn = get_correction_vector_gpu(Hq, bn, 2.0; eta = 0.1, x0 = bq)
+            @test rn.residual_method === :product && rn.converged
+            @test rn.G ≈ gq rtol = 1e-8
+            # the Krylov seed of a cold start from zip-up products on the device
+            # (test/bugfix_cv_seed.jl; 27648 numbers in the density-matrix product, above
+            # 3·4096), also from a probe without link indices
+            @test TB._apply_dm_elements(Hq, bq) > 3 * 4096
+            sc = TB._cv_krylov_seed(Hq, bq, 40; maxdim = 64, cutoff = 1e-12)
+            sg = TB._cv_krylov_seed(TB._to_gpu(Hq, ComplexF64), TB._to_gpu(bq, ComplexF64), 40;
+                                    maxdim = 64, cutoff = 1e-12)
+            @test !(TB.NDTensors.unwrap_array_type(sg[1]) <: Array)
+            sh = TB._to_cpu_mps(sg)
+            @test abs(inner(sh, sc)) / (norm(sh) * norm(sc)) ≈ 1 atol = 1e-10
+            for p in (bq, bn)
+                rs0 = get_correction_vector_gpu(Hq, p, 2.0; eta = 0.1, rounds = 0)
+                @test rs0.residual_method === :product && rs0.converged
+                @test rs0.G ≈ gq rtol = 1e-8
+            end
+            xq = +(gq * bq, (0.8 * gq / (5.0 + 0.1im)) * MPS(sq, "1"); alg = "directsum")
+            TB._RESIDUAL_MAX_ELEMENTS[] = 800.0                # md = 1 at χ = 2
+            ri = @test_logs (:warn, r"could not be certified") match_mode = :any get_correction_vector_gpu(
+                     Hq, bq, 2.0; eta = 0.1, x0 = xq, rounds = 0)
+            @test isinf(ri.residual) && !ri.converged
             TB._RESIDUAL_MAX_ELEMENTS[] = 1.0
-            rs = get_correction_vector_gpu(H, b, 0.3; eta = 0.05)
+            rs = @test_logs (:warn, r"could not be evaluated") match_mode = :any get_correction_vector_gpu(
+                     H, b, 0.3; eta = 0.05)
             @test isnan(rs.residual) && !rs.converged
         finally
             TB._RESIDUAL_MAX_ELEMENTS[] = old
@@ -143,5 +187,30 @@ using TensorBinding, ITensors, ITensorMPS, LinearAlgebra, Test
         fg = TB._linsolve_residual(Hg, bgpu, xg, z, -1.0; threshold = 0.5 * ic.floor)
         @test fc.method === :exact && fg.method === :exact
         @test fg.residual ≈ fc.residual atol = 2 * fc.floor
+
+        # product = :sketch (0.3.1) runs on the CPU only: refused on device tensors before any
+        # work, by the correction vectors, the kernel, the recursions and haydock_cf
+        sk(f) = occursin("on the CPU", msg(f))    # "runs" (the solvers), "run" (the kernel)
+        @test sk(() -> get_correction_vector_gpu(H, b, 0.3; product = :sketch))
+        @test sk(() -> TB.get_correction_vector(Hg, bgpu, 0.3; product = :sketch))
+        @test occursin("device", msg(() -> TB._sketch_apply(Hg, bgpu; cutoff = 1e-12)))
+        @test sk(() -> TB.chebyshev_foreach((n, T) -> nothing, Hg, bgpu, 4; maxdim = 8,
+                                            cutoff = 1e-10, product = :sketch))
+        Ig = TB._to_gpu(MPO(H.sites, "Id"), ComplexF64)
+        @test sk(() -> TB.chebyshev_foreach((n, T) -> nothing, Hg, Ig, 4; maxdim = 8,
+                                            cutoff = 1e-10, product = :sketch))
+        @test sk(() -> TB.haydock_cf(Hg, Ig, 3; product = :sketch))
+        # a default :sketch takes the product of 0.3 on device tensors, the start unread
+        @test TB._resolve_product(:kpm_vector, nothing, Hg; start = true) === :densitymatrix
+        @test TB._resolve_product(:kpm_vector, nothing, Hg, bgpu; start = bgpu) === :densitymatrix
+        # the Haydock default from a basis operator on the device: the zip-up, which runs there
+        p3 = TB.probe_state(H, 3)
+        Sg = TB._to_gpu(outer(p3', p3), ComplexF64)
+        @test TB._resolve_product(:haydock, nothing, Hg, Sg; start = Sg) === :zipup
+        @test length(TB.haydock_cf(Hg, Sg, 3)[1]) == 3
+        # the purifications' default (:sketch, 0.3.1) on device tensors: the zip-up loop
+        @test TB._resolve_product(:purification, nothing, Hg) === :zipup
+        @test TB._purification_product(nothing, "mcweeny_purify", Ig) === :zipup
+        @test sk(() -> TB.mcweeny_purify(Ig; maxiters = 1, product = :sketch))
     end
 end

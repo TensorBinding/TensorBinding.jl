@@ -61,10 +61,11 @@ end
     H._density_cache = nothing
     @test norm(densemat(dm(0.8, :kpm), H.sites) - Pocc(0.8)) < 0.1      # KPM: Jackson-smeared step
 
-    # ϵF = 0 is the old half-filled purification, bit for bit.
+    # ϵF = 0 is the old half-filled purification, bit for bit (the RPA purifies with the
+    # zip-up, which is no longer mcweeny_purify's default since 0.3.1).
     ρ0 = dm(0.0, :purification)
     H._density_cache = nothing
-    ρm = mcweeny_purify(H; maxiters=40, maxdim=100, cutoff=1e-12, tol=1e-10)
+    ρm = mcweeny_purify(H; maxiters=40, maxdim=100, cutoff=1e-12, tol=1e-10, product=:zipup)
     H._density_cache = nothing
     @test densemat(ρ0, H.sites) == densemat(ρm, H.sites)
 

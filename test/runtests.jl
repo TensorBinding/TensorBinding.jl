@@ -160,9 +160,14 @@ include("gpu_mps_ldos.jl")
 include("krylov_minres.jl")
 include("linsolve_residual.jl")
 include("correction_vector.jl")
+include("bugfix_cv_stall.jl")
+include("bugfix_cv_seed.jl")
 include("bugfix_cv_gpu.jl")
 include("correction_vector_gpu.jl")      # GPU twins of the correction vectors (0.3)
 include("rpa_column.jl")
+include("sketch_products.jl")            # randomized compression of products (0.3.1)
+include("sketch_solvers.jl")             # the solvers with product = :sketch (0.3.1)
+include("product_defaults.jl")           # product = nothing: the default by family (0.3.1)
 
 # Regression tests for the bugs found in the 2026-09 code audit
 # (docs/dev/REORGANISATION_TODO.md, "Bugs").
@@ -223,6 +228,16 @@ include("bugfix_layout_dense_warn_order.jl")   # the layout readers print no ITe
 include("bugfix_tdvp_expand.jl")             # Krylov-enlarged TDVP, expand_basis (0.3)
 include("bugfix_thouless_pump_endpoint.jl")  # the pump reads U(k·dt) with P(k·dt) (0.3)
 include("bugfix_valley_marker_normalisation.jl")  # the valley marker is doubled (0.3)
+include("bugfix_shift_open_range.jl")        # an open shift by q >= 2^L is zero (0.3.1)
+include("bugfix_green_krylov_sites.jl")      # get_green_krylov on non-qubit sites (0.3.1)
+include("bugfix_haydock_cutoff.jl")          # the size-aware zip-up cutoff of haydock_cf (0.3.1)
+include("bugfix_purification_precision.jl")  # a single-precision start warns (0.3.1)
+include("bugfix_sketch_blind_warning.jl")    # a sketched purification cut on a deep register warns (0.3.1)
+include("bugfix_ignored_keywords.jl")        # ignored keywords warn (0.3.1)
+include("bugfix_marker_cell_area.jl")        # a zero cell area is an error (0.3.1)
+include("bugfix_rms_error.jl")               # rms_error from the exact difference (0.3.1)
+include("bugfix_scf_real_profiles.jl")       # the SCF loops' Hartree densities are real (0.3.1)
+include("bugfix_sketch_default_limit.jl")     # the default sketch of the purifications: a memory limit (0.3.1)
 
 # The lattice builders as exact carry automata (src/lattice/automata.jl).
 _binary_include("automata.jl")

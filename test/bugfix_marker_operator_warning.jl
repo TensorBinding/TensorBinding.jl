@@ -25,8 +25,10 @@ using TensorBinding: get_Hamiltonian, chern_marker
     C_op   = @test_logs pat match_mode = :any chern_marker(H, xf, yf; kw...)
     C_flat = @test_logs pat match_mode = :any chern_marker(H, xf, yf; quenched=false, kw...)
 
-    # on these 32 states the two quenched evaluations agree (2e-6 apart, 10 Dec 2026)
-    @test marker(C_seq) ≈ marker(C_op) atol = 1e-5
+    # on these 32 states the two quenched evaluations agree: 2.6e-6 apart with the zip-up projector
+    # (10 Dec 2026), 8.5e-6 with the default :sketch of 0.3.1 (and :densitymatrix); each is within
+    # 1.3e-5 of a converged projector, the level of McWeeny's stopping tolerance (21 Dec 2026)
+    @test maximum(abs, marker(C_seq) - marker(C_op)) < 2e-5
     @test all(isfinite, marker(C_flat))
 end
 

@@ -324,7 +324,8 @@ complex only: `ComplexF64` (default) or `ComplexF32` (warned below
 `cutoff = 1e-4`).
 
 The integer `n` follows the existing NH convention: the partial recurrence runs
-to order `2n`.
+to order `2n`. The output is `(s²/π)·ρ(z)` (`s` the NH scale), not the density ρ(z), and not
+positive: see the normalisation of `nh_spectrum_grid`.
 """
 function get_nh_dos_grid_gpu(H::TBHamiltonian, xlims, nx::Int, ylims, ny::Int, n::Int;
                              scale::Union{Nothing,Real} = nothing,
@@ -405,7 +406,8 @@ long-form CSV outputs afterward. The scale and `dtype` keywords are those of
 When `seed` is an integer, each point uses a deterministic seed
 `seed + seed_stride * point_id`, where `point_id` defaults to the local point
 index. Supplying global flattened grid indices as `point_ids` makes stochastic
-samples reproducible independent of how the grid is tiled.
+samples reproducible independent of how the grid is tiled. The values are normalised as those
+of `get_nh_dos_grid_gpu`.
 """
 function get_nh_dos_points_gpu(H::TBHamiltonian, z_points, n::Int;
                                scale::Union{Nothing,Real} = nothing,
@@ -504,7 +506,8 @@ partial recurrence runs to order `2n`. The scale keywords are those of
 [`get_nh_dos_grid_gpu`](@ref); `dtype` is complex only (`ComplexF64` default,
 or `ComplexF32`). `source_row`/`source_col` select the block of the NH source
 term and `block_row`/`block_col` the block whose diagonal is traced;
-`point_ids` only labels the progress output.
+`point_ids` only labels the progress output. With the default blocks the values are
+`(s²/π)·ρ(z)`, not ρ(z), as those of `nh_spectrum_grid`.
 """
 function get_nh_dos_points_diag_trace_gpu(H::TBHamiltonian, z_points, n::Int;
                                           scale::Union{Nothing,Real} = nothing,
@@ -585,7 +588,7 @@ end
 Grid companion to [`get_nh_dos_points_diag_trace_gpu`](@ref): evaluates it on the
 `nx × ny` grid over `xlims × ylims` and returns `Z[iy, ix]` at
 `xgrid[ix] + im*ygrid[iy]`. The source and block rows/columns keep their
-defaults.
+defaults. Normalised as `nh_spectrum_grid`: `(s²/π)·ρ(z)`.
 """
 function get_nh_dos_grid_diag_trace_gpu(H::TBHamiltonian, xlims, nx::Int, ylims, ny::Int, n::Int;
                                         scale::Union{Nothing,Real} = nothing,

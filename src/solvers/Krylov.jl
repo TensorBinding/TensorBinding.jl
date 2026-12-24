@@ -11,11 +11,12 @@
 # KrylovKit's GMRES or MINRES (_minres_shifted, _minres_updater) as the local solver
 # of the sweeps; and the operator-level Haydock (Lanczos) recursion with its
 # continued fraction and resolvent MPO (haydock_cf, eval_haydock_cf,
-# haydock_resolve_mpo) with its Hilbert-Schmidt inner product _hs_inner.
+# haydock_resolve_mpo) with its Hilbert-Schmidt inner product _hs_inner (and
+# _hs_sandwich, Tr[A† H B], for its sketched steps).
 #
 # Entry points: get_green_krylov, haydock_cf, eval_haydock_cf, haydock_resolve_mpo
 # Depends on: core/Utils.jl (custom_mpo), core/MPOTools.jl (interleave_mpo),
-#   core/TBSystem.jl (TBHamiltonian).
+#   core/TBSystem.jl (TBHamiltonian), core/Sketch.jl (the sketched residual and steps).
 #
 # Section 2 moved here from physics/rpa/bubble.jl in Tier 1.
 
@@ -174,10 +175,9 @@ const _RESIDUAL_MAX_ELEMENTS = Ref(2.0^27)
 # ‖r‖² from the inner products is known to ± FLOOR_FACTOR·eps·S (measured: up to
 # 5.8·eps·S with the rms value alone), ‖r‖ from the direct sum to
 # ± EXACT_FLOOR_FACTOR·eps·√S (measured: up to 37·eps·√S), over correction vectors at
-# η = 1e-2…1e-8, Green's functions and Dyson systems of condition number up to 1e5
-# (examples/nontracked/fixes_checks/review_022/residual_floor.jl). The rms value alone
-# is too small a scale when A is large on a few states only: with one bond of strength
-# 1e3–1e5 on a chain the rounding reached 2e4·eps·S (review_022/rereview/b3_*).
+# η = 1e-2…1e-8, Green's functions and Dyson systems of condition number up to 1e5.
+# The rms value alone is too small a scale when A is large on a few states only: with one
+# bond of strength 1e3–1e5 on a chain the rounding reached 2e4·eps·S.
 const _RESIDUAL_FLOOR_FACTOR       = 32.0
 const _RESIDUAL_EXACT_FLOOR_FACTOR = 64.0
 
@@ -290,16 +290,266 @@ function _linsolve_residual(A::MPO, b::MPS, x::MPS, a0::Number, a1::Number;
     return (; residual = sqrt((r2 + f2) / nb2), floor = sqrt(f2 / nb2), method = :inner)
 end
 
+# Ax by zip-up, as (; y, capped): x and A brought to their first site (exact; a bond without
+# a link index gets a dimension-1 one), then one pass from the left that contracts a site of
+# x and of A onto the remainder and splits it by an SVD truncated to the step cutoff below
+# and `maxdim`. It holds χ_out·d·χ·w numbers at a time (χ, w, χ_out the bond dimensions of
+# x, A and the product), where the density-matrix `apply` holds (χ·w)² at every bond. y is
+# the product on the site indices of x, its tensors left-orthogonal up to the last one, so
+# that ‖y‖ = ‖y[n]‖.
+#
+# The step cutoff. An SVD's relative cutoff weighs what it drops against the step's tensor,
+# whose norm in this gauge is up to ‖A‖_F·‖x‖, while Ax has a norm up to σ‖x‖ (σ = ‖A‖₂:
+# `opnorm`, or _opnorm_estimate where not given), and ‖A‖_F exceeds σ by up to √D (D the
+# dimension of the site space) for an operator close to the identity. At `cutoff` itself,
+# a part of Ax that a channel of A small in Frobenius norm carries, a carry hop (one matrix
+# element of the remainder), weighed about 1/D against the identity's channel and was
+# dropped, in any gauge for one of the two bit orders: the hop of a probe in the middle of a
+# 2^44-site chain (0.7 of Ax, its norm on site 1 as the builders leave it), that of a probe
+# near the end of a 2^50-site chain with the bits in the other order (all of Ax), 1e-3 of Ax
+# on a 2^30-site chain in that order. The steps truncate at cutoff·σ²/‖A‖_F² instead, which
+# drops at most about √cutoff·σ‖x‖ of Ax per step (times up to √w, the norm of the
+# remainder), whatever the gauge and the bit order: on those chains the product then agrees
+# with the density-matrix one to 4e-9. Where σ
+# is not positive (Ax = 0 on the probe of the estimate), cutoff/D.
+#
+# `capped` says that `maxdim` cut singular values above the step cutoff at some step: y then
+# lacks part of Ax, by an amount nothing here measures. No host tensor enters, so it runs on
+# the device of A and x.
+function _zipup_mps(A::MPO, x::MPS; cutoff::Real, maxdim::Int,
+                    opnorm::Union{Real,Nothing} = nothing)
+    n = length(x)
+    if n >= 2
+        x, A = _with_links(x), _with_links(A)
+    end
+    x = orthogonalize(x, 1)
+    A = orthogonalize(sim(linkinds, A), 1)
+    σ = opnorm === nothing ? _opnorm_estimate(A, siteinds(x)) : Float64(opnorm)
+    f2 = norm(A[1])^2                                 # ‖A‖_F², its orthogonality centre
+    cutoff = (isfinite(σ) && σ > 0 && isfinite(f2) && f2 > 0) ?
+             cutoff * min(1.0, σ^2 / f2) : cutoff / _site_space_dim(siteinds(x))
+    y = MPS(n)
+    R = nothing
+    lc = Index[]
+    capped = false
+    for k in 1:n
+        s = commonind(A[k], x[k])
+        T = R === nothing ? x[k] * A[k] : (R * x[k]) * A[k]
+        T = replaceind(T, prime(s), s)
+        if k == n
+            y[k] = T
+            break
+        end
+        # one value more than maxdim shows whether maxdim binds; the SVD is computed in
+        # full either way, and only a capped step is split again
+        U, S, V = svd(T, s, lc...; cutoff, maxdim = maxdim == typemax(Int) ? maxdim : maxdim + 1,
+                      lefttags = "Link,l=$k")
+        if dim(commonind(U, S)) > maxdim
+            capped = true
+            U, S, V = svd(T, s, lc...; cutoff, maxdim, lefttags = "Link,l=$k")
+        end
+        y[k] = U
+        R = S * V
+        lc = [commonind(U, S)]
+    end
+    return (; y, capped)
+end
+
+# The bond dimension md allowed to a zip-up product of A and x (in the residual check,
+# _linsolve_residual_product, in an expansion round of the correction vectors, and in their
+# Krylov seed), from G = _RESIDUAL_MAX_ELEMENTS: one step holds md·χ·w·d numbers, at most
+# G/3, since its SVD holds about five times the step at its peak (5.4 times, measured on a
+# 4000×6000 matrix), and the MPS formed from the products (the product, a second one, the
+# direct sums of _linsolve_residual_product) at most about 6·n·d·md² when md ≥ χ + χ_b,
+# 3G: the order of what the inner-product check holds at its bound. (A zip-up's bonds are
+# not minimal, and grow with the register: the step cutoff is relative to ‖A‖_F²‖x‖², which
+# the later steps' tensors fall far below. The product needed 2.6χ to 4χ on a 2D penalty
+# operator on n = 14 qubits, more than the 2^7 of a canonical MPS there; 4χ and 6χ to 7.5χ
+# on chains of 2^30 and 2^50 sites; all of w·χ on an exciton register of 2^80, where the
+# step cutoff falls below eps². On n = 18 qubits the bound is 1365.) 0 when not even a
+# product of bond dimension 1 fits.
+function _zipup_maxdim(A::MPO, x::MPS)
+    G = _RESIDUAL_MAX_ELEMENTS[]
+    n, d = length(x), maximum(dim, siteinds(x))
+    m = min(G / (3 * Float64(maxlinkdim(x)) * Float64(maxlinkdim(A)) * d),
+            sqrt(G / (2 * n * d)), 2.0^40)
+    return floor(Int, m)
+end
+
+# The relative cutoff of the zip-up product in _linsolve_residual_product (ITensors' own
+# zip-up default).
+const _RESIDUAL_PRODUCT_CUTOFF = 1e-14
+
+# ‖(a0 + a1·A)x − b‖/‖b‖ where the contraction of _linsolve_residual would be too large,
+# from the product Ax of _zipup_mps at `cutoff` (bond dimension at most _zipup_maxdim) and
+# the exact direct sum of the terms, its norm read off the orthogonality centre, as
+# (; residual, floor, method = :product, estimate, maxdim): `estimate` = ρ, the norm of
+# that sum over ‖b‖. The floor adds three terms, each over ‖b‖:
+# - |a1|·‖Ax(100c) − Ax(c)‖ (an exact direct sum too), the change of the product at a 100
+#   times larger cutoff: about ten times the error of Ax(c) where the truncation error goes
+#   as √cutoff (on a 2D penalty operator, ten to thirteen times the product's error);
+# - |a1|·√(c·(n − 1))·σ‖x‖, the weight below the cutoff at n − 1 steps, which both products
+#   drop and their difference cannot show: a component of Ax under √c of the step's
+#   tensors, which the residual needs (η = 1e-7 on a two-level probe, a chain at
+#   η = 1e-3). σ is the larger of ‖Ax‖/‖x‖ and _opnorm_estimate (as in the floor of
+#   _linsolve_residual): the step's tensors carry A as a whole, so where x lies near the
+#   kernel of a large term of A (a penalty), ‖Ax‖ alone is far too small a scale (penalty
+#   Λ = 1e6 on six qubits: a vector wrong by 0.7 read 5e-6, in the builders' gauge). It is
+#   the scale of what a step drops (_zipup_mps truncates its steps at c·σ²/‖A‖_F²). Neither
+#   term is a bound (the steps' drops can add up, and the remainder of a step weighs them
+#   by up to √w), so `residual` = ρ + floor is an upper estimate. At the default cutoff
+#   the second term reaches 0.02 (the default rtol) at σ‖x‖/‖b‖ = 2e5/√(n − 1);
+# - the rounding of the product and the sum, _RESIDUAL_EXACT_FLOOR_FACTOR·eps·(|a0|‖x‖ +
+#   |a1|σ‖x‖ + ‖b‖).
+# Where the floor leaves the comparison with `threshold` open and comes from the cutoff, the
+# products are formed again at the cutoff that brings those two terms to a tenth of the
+# threshold (down to 1e-30); if `maxdim` binds there, the first result stands. Where
+# `maxdim` binds in the product (`capped`), its error is not known: residual = floor = Inf,
+# and `estimate` is all there is. method = :skipped (residual NaN) where not even a product
+# of bond dimension 1 fits, or n < 2. A bond of x or b without a link index gets a
+# dimension-1 one (_with_links).
+function _linsolve_residual_product(A::MPO, b::MPS, x::MPS, a0::Number, a1::Number;
+                                    threshold::Real = Inf,
+                                    cutoff::Real = _RESIDUAL_PRODUCT_CUTOFF)
+    n  = length(x)
+    xl = n >= 2 ? _with_links(x) : x
+    bl = n >= 2 ? _with_links(b) : b
+    md = n >= 2 ? _zipup_maxdim(A, xl) : 0
+    md >= 1 || return (; residual = NaN, floor = NaN, method = :skipped, estimate = NaN,
+                         maxdim = md)
+    nb, nx = norm(bl), norm(xl)
+    σA = _opnorm_estimate(A, siteinds(xl))
+    function evaluate(c)
+        # its own variables: the function's ρ, ft, fr, capped must survive a capped retry
+        local Ax, capped, nAx, r, ρ, d, σ, ft, fr
+        Ax, capped = _zipup_mps(A, xl; cutoff = c, maxdim = md, opnorm = σA)
+        nAx = norm(Ax[n])
+        r   = iszero(a0) ? +(a1 * Ax, -1 * bl; alg = "directsum") :
+                           +(a0 * xl, a1 * Ax, -1 * bl; alg = "directsum")
+        orthogonalize!(r, 1)
+        ρ   = norm(r[1]) / nb
+        r   = nothing
+        d   = +(_zipup_mps(A, xl; cutoff = 100c, maxdim = md, opnorm = σA).y, -1 * Ax;
+                alg = "directsum")
+        orthogonalize!(d, 1)
+        σ   = nx > 0 ? max(σA, nAx / nx) : σA
+        ft  = abs(a1) * (norm(d[1]) + sqrt(c * (n - 1)) * σ * nx) / nb
+        fr  = _RESIDUAL_EXACT_FLOOR_FACTOR * eps(Float64) *
+              (abs(a0) * nx + abs(a1) * σ * nx + nb) / nb
+        return ρ, ft, fr, capped
+    end
+    ρ, ft, fr, capped = evaluate(cutoff)
+    if !capped && isfinite(threshold) && ft > fr && ρ - ft - fr <= threshold < ρ + ft + fr
+        c1 = clamp(cutoff * (0.1 * threshold / ft)^2, 1e-30, cutoff / 100)
+        e1 = evaluate(c1)
+        e1[4] || ((ρ, ft, fr, capped) = e1)
+    end
+    f = capped ? Inf : ft + fr
+    return (; residual = ρ + f, floor = f, method = :product, estimate = ρ, maxdim = md)
+end
+
+# The bond dimension md allowed to a sketched sum of A·x and states (the residual check and
+# the expansion rounds of the correction vectors with `product = :sketch`, 0.3.1), from
+# G = _RESIDUAL_MAX_ELEMENTS: the sketch keeps the left sketches of every site, about
+# n·χ·(w + 2)·s numbers for s ≈ 1.5·md test vectors, a step of about 3·d·χ·w·s and the cores,
+# about 2·n·d·s²; together at most 3G, the budget of the zip-up path (_zipup_maxdim). Unlike
+# the zip-up's bound it falls with the number of sites. 0 when not even md = 1 fits.
+function _sketch_maxdim(A::MPO, x::MPS)
+    G = 3 * _RESIDUAL_MAX_ELEMENTS[]
+    n, d = length(x), maximum(dim, siteinds(x))
+    a = 2.0 * n * d
+    c = (n + 3d) * Float64(maxlinkdim(x)) * (Float64(maxlinkdim(A)) + 2)
+    s = (-c + sqrt(c^2 + 4a * G)) / (2a)
+    return floor(Int, min(s / 1.5, 2.0^40))
+end
+
+# ‖(a0 + a1·A)x − b‖/‖b‖ from a sketched sum (`product = :sketch` of the correction vectors,
+# 0.3.1) where the contraction of _linsolve_residual would be too large, as
+# (; residual, floor, method = :sketch, estimate, maxdim). r is formed in one randomized
+# compression of its terms (_sketch_sum), with bond dimension at most _sketch_maxdim, and its
+# norm read at the orthogonality centre: `estimate` = ρ. The truncation is absolute: each
+# bond drops at most c = (0.01·threshold·‖b‖)²/(n − 1) of weight, so that the estimate is good
+# to a few hundredths of `threshold`. A relative cutoff would not do: near convergence r is
+# the truncation noise of x, of flat spectrum, which a cutoff relative to ‖r‖ keeps in full
+# (and the zip-up of _linsolve_residual_product truncates against ‖A‖·‖x‖, far larger than r).
+# The sketch is the orthogonal projection of r on the bases it found, so ρ can only read low;
+# what it misses is about what the cutoff drops at each bond, since the sketch doubles until
+# it covers the kept rank with its oversampling, or on a flat spectrum (many values each below
+# the cutoff, which a narrow sketch sees too little of to widen) up to R/s times that at a bond
+# of rank bound R and sketch s. The floor adds, over ‖b‖:
+# - √(3c·tails), tails = Σⱼ max(1, Rⱼ/sⱼ) over the bonds the sketch does not cover exactly
+#   (_sketch_sum's `info`): what the sketch can miss (0.01·threshold·√(3·tails/(n − 1)));
+# - the square root of the weight the truncation dropped (known; at most 0.01·threshold);
+# - the rounding of the sum, _RESIDUAL_EXACT_FLOOR_FACTOR·eps·(|a0|‖x‖ + |a1|σ‖x‖ + ‖b‖)
+#   (σ = _opnorm_estimate), as for the products. A cancellation of the terms below their
+#   rounding also blurs the bases the sketch finds; that happens only where r is at this
+#   floor anyway.
+# An upper estimate, not a bound, and only where the sketch sees every bond it does not cover:
+# deeper than its product test vectors see (_sketch_visible_bits, `blind`), a product component
+# of r that is not a basis state (the phase vectors see those, and so what a stalled carry hop
+# leaves, at any depth) can drop out of the bases even far above the flat part of r, and ρ
+# reads low with a small floor (|+⟩ on 100 qubits at weight 0.03 read 6e-11; real test
+# vectors, which missed basis states too, read a residual of 1.0 as 6e-9 on 80 qubits).
+# There a residual that would be certified goes to the zip-up
+# estimate instead
+# (_linsolve_residual_product, method :product), which keeps such components;
+# one above `threshold` is not certified either way and stays, possibly low. The test vectors
+# are those of `_RESIDUAL_SKETCH_SEED`, not those of the round residuals. Without a finite
+# `threshold` the cutoff is relative,
+# `_RESIDUAL_PRODUCT_CUTOFF` of ‖r‖², and the first term is √(3c·tails)·ρ. Where `maxdim`
+# binds (the cutoff alone would keep more), residual = floor = Inf and `estimate` is all there
+# is; method = :skipped (NaN) where not even md = 1 fits, or n < 2.
+const _RESIDUAL_SKETCH_SEED = 7919
+
+function _linsolve_residual_sketch(A::MPO, b::MPS, x::MPS, a0::Number, a1::Number;
+                                   threshold::Real = Inf)
+    n  = length(x)
+    md = n >= 2 ? _sketch_maxdim(A, x) : 0
+    md >= 1 || return (; residual = NaN, floor = NaN, method = :skipped, estimate = NaN,
+                         maxdim = md)
+    nb, nx = norm(b), norm(x)
+    σA = _opnorm_estimate(A, siteinds(x))
+    terms = iszero(a0) ? ((a1, A, x), (-1, nothing, b)) :
+                         ((a0, nothing, x), (a1, A, x), (-1, nothing, b))
+    absolute = isfinite(threshold)
+    c    = absolute ? (0.01 * threshold * nb)^2 / (n - 1) : _RESIDUAL_PRODUCT_CUTOFF
+    info = Ref{Any}()
+    r  = _sketch_sum(terms; cutoff = c, maxdim = md, info, absolute, seed = _RESIDUAL_SKETCH_SEED)
+    ρ  = norm(r[n]) / nb
+    ft = sqrt(3 * c * info[].tails) * (absolute ? 1 / nb : ρ) + sqrt(info[].dropped) / nb
+    fr = _RESIDUAL_EXACT_FLOOR_FACTOR * eps(Float64) *
+         (abs(a0) * nx + abs(a1) * σA * nx + nb) / nb
+    f  = info[].capped ? Inf : ft + fr
+    info[].blind && ρ + f <= threshold &&
+        return _linsolve_residual_product(A, b, x, a0, a1; threshold)
+    return (; residual = ρ + f, floor = f, method = :sketch, estimate = ρ, maxdim = md)
+end
+
+# Writes the bound on the residual contractions: "2^27" where it is a power of 2.
+function _elements_str(G::Real)
+    p = log2(G)
+    return isinteger(p) ? "2^$(Int(p))" : string(round(Int, G))
+end
+
 # One line, once per session and function, when the residual check was skipped; `then`
 # says what the caller does about it.
 function _residual_skipped_info(fname::AbstractString, x::MPS, A::MPO, then::AbstractString)
+    G = _RESIDUAL_MAX_ELEMENTS[]
     @info "$fname: the residual check was skipped: at bond dimensions " *
           "$(maxlinkdim(x)) (solution) and $(maxlinkdim(A)) (operator) its contraction " *
-          "would hold more than 2^27 numbers (2 GiB) at a time. $then" maxlog=1 _id=Symbol(
+          "would hold more than $(_elements_str(G)) numbers " *
+          "($(round(16G / 2^30; sigdigits = 3)) GiB in ComplexF64) at a time. $then" maxlog=1 _id=Symbol(
           fname, :_residual_skipped)
     return nothing
 end
 
+
+# The interleaved register of the vectorized G (row r on the odd sites, column c on the
+# even ones): sites 2k − 1 and 2k have the dimension of site k of H. Qubits when every site
+# is one, as up to 0.3.0, whose `siteinds("Qubit", 2N)` failed on a site of another
+# dimension (the sublattice site of kagome, Lieb, dice; a spin or Nambu factor fused there).
+_vec_sites(sites) = all(s -> dim(s) == 2, sites) ? siteinds("Qubit", 2length(sites)) :
+                    [Index(dim(sites[(k + 1) ÷ 2]), "Site,n=$k") for k in 1:2length(sites)]
 
 # Start of the linsolve sweeps of get_green_krylov. :random (from v0.2.2): |I⟩⟩ plus
 # 0.1·(a random MPS of bond dimension 8 from `rng`), with its bond bases enlarged by an
@@ -346,7 +596,7 @@ end
 #
 # Measured at the default settings on open chains, clean and with one impurity (V = 2),
 # at ω = 2.3, 0.5 (η = 0.1), −2.05 (η = 0.05) and 1.0 (η = 0.03), against analytic
-# elements (examples/nontracked/fixes_checks/green_krylov_sizeaware_cutoff*.jl):
+# elements:
 #   2^14–2^30 sites: chain ends, middle bond (both directions) and impurity site to 4e-6
 #     or better; ‖G(z − H) − 1‖_F ≤ 4e-2; no warning.
 #   2^34, 2^36: the same elements to 1e-4, except the impurity chain at the band edge
@@ -400,7 +650,7 @@ function get_green_krylov(H_mpo::MPO, sites::Vector{<:Index}, ω_phys::Real;
     D      = _site_space_dim(sites)
     cutoff = something(cutoff, _green_krylov_cutoff(D))
     N      = length(sites)
-    sites2 = siteinds("Qubit", 2N)
+    sites2 = _vec_sites(sites)
     z      = ComplexF64(ω_phys + im * η)
     rhs    = _vec_mps_from_mpo(MPO(sites, "Id"), sites2)
 
@@ -634,9 +884,25 @@ end
 # the seed norm threw a DomainError), with the product truncated before the trace.
 _hs_inner(A::MPO, B::MPO) = inner(A, B)
 
+# Tr[A† H B] of MPOs on the same sites, H acting on B from the left (H·B as `apply` forms
+# it), contracted exactly site by site without forming H·B: an environment of χ_A·χ_H·χ_B
+# numbers. The Rayleigh quotient aₙ of haydock_cf with `product = :sketch` (0.3.1), which
+# forms HΦₙ only inside the sketched sum of the next vector.
+function _hs_sandwich(A::MPO, H::MPO, B::MPO)
+    Ad = sim(linkinds, dag(A))
+    Hp = prime(H)                                  # legs (s'', s'), links primed
+    E  = ITensor(one(ComplexF64))
+    for j in eachindex(B)
+        _, bra = _mpo_site_pair(Ad, j)
+        E = E * B[j] * Hp[j]                       # B's s' with H's s: legs (s'', s)
+        E = E * replaceind(Ad[j], bra, prime(bra))
+    end
+    return scalar(E)
+end
+
 """
-    haydock_cf(H_mpo::MPO, seed::MPO, N_steps::Int; maxdim=200, cutoff=1e-8,
-               verbose=false)
+    haydock_cf(H_mpo::MPO, seed::MPO, N_steps::Int; maxdim=200, cutoff=nothing,
+               verbose=false, product=nothing)
         -> (a, b, basis, norm0)
 
 Haydock (Lanczos) recursion with H_mpo acting on MPO vectors from the left.
@@ -659,11 +925,52 @@ recovered via `haydock_resolve_mpo(a, b, basis, z)`.
 
 `H_mpo` must be Hermitian (then H· is Hermitian for Tr[A† B] and every aₙ is real);
 the seed may be any MPO on the same sites, real or complex.
+
+`product` sets how each step is formed. `:zipup` is the step of 0.3: the product H·Φₙ by
+ITensors' `apply` (its zip-up for two MPOs) at `maxdim` and `cutoff`, aₙ from it, and the
+two sums, each truncated. `:sketch` (0.3.1) takes aₙ = Tr[Φₙ† H Φₙ] from an exact
+contraction and forms H·Φₙ − aₙΦₙ − bₙΦₙ₋₁ in one randomized compression (successive
+randomized compression, Camaño, Epperly and Tropp, arXiv:2504.06475), truncated once at
+`maxdim` and `cutoff` relative to its norm: no environments, and a cost linear in the bond
+dimension of `H_mpo`. Its random test vectors are fixed for each step, so a call gives the
+same result every time (with the same number of BLAS threads: where the sketch drops weight,
+the result moves with it). CPU only.
+
+`nothing`, the default (0.3.1), is `:sketch` when `seed` is a basis operator |x⟩⟨y| up to a
+factor (bond dimension 1 and one nonzero entry on every site; dense tensors on the host), and
+`:zipup` from any other seed and on QN blocks or device arrays. The sketch's test vectors are
+products, which see a basis operator at any depth but can lose a sum of many, such as the
+identity, on a deep register where `maxdim` binds: on the open square lattice of 2^20 × 2^20
+sites in the binary order, at `maxdim` 16–32, G(z) from the identity and from I + 0.3H was up
+to 16 times further from exact near the band centre than with `:zipup` (at `cutoff = 1e-8`;
+at the default of 0.3.1 its G moved by at most 1.4 times there, where `maxdim` binds), while
+from |x⟩⟨x| at
+the carries it was up to 60 times closer at `maxdim` 16–64 in both layouts (at most 1.5 times
+further in those runs, 2.1 times on a spinful lattice with Rashba coupling at `maxdim` 8). The
+rule assumes an `H_mpo` that keeps a basis operator local: under a momentum-frame or rotated
+MPO, which spreads it over the register in one step, pass `product = :zipup`. The sketch does
+not keep a chiral symmetry under truncation: on a bipartite lattice its aₙ are of the order of
+the truncation error where the exact ones vanish (from |x⟩⟨x| up to 1e-3 at `maxdim` 16;
+`:zipup` keeps them at its cutoff level, 1e-6 to 1e-13).
+
+`cutoff = nothing` (0.3.1) is `min(1e-8, 0.1/D)` for the zip-up step, D the dimension of the
+site space, and `1e-8` for the sketch, whose truncation is relative to the norm of the sum
+it forms. The zip-up step truncates relative to the norm of H·Φₙ, which spreads over the
+register: at a fixed `1e-8` (the default up to 0.3.0) it lost the carry hop of a chain from
+about 2^26 sites (b off by 0.19 at 2^26, 0.41 from 2^28 to 2^40 from |x⟩⟨x| at the carry, so
+G 41–99 % off), which a cutoff of at most about 0.4/D keeps.
 """
 function haydock_cf(H_mpo::MPO, seed::MPO, N_steps::Int;
-                    maxdim::Int   = 200,
-                    cutoff::Real  = 1e-8,
-                    verbose::Bool = false)
+                    maxdim::Int     = 200,
+                    cutoff::Union{Nothing,Real} = nothing,
+                    verbose::Bool   = false,
+                    product::Union{Nothing,Symbol} = nothing)
+    product = _resolve_product(:haydock, product, H_mpo, seed; start = seed)
+    product in (:zipup, :sketch) || throw(ArgumentError(
+        "haydock_cf: product is :zipup or :sketch, got $(repr(product))"))
+    product === :sketch && _check_sketch_host(H_mpo, seed)
+    cutoff = something(cutoff, product === :zipup ?
+                       min(1e-8, 0.1 / _site_space_dim(_mpo_ket_sites(seed))) : 1e-8)
 
     a     = zeros(Float64, N_steps)
     b     = zeros(Float64, N_steps)
@@ -678,14 +985,22 @@ function haydock_cf(H_mpo::MPO, seed::MPO, N_steps::Int;
     for n in 1:N_steps
         basis[n] = Phi_curr
 
-        HPhi = apply(H_mpo, Phi_curr; maxdim=maxdim, cutoff=cutoff)
-        a[n] = real(_hs_inner(Phi_curr, HPhi))
+        if product === :sketch
+            a[n]  = real(_hs_sandwich(Phi_curr, H_mpo, Phi_curr))
+            terms = n > 1 ?
+                ((1, H_mpo, Phi_curr), (-a[n], nothing, Phi_curr), (-b[n], nothing, Phi_prev)) :
+                ((1, H_mpo, Phi_curr), (-a[n], nothing, Phi_curr))
+            r = _sketch_mpo_sum(terms; cutoff, maxdim, seed = n)
+        else
+            HPhi = apply(H_mpo, Phi_curr; maxdim=maxdim, cutoff=cutoff)
+            a[n] = real(_hs_inner(Phi_curr, HPhi))
 
-        r = +(HPhi, (-a[n]) * Phi_curr; maxdim=maxdim)
-        ITensorMPS.truncate!(r; cutoff=cutoff)
-        if n > 1
-            r = +(r, (-b[n]) * Phi_prev; maxdim=maxdim)
+            r = +(HPhi, (-a[n]) * Phi_curr; maxdim=maxdim)
             ITensorMPS.truncate!(r; cutoff=cutoff)
+            if n > 1
+                r = +(r, (-b[n]) * Phi_prev; maxdim=maxdim)
+                ITensorMPS.truncate!(r; cutoff=cutoff)
+            end
         end
 
         b_next = sqrt(max(0.0, real(_hs_inner(r, r))))

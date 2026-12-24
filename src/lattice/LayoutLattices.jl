@@ -267,6 +267,7 @@ end
 # _native_sublattice_hamiltonian.
 function _build_sublattice_native(entry, params, L; scale = nothing, tol = nothing,
                                   maxdim = nothing, ref_sites = nothing, kwargs...)
+    _warn_sublattice_kwargs(entry.name, kwargs)
     Lx = get(kwargs, :Lx, L ÷ 2)
     Ly = get(kwargs, :Ly, L - Lx)
     args = Tuple(_param(params, k, v; scalar = k === :t) for (k, v) in pairs(entry.defaults))

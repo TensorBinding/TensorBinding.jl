@@ -5,6 +5,566 @@ reading of semantic versioning: before 1.0, a change in the minor number (0.1 �
 is breaking, and a change in the last number (0.1.0 → 0.1.1) adds features or fixes
 bugs without breaking the API.
 
+## [0.3.1] — 2026-12-24
+
+This release keeps the 0.3 API. It adds the randomized compression of MPO products
+(`product = :sketch`) and makes it the default where it was validated, repairs the
+correction vectors on large registers, and fixes the bugs listed under **Fixed**. For
+existing calls:
+
+- The first five entries under **Changed results** change defaults, and each names the
+  keyword that restores the numbers of 0.3.0: `product = :densitymatrix` for the vector
+  Chebyshev recursions, `product = :zipup` with `cutoff = 1e-8` for `haydock_cf`,
+  `expand_product = :densitymatrix` for the Krylov expansion of TDVP, and
+  `product = :zipup` for the purifications, the SCF loops and the markers' projector. The
+  purifications' default computes by the zip-up each product whose sketch would need more
+  than 4 GiB (from χ ≈ 77–185), with a note; its numbers there are not those of 0.3.0. QN
+  blocks, arrays on a device and the GPU twins keep their products. The other entries are
+  fixes: the expansion rounds and the cold-start seed of the correction vectors,
+  `rms_error` (which the SCF loops stop on), and a Chern marker with a zero cell area, now
+  an `ArgumentError`; and the SCF loops now give the Fock builder the Hermitian part of ρ
+  and read their Hartree densities from the real part of its diagonal, which on a
+  complex-valued model moves them under every product, at the level of ρ's Hermiticity
+  defect.
+- New warnings, each once per session: a single-precision start of the purifications on a
+  deep register, a sketched purification cut at `maxdim` on a deep register, a sketched
+  product whose sketches would fill the memory, and keywords that `get_Hamiltonian` and
+  `get_scf(…, :pwave)` drop.
+- The result of `get_correction_vector` gains `residual_method`, as its last field.
+
+### Added
+
+- **Randomized compression of sums of products** (internal: the kernel of `product = :sketch`).
+  `_sketch_sum` forms Σᵢ cᵢ·Wᵢ·xᵢ (`Wᵢ` an MPO or the identity, `xᵢ` states) and
+  `_sketch_mpo_sum` Σᵢ cᵢ·Aᵢ·Bᵢ (MPOs, `Bᵢ` acting first), with `_sketch_apply` and
+  `_sketch_product` for one term, by successive randomized compression (Camaño, Epperly and
+  Tropp, arXiv:2504.06475): a random sketch of about 1.5 times the bond dimension of the
+  result, then one SVD sweep to `maxdim` and `cutoff`, relative to the norm of the result as
+  in ITensors. It never forms the bond χ_W·χ_x of the exact product, its cost is linear in
+  the bond dimension of the MPO, and it truncates in the true metric, which the zip-up does
+  not. The test vectors come from a counter-based generator of the package, so a seed gives
+  the same vectors, to rounding, in every Julia version, and the same call the same bits.
+  Where nothing is cut the result is exact to 1e-12; at a cutoff it keeps the bonds of the
+  SVD truncation of the exact product, with the same error; at a `maxdim` below the rank, on
+  random operators, its error is within 1.2 times that truncation's. The test vectors are
+  products of complex random vectors on the sites, every fourth a phase vector (a real sum
+  takes their real and imaginary parts, so its result stays real). They see a basis state (a
+  probe, a carry, a matrix unit of an operator) with weight 1 at any depth (up to about s/4
+  of them at a bond, s the sketch size), and another component that is itself a product state
+  with a weight that falls off with the number of qubits to the left of a bond: where a bond's
+  spectrum has more directions than the sketch, such a component can be lost on registers
+  deeper than about 10·log2(s) − 25 qubits (10 fewer for a real sum), even far above the rest
+  of the sum. Real product test vectors lose such components, basis states included, from 10
+  to 40 qubits at s = 16 to 1000. Dense tensors on the CPU only, Diag tensors included.
+  Test `test/sketch_products.jl`.
+- **`product = :sketch` for the operator recursions and the purifications** (opt-in for the
+  operator recursions; the default of the purifications, see *Changed results*). The KPM
+  operator recursions (`KPM_Tn`, `get_dos_trace`, `get_ldos_spatial` in `:mpo` mode,
+  `get_bands`, `get_qpi`) form each step
+  2H̃·T_n − T_{n−1} in one randomized compression, truncated once in the true metric; the
+  purifications (`mcweeny_purify`, `sp2_purify`, `get_density`, `sign_mpo`, the SCF loops, the
+  markers' projector) multiply with it. It holds no environments and its cost is linear in
+  the bond dimension of the first factor, but it keeps a sketch of every left block until
+  its backward pass: about 3χ³ numbers per bond in the McWeeny update, against the 8χ³ of the
+  zip-up's largest intermediate (0.3 GB more than the zip-up at χ = 96 on 14 sites, 92 GB of
+  sketches at χ = 500 on 24 sites in ComplexF64); it warns when that exceeds half of the free
+  memory, and the purifications' default has a fixed limit (under *Changed results*). On the
+  open 2^20-site chain and the
+  2^12 × 2^12
+  square lattice of the true-metric test, the ends, edges and corners of `T_n` hold to 1e-6,
+  as with `:densitymatrix`. On a Chern insulator (bond dimension of H 8), a single step at
+  χ = 64–128 on 2^12 and 2^16 states ran 1.5–5× faster than with `:densitymatrix`, its error
+  within 1.04 times that of the best truncation (density matrix: 1.05–1.43), and McWeeny at
+  χ = 32–64 on 2^12 and 2^14 states ran 7–50× faster, its distance to the exact projector
+  4–28 % smaller (4 cores each). On a deep register in the binary layout it loses accuracy
+  inside the
+  lattice at a saturated bond: on a 2^20 × 2^20 square lattice at χ = 64, the bulk and carry
+  elements of `T_n` were 2.5–15× further from exact than with `:densitymatrix` (the corners
+  closer), though at equal time the sketch at χ = 64 was closer than `:densitymatrix` at
+  χ = 32 on every element. The `:auto` layout showed no such loss on the square lattice, but
+  did on the honeycomb lattice: on 2^12 × 2^12 cells (N = 40) its interior elements were 2–21×
+  (most 3–12×) further from a converged reference at χ = 32–64. On a spinful square lattice
+  with Rashba coupling (`:auto`) it was closer inside and up to 3.3× further at the edge, on an
+  AAH chain between 2.3× further and 4.8× closer. The operator recursions therefore keep
+  `:densitymatrix` as their default. CPU only: refused on device
+  tensors. Test `test/sketch_solvers.jl`.
+- **`product = :sketch` for the vector Chebyshev recursions** (the default from a basis
+  state: see *Changed results*). `KPM_Tn_mps`, `get_ldos_online`, `get_dos_stochastic`,
+  `get_exciton_ldos`, `get_exciton_ldos_spatial`, `get_exciton_ldos_separation`,
+  `get_exciton_bands` and `get_exciton_continuum` take a new keyword `product`: `:sketch`
+  forms each step `2H̃·φ_k − φ_{k−1}` in one randomized compression, truncated once in the
+  true metric; `:densitymatrix` is the step of 0.3 (density-matrix `apply` and `+`).
+  `get_ldos_spatial` in `:mps` mode and `KPM_Tn(…; mode = :mps)` take it through their
+  `product` (its values other than `:sketch` give the vector step of 0.3). On the package's
+  models (Chern, square and honeycomb lattices, exciton registers; bond dimension of H 3–12;
+  2^20 to 2^50 states) a step at χ = 64–256 ran
+  1.9–6.8× faster on 4 cores. At χ = 64–128 the error of the spectral function was 1.9–43×
+  lower in 9 of 12 cases, the same in one and 7–20 % higher in two (2D exciton); at χ = 256
+  the two products were within 25 % of each other. From the end, the middle, a cat state and
+  a standing wave of chains of 2^24 to 2^60 sites, the moments (N = 100) are within 2e-6 of
+  exact (`:densitymatrix`: 3e-5); these vectors stay at bond dimensions 2–4. From a basis
+  state on deep registers whose vectors fill the bonds (quasiperiodic chains of 2^40 sites,
+  square lattices of 2^20 × 2^20 sites with a quasiperiodic potential, a pair register of
+  2^40 states; `maxdim` 4–100), the moments were as close to exact as with `:densitymatrix`
+  or closer in all 21 comparisons. From a superposition, the test vectors' blind spot
+  (above) shows: on an open chain with a quasiperiodic potential (N = 60), the moments from
+  |+⟩ were 1.8–2.7 times further from exact than with `:densitymatrix` at 2^20 sites and
+  3.5–18 times at 2^40 and 2^60, where `maxdim` (16–32) bounds the bonds; from a complex
+  plane wave they were between 1.5 times further and 7 times closer, and once the cutoff
+  limits the bonds, as close or closer from both. A basis state does not help under an H
+  that spreads it over the register in one step (a momentum-frame or rotated MPO): |0…0⟩
+  under a chain rotated by a Hadamard on every site gives the moments of |+⟩, 18 times
+  further at 2^40 sites and χ = 32. CPU only.
+- **`product = :sketch` for the correction vectors** (opt-in). `get_correction_vector` takes
+  `product`: `:auto`, the default, is the behaviour of 0.3; `:sketch` forms the products and
+  sums outside the sweeps by randomized compression: the products `H·v` of the cold-start
+  seed, the residual `r` of an expansion round (its three terms at once, truncated relative
+  to ‖r‖ rather than the product relative to ‖Hx‖), and, above the size bound of the residual
+  check, the estimate of the residual (`residual_method = :sketch`). That estimate truncates
+  at an absolute cutoff, `(0.01·rtol·‖b‖)²/(n − 1)` per bond, since a converged `r` is
+  truncation noise of flat spectrum that a relative cutoff keeps in full. The sketch is an
+  orthogonal projection of `r`, so it can only read low; its floor adds what it can miss on
+  the bonds it does not cover exactly, the weight it dropped and the rounding of the terms:
+  an upper estimate, not a bound. Where its bond dimension bound binds, `residual = Inf`, as
+  for the products. On registers deeper than its test vectors see (above), the sketch can
+  miss a product-state component of r and read the residual low (|+⟩ on 100 qubits, weight
+  0.03, read as 6e-11): there a residual that would pass `rtol` is evaluated by the zip-up
+  estimate
+  instead (`residual_method = :product`). The seed and the rounds can miss the same
+  components there; on long registers `:auto` is the safer choice. `get_ldos_cv`,
+  `get_exciton_ldos_cv` and `refine_bound_state` pass it on.
+  On the 2D exciton register (2^24 states, MPO bond 12), the seed took 4.3 s, against 7.4 s
+  (density matrix) and 23.2 s (zip-up), with an overlap of 1 − 7e-14. The round residual of a
+  vector of bond 64 (residual 2.92) was 5–7× faster and had an error of 0.72 / 0.27 of ‖r‖ at
+  `maxdim` 64 / 128, against 0.98 / 0.67. Its residual estimate, 2.9239 (exact 2.9238), took
+  6.8 s against 13.3 s for the zip-up estimate. CPU only. Test `test/sketch_solvers.jl`.
+- **`product = :sketch` for `haydock_cf` and the Krylov basis expansion of TDVP.**
+  `haydock_cf` takes `product`: `:zipup` is the step of 0.3 (`apply`, then two truncated
+  sums); `:sketch` takes aₙ = Tr[Φₙ† H Φₙ] from an exact contraction and forms
+  HΦₙ − aₙΦₙ − bₙΦₙ₋₁ in one randomized compression, truncated once in the true metric (the
+  default from a basis operator, under *Changed results*); `get_bubble_mpo_haydock` passes it
+  on as `haydock_product`. On a 5-qubit operator space the sketched recursion matches a dense
+  Lanczos to 1e-8. Against exact Lanczos coefficients: from |x⟩⟨x| at the carry of a chain of
+  2^40 sites (30 steps, `maxdim` 64) the zip-up at the cutoff `1e-8` of 0.3 loses the carry hop
+  (b off by 0.41; from about 2^26 sites, the cutoff being relative; its default since 0.3.1
+  keeps it, under *Changed results*) and the sketch is exact (1e-14).
+  On open square lattices of 2^10 × 2^10 and 2^20 × 2^20 sites in both layouts (24 steps),
+  from |x⟩⟨x| at the carries, G(z) at two energies was up to 60 times closer to exact than
+  with `:zipup` at `cutoff = 1e-8` where `maxdim` (16–64) binds, and at most 1.5 times
+  further; on a spinful 2^20 × 2^20 lattice with Rashba and Zeeman terms, from |x,σ⟩⟨x,σ|,
+  8–210 times closer at
+  `maxdim` 16–32 and up to 2.1 times further at `maxdim` 8. From the identity and I + 0.3H,
+  the operator space's |+⟩, it was closer in 22 of 24 comparisons in the `:auto` layout (the
+  two others at errors of 1e-5), but in the binary order up to 16 times further near the band
+  centre on 2^20 × 2^20 sites at `maxdim` 16–32 (up to 6 times on 2^10 × 2^10), where the
+  sketch also breaks the chiral symmetry under truncation: aₙ from the identity about 0.2
+  where the exact ones vanish (zip-up 3e-6). These lossy figures move by 10–20 % with the
+  number of BLAS threads (4 here). From the Haydock bubble's seed I⊗P − P⊗I on registers of
+  20 and 24 qubits, G was between 2.3 times further and 70 times closer; it was not measured
+  on deeper registers. `tdvp_evolve` and `evolve_with_tdvp` take `expand_product` for the
+  Krylov vectors of `expand_basis`: `:densitymatrix`, the vectors of 0.3; `:sketch`; or `:auto`
+  (the default, under *Changed results*), the sketch where no bond it leaves uncovered lies
+  deeper than its test vectors see (the rule of its `blind` flag, a simulated depth, not a
+  guarantee) and the density matrix elsewhere. Under hopping terms the bond of H|ψ⟩ grows by
+  at most 2 on a chain, which the sketch (sized max(1.5m, m + 10) from `maxdim` m) always
+  holds exactly; on the x bonds of a 2D binary register it grows to 2χ + 2, held exactly while
+  `maxdim` does not bind. On open square lattices of 2^20 × 2^20 sites in both
+  layouts (T = 1.5, `maxdim` 16), from a site at the carries, a 4 × 4 block, random amplitudes
+  on 9 × 9 cells and, in the binary layout, a standing wave of the whole lattice plus a site,
+  the evolved state was the same with both products to three digits at `maxdim` 16 (1e-4 to
+  3e-4 off; at `maxdim` 8 the vectors differ, by 4–21 %, but the error is the truncation's, as
+  without the enlargement; plain
+  TDVP, which misses the carry hop, 1.14 off from the site). Where a term multiplies the bond
+  (a potential) and the state sits near `maxdim`, the sketch truncates, and on a deep register
+  it can drop the very directions the enlargement is for: on an AAH chain of 2^60 sites, from
+  a deep product state plus a generic state of bond 12 at `maxdim` 16, the sketched vectors
+  missed the momenta k ± a that the potential adds: the product-state part of the evolved
+  state came out 89 times further from its exact evolution than with `:densitymatrix`, with
+  none of its weight in k ± a (143 times at V = 0.5, 25 times at 2^40; a lower bound of the
+  state's error), each time with the sketch's `blind` set. From random amplitudes on 40 × 40
+  cells of a 2^10 × 2^10
+  lattice (bond dimension 40) the sketched vectors made the evolution 3 times faster at
+  `maxdim` 64 in the binary layout (one run each) and as fast in `:auto`, with the same
+  error. CPU only. Tests `test/sketch_solvers.jl` and `test/product_defaults.jl`.
+
+### Changed
+
+- **`product = nothing` is the default wherever a CPU function takes a product.** `nothing`
+  resolves to a default for each family of methods: `:sketch` for the Chebyshev recursions on
+  vectors from a basis state, for `haydock_cf` from a basis operator and for the
+  purifications (the densities, the SCF loops, the markers' projector; under *Changed
+  results*); `:auto` for the Krylov expansion of TDVP (`expand_product`: the sketch where its
+  test vectors see every bond it leaves uncovered, else the density matrix; under *Changed
+  results*); and the product of 0.3 elsewhere, where the results do not change:
+  `:densitymatrix` for the Chebyshev recursions on vectors from other starts and on operators
+  (`KPM_Tn`, `get_dos_trace`, `get_ldos_spatial` in `:mpo` mode, `get_bands`, `get_qpi`), and
+  `:zipup` for `haydock_cf` from other seeds, the Haydock bubble's among them
+  (`haydock_product` of `get_bubble_mpo_haydock`). Where a default is `:sketch`, it falls
+  back to the product of 0.3 on tensors the sketch does not take (QN blocks, arrays on a
+  device); an explicit `:sketch` throws there. A density matrix requested at the default
+  reuses a cached one at its key that a true-metric product purified (`:sketch`,
+  `:densitymatrix`, `:exact`, `:wide`), and purifies again over a zip-up one, such as the RPA
+  bubbles leave (they keep `:zipup` and reuse any). An explicit true-metric product still
+  reuses only its own. `:zipup` and `:lean` now reuse only a projector of the zip-up loop:
+  they took any, so after a default call they would have returned the sketched projector in
+  place of the zip-up result they ask for. The `:kpm` density (`get_density`, the markers'
+  projector, the SCF loops at `density_method = :kpm`) keeps the zip-up. The correction
+  vectors keep `product = :auto`, and the GPU twins (`*_gpu`) their own defaults. Test
+  `test/product_defaults.jl`.
+
+### Changed results
+
+- **The vector Chebyshev recursions from a basis state default to `product = :sketch`**
+  (`get_ldos_online`, `get_ldos_spatial` in `:mps` mode, `get_dos_stochastic`,
+  `get_exciton_ldos`, `get_exciton_ldos_spatial` and `get_exciton_ldos_separation`, whose
+  probes are basis states, and `KPM_Tn_mps` and `KPM_Tn(…; mode = :mps)` when `psi0` is
+  one): each step is one randomized compression, truncated once in the true metric (the
+  figures under *Added*). From any other start the default stays `:densitymatrix`, the step
+  of 0.3: `KPM_Tn_mps` from a superposition, and `get_exciton_bands` and
+  `get_exciton_continuum`, whose momentum-frame H spreads a pair state over all k in one
+  step (their probes are sums over k, or with `k_list` basis states that this H spreads).
+  On deep registers the sketch's test vectors can lose such a sum where `maxdim` binds
+  (under *Added*); for the same reason, a recursion from a basis state under an MPO that
+  spreads it (a momentum-frame or rotated operator, passed to `KPM_Tn_mps` or wrapped in a
+  `TBHamiltonian`) needs `product = :densitymatrix`. `product = :densitymatrix` gives the
+  results of 0.3, and so does the default on QN blocks and on arrays on a device. The GPU
+  twins keep their step, so a CPU function and its twin now differ as the two products do:
+  at the level of the cutoff, and by the moves below where `maxdim` binds. Where `maxdim`
+  does not bind, the sketch truncates each step to the cutoff: on pair registers of 2^10
+  and 2^12 states and disordered square lattices of 16 × 16 and 32 × 32 sites at full rank
+  (N = 100 and 300, the default cutoff), its LDOS was 1.3–2.3 times closer to that of the
+  untruncated recursion than with `:densitymatrix`, and 4.5–25 times faster on one thread;
+  on the deep registers under *Added*, where the cutoff limits the bonds, its moments were
+  1.1–3.6 times closer. On the small registers of the golden tests the density-matrix step
+  mostly kept weights below its cutoff, which the sketch drops (a Schmidt weight of 2.5e-9
+  at a cutoff of 1e-8, on a pair register of 64 states): 19 cases (the stochastic DOS, the
+  exciton LDOS, one spatial LDOS) moved by 9e-10 to 1.1e-7 of their norm; in three of them,
+  at a cutoff of 1e-12, the sketch reproduced the untruncated recursion to 2e-15. Seven
+  cases truncated at `maxdim` 2 or 3 moved by 2.5–21 % of their norm: against the
+  untruncated recursion the sketch was closer in six (1.3–4.9 times, exact in
+  `KPM_Tn_mps/tb/chain3/maxdim2`) and 16 % further in one
+  (`exciton/ldos/vector_hodc_maxdim3`). The golden data of these 26 cases are regenerated,
+  in both layouts.
+- **`haydock_cf` from a basis operator defaults to `product = :sketch`** (a seed |x⟩⟨y| up
+  to a factor: bond dimension 1, one nonzero entry on every site): aₙ from an exact
+  contraction and each step in one randomized compression, truncated once in the true metric
+  (the figures under *Added*). On chains from about 2^26 sites this also repairs the default:
+  the zip-up step at the cutoff of 0.3 (`1e-8`) loses the carry hop there, and the
+  recursion from a site at a carry came out O(1) wrong (b off by 0.41 at 2^40 sites; 0.43 on
+  a spinful chain), where the sketch is exact. The sketch does not keep a chiral symmetry
+  under truncation: on a
+  bipartite lattice, from |x⟩⟨x|, the aₙ that vanish exactly reach 1e-3 at `maxdim` 16 (0.3:
+  1e-9 to 1e-8), so a particle–hole-symmetric LDOS comes out slightly asymmetric. From any
+  other seed
+  the default stays `:zipup`, the step of 0.3, at a cutoff that is now size-aware (the next
+  entry; below 2^23 states the results do not change): the identity
+  and sums such as I + aH, which the sketch can lose near the band centre on deep registers in
+  the binary order (under *Added*), and by the same rule the seed I⊗P₂ − P₁⊗I of
+  `get_bubble_mpo_haydock` (not measured beyond 24 qubits). A basis seed under an MPO that
+  spreads it over the register in one step (a momentum-frame or rotated operator) needs
+  `product = :zipup`.
+  `product = :zipup` with `cutoff = 1e-8` gives the results of 0.3, as does the default on QN
+  blocks and on arrays on a device below 2^23 states. The one golden case with a basis seed
+  (`haydock_projector_seed`, 8 sites, nothing cut) moves by rounding (3e-15); no golden data
+  are regenerated. Test `test/product_defaults.jl`.
+- **The zip-up step of `haydock_cf` defaults to `cutoff = min(1e-8, 0.1/D)`** (D the
+  dimension of the site space; `cutoff = nothing`, and the sketch keeps `1e-8`). The zip-up
+  step truncates relative to the norm of H·Φₙ, which spreads over the register, and at the
+  fixed `1e-8` of 0.3 it lost the carry hop of a chain from about 2^26 sites: from |x⟩⟨x| at
+  the carry the b were 0.19 off at 2^26 sites and 0.41 from 2^28 to 2^40, so G was 41–99 %
+  off; a bond seed at the carry likewise. At the new default they are exact to 2e-14 up to
+  2^40 sites (3e-13 at 2^48, 2.5e-10 at 2^60), in the same time. On 2D sum seeds (the
+  identity and I + 0.3H on 2^20 × 2^20 sites at `maxdim` 16 and 32), where `maxdim` binds, G
+  is as close to exact within 1.4 times either way, and a run takes up to 2.2 times longer
+  (3.7 s against 2.8 s at most). Below 2^23 states the default is `1e-8` as before: no golden
+  case moves. `get_bubble_mpo_haydock` passes its own `cutoff = 1e-8` and is unchanged. Test
+  `test/bugfix_haydock_cutoff.jl`; `test/product_defaults.jl` now names `cutoff = 1e-8` where
+  it shows the loss.
+- **The Krylov basis expansion of TDVP defaults to `expand_product = :auto`** (`tdvp_evolve`
+  and `evolve_with_tdvp` with `expand_basis = true`): each vector H^k|ψ⟩ is formed by the
+  sketch where its test vectors see every bond it leaves uncovered, and by the density-matrix
+  `apply` of 0.3 elsewhere (the figures under *Added*). The choice is made for each vector
+  from the bond
+  dimensions, before the product: the sketch is taken when no bond its first sketch would
+  leave uncovered lies deeper than its test vectors see (the rule of its `blind` flag, which
+  can only turn false as the sketch widens). The guard is on coverage, not on the start, since
+  the vectors come from evolved states. In the runs under *Added* it took the sketch for the
+  site and block starts on the 2^20 × 2^20 lattices, for the bond-40 start on 2^10 × 2^10
+  sites and on the 1024-site AAH chain of the `evolve_with_tdvp` docstring, and the density
+  matrix for the random start in the binary layout and for the start that defeats the sketch
+  on the 2^40-site AAH chain. Where it takes the sketch, the results move at the level of the
+  truncation: on the AAH chain every error at a finite `cutoff` is unchanged to the digits
+  printed; at `cutoff = 0`, where the rounding-level singular values decide, the errors with
+  the enlargement every four steps rose from 1.8e-11 and 1.6e-7 to 2.2e-10 and 3.8e-7, and
+  with one enlargement went from 9e-14 and 3.9e-10 to 1.0e-13 and 1.3e-13 (the docstring
+  quotes both). A call in which it declines every vector gives the result of 0.3, bit for bit;
+  the choice is per vector, so a declined vector can follow a sketched one. The guard keeps the
+  measured failures above out, but the depth rule is not a guarantee: on AAH chains of 2^20 to
+  2^39 sites from the same kind of start, where it took the sketch for some vectors, the error
+  of the product-state part was 0.87–1.7 times that with the density matrix (1.7 at 2^20,
+  where every variant is limited by the truncation), and at 2^30 a sketched first vector lost
+  the k + a component entirely, without harm to the evolved state (its later vectors were
+  declined).
+  `expand_product = :densitymatrix` gives the results of 0.3 everywhere, and so does the
+  default on QN blocks and on arrays on a device. No golden case uses `expand_basis`; no golden
+  data are regenerated. Tests `test/product_defaults.jl` (the guard: the sketch from a site
+  and from a site plus |+⟩ on a 2^40-site chain, recovering the hop that plain TDVP misses;
+  the density matrix for the deep product state plus a generic state on a 2^40-site AAH
+  chain) and `test/bugfix_tdvp_expand.jl` (its accuracy tests for both products).
+- **The purifications default to `product = :sketch`** (`mcweeny_purify`, `sp2_purify`,
+  `get_density` with `:mcweeny` and `:sp2`, `sign_mpo`, `get_ldos_drho`, `get_dos_drho`, the
+  SCF loops and the markers' projector). Each product is one randomized compression,
+  truncated once in the true metric, with exact sums and the cutoff of the true-metric
+  products, `min(1e-8, 1e-4/D)` (the figures under *Added*). It replaces the zip-up loop of
+  0.2 and 0.3, which truncates in a non-orthonormal basis and loses the boundary and the
+  one-site features of the projector.
+  - **1024 cells of four 2D lattices** (a bond saturated at χ = 32, McWeeny and SP2): the
+    sketched loop came 1.7–7× closer to the exact projector than the zip-up (bulk entries
+    2.7–14×, boundary rows 1.5–12×), and within 0.9–1.5× of `:densitymatrix` at 4–26× less
+    time.
+  - **Deep 2D registers**, χ = 32 and 64, single entries against exact windows:
+    - the lattices: the honeycomb lattice with a mass on 2^12 × 2^12 cells in the `:auto`
+      layout, where the operator recursions' sketch lost, and a staggered square lattice on
+      2^12 × 2^12 and 2^20 × 2^20 cells in the binary order;
+    - in 11 of the 12 runs the sketch's largest entry error was below the zip-up's, and level
+      in the last (5.5e-2 against 5.4e-2): 2e-4 to 9e-4 on the honeycomb (zip-up 7e-2 to
+      0.37), and 5e-4 to 1.4e-2 on the square lattice at χ = 64 (zip-up 5e-2 to 0.18, the
+      larger ones on the y carries of 2^20 × 2^20 cells); at χ = 32 the bond limits the
+      products on the square lattice, at 3e-2 to 6e-2 for the sketch and `:densitymatrix`
+      and 5e-2 to 0.13 for the zip-up;
+    - inside the square lattice it trailed in places: away from the carries its bulk entries
+      were 2–3.6× further than the zip-up's in three of the eight runs (9e-4 against 3e-4);
+    - on the honeycomb its largest entry error was within 0.4–3× of `:densitymatrix`'s
+      (single entries 0.04–9×), and `:densitymatrix` ran 2.4–3.3× faster there;
+    - on 2^20 × 2^20 cells at χ = 64 its interior entries were 2–110× further than
+      `:densitymatrix`'s (most 8–50×; 4e-6 to 1.2e-4 against 1e-7 to 4e-6), a wider gap
+      than the operator recursions' sketch had there (2.5–15×). It was 2–6× closer at the
+      corners (1.4× further at the edge in the SP2 run), and the density matrix took 10–50×
+      the time (78 min against 1.5 min for McWeeny); at equal time (the sketch at χ = 64,
+      `:densitymatrix` at χ = 32) the sketch was closer on 17 of 18 groups of entries;
+    - it took 1.1–2× the zip-up's time;
+    - these are insulators with a wide gap: no deep Chern insulator, BdG or 2D SCF run was
+      made.
+  - **Deep chains at a binding `maxdim`:** at a `maxdim` just below the rank of the
+    projector on registers deeper than about 30 qubits, the sketch can be worse than the
+    zip-up at the boundary (it then warns: under *Fixed*). On a gapped chain (on-site ±1)
+    of 2^32 to 2^60 sites at `maxdim` 8 and 10 its end entries were 0.08–0.8 off in five of
+    sixteen runs,
+    against the zip-up's 6e-2. At `maxdim` 16 and 40 it was the closest of the three: 1e-4 at
+    the ends, where the zip-up was 6e-2 off at the ends and 0.26 on the middle carry hop, as
+    was `:densitymatrix` on 2^60 sites.
+  - **Magnetic Hubbard SCF loops** of six iterations on chains of 2^16 and 2^20 sites with an
+    impurity, against the same six iterations done densely (on 2^10 and 2^11 sites, converged
+    in size): the worst site was 6e-3 to 1e-2 off, as with the density matrix (2e-2 for
+    SP2). With the zip-up it was 7e-2 to 0.2, and SP2's electron number was up to 2 off.
+  - **The trace:** the sketch keeps it less well than the density matrix. On the 1024-cell
+    lattices it was 2e-3 to 1 electron off, against 2e-4 to 0.3 (the zip-up 7e-2 to 3); on
+    the deep 2D registers up to 1400× the density matrix's error; in the SCF loops above the
+    electron number was 5e-4 to 1e-2 off, against 3e-6 to 3e-5. This matters where the
+    particle count is read off ρ (`sp2_purify`, the SCF loops' `particle_error`,
+    `get_dos_drho`).
+  - **Imaginary parts:** the sketch's test vectors are complex, so on a model stored in
+    complex numbers the imaginary parts that the zip-up gave as exact zeros come out at the
+    level of the truncation: 1e-14 to 1e-13 in the markers where little is cut, up to 4e-6 on
+    the diagonal of ρ in a default magnetic loop on 2^7 sites. The SCF loops read their
+    Hartree densities from the real part of that diagonal, so their mean-field H stays
+    Hermitian to rounding (read as they were, these parts made it non-Hermitian at 1e-6 and
+    the magnetic and s-wave loops warned on every iteration; test
+    `test/bugfix_scf_real_profiles.jl`). They do so under every product: a zip-up ρ, Hermitian
+    only to its cutoff, leaves such parts on a complex-valued model too, and there the loops
+    move from 0.3 at that level (not measured; on a real model nothing changes). The BdG
+    pairing amplitudes, complex in general, are read as they are.
+  - **An explicit `cutoff`** is now checked against the true-metric default: for example
+    `get_density(H; cutoff = 1e-5)` on 2^12 sites warns that the cutoff can lose the
+    boundary. It is used as given.
+  - **Memory:** the sketch holds a sketch of every left block until its backward pass, about
+    3χ³ numbers per bond in the McWeeny update against the 8χ³ of the zip-up's largest
+    intermediate. At χ = 500 on 24 sites in ComplexF64 that is 92 GB of sketches and 188 GB
+    with the transients of a step, where that intermediate is 16 GB. The default therefore
+    computes by the zip-up each product whose pass would need more than 4 GiB, counted where
+    the kernel sizes the pass (from the bonds of the two factors, `maxdim` and the sketch
+    size, not from the free memory; a count of the arrays a pass holds and its steps
+    allocate, which the resident peak exceeded by 1.4× in one measurement, the rest garbage
+    not yet collected): in the update on two-level sites at a binding `maxdim` from
+    χ ≈ 185 / 167 / 155 on 2^20 / 2^30 / 2^40 states (146 / 132 / 122 in complex numbers),
+    and from χ ≈ 116 / 105 / 97 (92 / 83 / 77) with `maxdim` well above the bond, where the
+    first sketch is sized from twice the bond of the second factor; a smaller bond under a
+    large `maxdim` stays sketched (at χ = 30 a pass needs at most 0.25 GiB up to 2^40
+    states). Such a product is assembled as for `product = :lean`, slice by slice
+    and with less memory than the sketch, at the loop's cutoff but not below 1e-11 (the
+    default cutoff is lower from about 2^24 states; a note of its own says so), and truncated
+    once at the loop's cutoff and `maxdim`; the loop keeps its exact sums and residual. It
+    says so once per session, a run that stops above `tol` names these products in its
+    warning, and a `product = :sketch` request does not reuse a projector from such a loop.
+    `product = :sketch` sketches every product. No golden case reaches the limit. Test
+    `test/bugfix_sketch_default_limit.jl`.
+  - **What does not change:** the default falls back to `:zipup` on QN blocks and on arrays
+    on a device. The GPU twins keep their products, the RPA bubbles purify with the zip-up
+    (and reuse any projector cached at their key, so after a default `get_density` its
+    sketched one), and the `:kpm` density is unchanged.
+    `product = :zipup` gives the results of 0.3, except in the SCF loops on a complex-valued
+    model, which the reading of the densities above and the Hermitian part of ρ (an entry
+    below) move at the level of ρ's Hermiticity defect. To keep that true after a default
+    call, a `:zipup` or `:lean` request no longer reuses a projector of another product (under
+    *Changed*).
+  - **Golden data:** 40 cases move, the same set in both layouts (`scftopo`), and are
+    regenerated:
+    - the idempotency residual of the purified projectors fell from 3e-5–2e-4 to 4e-10–4e-8
+      (in the two cases run at the defaults, from 1.2e-4 and 1.4e-4 to 1.3e-5 and 1.7e-5),
+      and their entries moved by up to 3e-4; ‖S² − 1‖ of `sign_mpo` fell from 3.3e-4 to
+      6e-5;
+    - the SCF densities and pairing amplitudes moved by up to 5e-5;
+    - `cdw_local_mcweeny_complement` now converges at the first iteration (rms 6e-9);
+    - the Chern, winding, valley and pump markers moved by up to 7e-4. The Hofstadter
+      markers of the 4 × 4 test lattice, zero up to noise, fell from 5e-4–7e-4 to
+      3e-5–8e-5;
+    - the quenched pump moved from −7.83e-3 to −7.93e-3;
+    - the gap value of `get_dos_drho` fell from 1.07e-3 to 5.8e-7;
+    - 4 of the 16 ±Inf entries of `plain_sequential_l1` (a degenerate call at `l = 1`)
+      flipped sign.
+
+    The CPU references of the GPU golden data keep the zip-up (`product = :zipup` in their
+    calls). Tests:
+    - `test/product_defaults.jl`: the default of every entry point, the QN fallback and the
+      cache table;
+    - `test/correction_vector_gpu.jl`: the device fallback;
+    - the purification, SCF and marker tests, which now name `:zipup` where they pin the
+      zip-up loop, and check the stop rules on both loops.
+- **The expansion rounds of the correction vectors form `r = (z − H)x − b` with a zip-up
+  product** of `H` and `x` at the sweeps' cutoff and bond dimension 2·`maxdim` (at most the
+  bound above) and the direct sum of the terms, truncated in canonical form, instead of the
+  density-matrix `apply` and `+`, which held (χ_x·χ_H)² numbers at every bond. Where the
+  rounds converged, `G` is unchanged to about 1e-11, within the solver's accuracy (exciton
+  registers, the stall of the test). A vector still unconverged after its rounds
+  (`converged = false`) can come out different (by 5e-11 and 12 % in two such cases). No
+  golden case moves (none holds a correction vector).
+- **Above 3·2^27 numbers, the Krylov seed of a cold start is built from zip-up products**
+  (the seed entry under *Fixed*). Where 0.3.0 had the memory for the density-matrix
+  products, a correction vector now starts from a slightly different seed, and the sweeps
+  can stop elsewhere within their tolerance: with the products forced on a small exciton
+  register at η = 1e-3, seeds equal to 1 − 3e-14 in overlap ended with `G` 5e-5 apart, both
+  with a residual below `rtol` (8e-5 and 6e-4). Below the bound nothing changes; no golden
+  case moves.
+- **`rms_error`, which the SCF loops stop on, reads the exact difference.** It took the norm
+  of `a - b`, ITensorMPS's density-matrix sum, which truncates against the norms of `a` and
+  `b`: a difference far below the profiles was partly or wholly dropped (a 1e-6 bump on 4 of
+  128 sites over 0.5, rms 1.8e-7, read 4.4e-8), so a loop could stop on a residual it did not
+  see. It is now the norm of the direct sum, which can only read larger: a loop can run longer
+  and stop elsewhere. No golden case moves. `scf_magnetic_hubbard_gpu` keeps its own residual.
+  Test `test/bugfix_rms_error.jl`.
+- **`scf_meanfield` gives its `fock_builder` the Hermitian part** (ρ + ρ†)/2 of the density
+  matrix, an exact sum truncated at the rule of the term sums and capped at the loop's
+  `maxdim` (the sum has up to twice the bond of ρ). A truncated density matrix is Hermitian
+  only to its cutoff (‖ρ − ρ†‖/‖ρ‖ = 1.7e-4 for the zip-up one on an 8-site chain at `1e-8`,
+  1.4e-5 with either true-metric product); the builder was given ρ itself, the Fock term
+  −V ∘ ρ copied its defect, and the mean-field H of the next iteration was non-Hermitian at
+  2e-5 to 1e-4 with the zip-up product, with a warning. The Fock loops are now quiet with
+  every product, and the loops' Hermiticity warning no longer advises `:densitymatrix` for
+  them. No golden case moves. Test `test/bugfix_hermiticity_warning.jl`.
+- **A Chern marker whose cell area is zero is an `ArgumentError`.** The marker divides by
+  the area |a₁ × a₂| of the unit cell, with a₂ read at cell 2^l; when 2^l is not the row
+  length of `xfunc` and `yfunc` (`l = 0`, or `l = 1` on a 4 × 4 lattice: a₂ = (2, 0) ∥ a₁)
+  the area was 0 and every local marker ±Inf or NaN, with no error. The error names the
+  cells and the vectors. The golden case `plain_sequential_l1` (both layouts), which pinned
+  that degenerate call, now pins the error and is regenerated. Test
+  `test/bugfix_marker_cell_area.jl`.
+
+### Fixed
+
+- **`get_correction_vector` could return a stalled vector with no warning.** Where the
+  contraction of its residual check would hold more than 2^27 numbers (χ_x²·χ_H²·d: a bond
+  dimension of `x` beyond about 70 on an operator of bond 113), the check was skipped with a
+  message once per session, and the residual-expansion rounds with it (`NaN > rtol` is
+  false). A vector on which the two-site sweeps had stalled, with `G` no longer moving, came
+  back with `converged = false` as the only sign: on a 16×16 pair register every such solve
+  stopped at bond 128 with `G` wrong by about 2e-3. The residual is now estimated there from
+  a zip-up product of `H` and `x` and the exact sum of its terms, and the rounds run on it.
+  Its floor adds the change of the product at a 100 times larger cutoff and the weight below
+  the cutoff, which both products drop, on the scale of ‖H‖·‖x‖: an upper estimate, not a
+  bound. On an 8×8 version of the same register (bond 64) it read 0.2427 for a stalled
+  vector (true residual 0.2422) and 4e-4 for a converged one (true 8e-10), and one round
+  took `G` from 4e-4 to 1e-11 off. The product truncates its steps on the scale ‖H‖·‖x‖ of
+  `Hx`, not relative to the steps' own tensors, which grow up to √D times larger (D the
+  dimension of the site space) and on long registers dropped carry hops: 0.7 of `Hb` for a
+  probe in the middle of a 2^44-site chain, in either bit order; with the bits least
+  significant first, 1e-3 of `Hv` for a vector of the Krylov seed on 2^30 sites; and a
+  residual of 1.71 read 1.39 on 2^50 sites. The product's bond dimension is bounded so that
+  it holds about as much as the check at its bound (a step a third of that, for its SVD);
+  where the bound binds, its error is unknown and `residual = Inf`, and the rounds run.
+  Where not even a product of bond dimension 1 fits, `residual = NaN` and no round runs.
+  Either way `converged = false` and the call warns, at every call (on an `eta_path`, at
+  its last point). The result gains `residual_method` (`:inner`, `:exact`, `:product` or
+  `:skipped`), as its last field. The GPU twins run the same code. Test
+  `test/bugfix_cv_stall.jl`.
+- **The cold-start Krylov seed of `get_correction_vector` ran out of memory for a probe of
+  large bond dimension.** Its products `H·v` were density-matrix `apply`s, whose
+  environments hold (χ_v·χ_H)² numbers at every bond, all at a time, and the first one
+  starts from the probe itself: for a one-bond current source on a 16×16 pair register
+  (χ_b = 162, χ_H = 113) that was 10.8 GiB, and the cold starts ran out of 16 GB.
+  Where a product would hold more than 3·2^27 numbers (about 6 GiB: its environments and
+  one step), it is now a zip-up, bounded as the residual's products above and truncated to
+  `seed_maxdim` in canonical form, with a message once per session; below, the seed is that
+  of 0.3.0, bit for bit. On an 8×8 version of the register, with the zip-ups forced, the
+  seed has an overlap of 1 − 4e-12 with the density-matrix one and is built 4.8 times
+  faster. The seed also starts `refine_bound_state` and the LDOS scans, and the GPU twins
+  run the same code. Test `test/bugfix_cv_seed.jl`.
+- **An open shift past the register was not zero.** `build_shift_mpo` keeps the low L bits
+  of q in its carry chain: right on a torus (the shift by q mod 2^L), but an open shift by
+  |q| ≥ 2^L leaves the register from every state, and `shift_mpo(sites, q; cyclic = false)`,
+  `build_shift_mpo(sites, q, false)` and `shift_pair_mpos` returned the open shift by
+  |q| mod 2^L instead (by 2^L: the identity; ‖K − exact‖ = 2.83 at q = ±8 on 3 qubits). They
+  now return the zero operator there, and the hops built on them vanish: an open
+  `add_hopping!(H, t; nn = 2^L)` added an on-site 2·Re t, and `kineticNNN` and the 1D
+  non-Hermitian directional hops with a range of 2^L or more a shorter hop. Shifts by
+  |q| < 2^L and every cyclic shift are unchanged. Test `test/bugfix_shift_open_range.jl`.
+- **`get_green_krylov` failed on a Hamiltonian with a site of dimension other than 2** (the
+  sublattice site of kagome, Lieb and dice, or a spin or Nambu factor fused there): its
+  vectorized register was `siteinds("Qubit", 2N)`, and building the start threw a "different
+  space" error, as did `get_bubble_mpo(…; GF_method = :krylov)` on such a lattice. Each site
+  of H now gives two sites of its own dimension; on qubits the register is built as before.
+  On a kagome lattice of 2 × 2 cells, G is within 1e-6 of the dense inverse. Test
+  `test/bugfix_green_krylov_sites.jl`.
+- **A single-precision start of the purifications lost the boundary of a deep register with
+  no warning.** `mcweeny_purify(ρ0)` and `sp2_purify(ρ0, Nel)` run in the element type of
+  `ρ0`, and Float32 does not resolve the rows that a deep register sets apart (the chain
+  ends, the carries: weights of about 1/D of ρ). On a gapped chain the McWeeny result from a
+  Float32 start was off the Float64 one by 2e-4 at 2^20 sites, 4e-3 at 2^28, 7e-3 at 2^32
+  and 5e-2 at 2^40, at any cutoff (a floor at 10·eps(Float32)² zeroed the carry hop at
+  2^40). A Float16 or Float32 start on the host with more than 2^24 states now warns, once
+  per session and function; the result is computed as before. The `TBHamiltonian` methods
+  build their start in Float64 (to 3e-7 of the Float64 run from a Float32 H), so only a
+  start passed by hand reaches this. Test `test/bugfix_purification_precision.jl`.
+- **A sketched purification at a binding `maxdim` on a deep register could lose the
+  boundary with no warning** (the default product since this release). Where the last
+  product of the loop was cut at `maxdim` on a bond deeper than the sketch's test vectors
+  see (its `capped` and `blind` flags), the loops now warn, once per session and loop, that
+  the boundary and the carries can drop out and that `maxdim` should be raised; the result is
+  computed as before. On a gapped chain (on-site ±1) of 2^16 to 2^60 sites, McWeeny and SP2
+  at `maxdim` 6 to 40 (60 converged runs), the 26 runs whose end entries were more than 1e-3
+  off (2.8e-3 to 0.8, all at `maxdim` 6 to 10) warn, and one of the 34 others (4.2e-4 off;
+  the rest 1.2e-4 to 2.3e-4). On 2D lattices at χ = 32 (the honeycomb lattice with a mass, a
+  Haldane-type Chern insulator, a spinful square lattice with spin–orbit coupling, a
+  staggered square lattice) it warns from 2^24 states, where `maxdim` limits every product,
+  on one of the four at 2^16 and on none at 2^10. The flags are those of the loop's last
+  square, not of the product that made the returned iterate: a rule from these runs, not a
+  bound. Test `test/bugfix_sketch_blind_warning.jl`.
+- **Keywords that a call does not use were dropped without a word.** `get_Hamiltonian` on
+  the multi-atom lattices (honeycomb, kagome, Lieb and the other sublattice presets) ignores
+  `cutoff` (their build tolerance is `tol`; `cutoff` is the name in the direct builders) and
+  a boundary other than open (`bc` or `boundary`, `bc` first as in the builders; they are
+  built open), and `get_scf(H, U, :pwave)` in the binary order does not pass `distance` on
+  (its bonds are nearest neighbours). Each now warns once per session, naming the keyword or
+  function to use (`tol`, or `scf_pwave_equalspin(H0, U; distance)`); the results are
+  unchanged. Test `test/bugfix_ignored_keywords.jl`.
+- **Documentation.** The non-Hermitian KPM outputs are (s²/π)·ρ(z), s the scale, smoothed
+  over about 3.2·s/N_c, integrating to N·s²/π (one site's density with `mode = :mps`: s²/π)
+  and not positive: a Conventions bullet of the Solvers page and the docstrings of
+  `nh_spectrum_grid`, `nh_reconstruct_spectral_mps` (whose formula now matches the code, with
+  the Jackson weight one order below the textbook one) and the four GPU twins say so. The
+  `honeycomb_nnn_hamiltonian` docstring notes that a complex `t2` is not C₃-symmetric (its
+  bonds along (1, 0) carry the opposite phase of their C₃ partners; the `"chernhex"` preset
+  builds Haldane-type phases).
+
 ## [0.3.0] — 2026-12-15
 
 Site layouts: the builders now return Hamiltonians in the site order that keeps the bonds of

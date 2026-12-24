@@ -5,7 +5,8 @@
 # ComplexF64, and the CPU solvers of solvers/CorrectionVector.jl run unchanged on the device
 # tensors: ITensorMPS.linsolve with KrylovKit's GMRES or the package's MINRES, the Krylov
 # seed, the residual check with its exact-sum fallback (_linsolve_residual, whose norm
-# estimate builds its state on the operator's device since 0.3.0). `x` comes back to the
+# estimate builds its state on the operator's device since 0.3.0) and its zip-up estimate
+# above the size bound (_linsolve_residual_product). `x` comes back to the
 # CPU, and the device memory is released before the twin returns.
 #
 # ComplexF64 only, so there is no `type` keyword (an ArgumentError names it): the rounding
@@ -58,7 +59,8 @@ _cv_x_to_host(r) = merge(r, (; x = _to_cpu_mps(r.x)))
 
 """
     get_correction_vector_gpu(H, b::MPS, ω; <get_correction_vector keywords>)
-        -> (; G, x, residual, residual_floor, converged, maxlinkdim, sweeps, rounds)
+        -> (; G, x, residual, residual_floor, converged, maxlinkdim, sweeps, rounds,
+              residual_method)
 
 `get_correction_vector` on a GPU: the same arguments, keywords and result, with `x` on
 the CPU (ComplexF64). `H` (a `TBHamiltonian` or an MPO), `b` and `x0` are uploaded in
@@ -70,9 +72,10 @@ The solve is in double precision only, and a `type` or `dtype` keyword is an
 `ArgumentError`: the rounding of the solve grows as ‖H‖/η, and the residual check
 cannot certify a single-precision solve.
 
-The residual check is skipped above 2^27 numbers per array (2 GiB in ComplexF64), a
-bound set for host memory. On a card with little memory, a large `x` can run out of
-device memory in the check instead.
+Above 2^27 numbers per array (2 GiB in ComplexF64), a bound set for host memory, the
+residual is estimated from zip-up products, as on the CPU, which run on the device and
+hold about that many numbers at a time. On a card with little memory, a large `x` can run
+out of device memory in the check instead.
 """
 function get_correction_vector_gpu(H::Union{TBHamiltonian,MPO}, b::MPS, ω::Real;
                                    x0::Union{MPS,Nothing} = nothing, kwargs...)

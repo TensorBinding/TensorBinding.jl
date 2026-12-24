@@ -6,7 +6,8 @@
 # It now keeps the iterate with the smallest absolute residual ‖ρ²−ρ‖ (which never rises in
 # exact arithmetic, unlike the ratio), stops after three iterations without a smaller one, and
 # returns that iterate. Runs that converge, or whose ‖ρ²−ρ‖ falls to the end, return what 0.2
-# returned, bit for bit.
+# returned, bit for bit. The default product is the sketch since 0.3.1: the checks of the
+# zip-up loop pass `product = :zipup`, and the stop rule is checked on both.
 module McWeenyStopTests
 
 using Test, TensorBinding, ITensors, ITensorMPS, LinearAlgebra, Logging
@@ -58,12 +59,15 @@ quiet(f) = with_logger(f, NullLogger())
         end
     end
     @testset "warning only above the floor of the cutoff" begin
-        # the defaults end at the floor of cutoff 1e-8 (~1e-4), above tol = 1e-5: quiet
-        P = @test_logs min_level = Logging.Warn mcweeny_purify(ρ0)
+        # the zip-up at its defaults ends at the floor of cutoff 1e-8 (~1e-4), above
+        # tol = 1e-5: quiet; so is the default (:sketch, 0.3.1)
         F = eigen(Hermitian(dense(H.mpo))); V = F.vectors[:, F.values .< 0]
-        @test norm(dense(P) - V * V') / norm(V * V') < 1e-3
+        for p in (:zipup, nothing)
+            P = @test_logs min_level = Logging.Warn mcweeny_purify(ρ0; product = p)
+            @test norm(dense(P) - V * V') / norm(V * V') < 1e-3
+        end
         # a saturated bond (maxdim 3) stalls far above it: warned, the best iterate returned
-        P3 = @test_logs (:warn, r"McWeeny purification stopped without reaching tol") match_mode = :any mcweeny_purify(ρ0; maxdim = 3)
+        P3 = @test_logs (:warn, r"McWeeny purification stopped without reaching tol") match_mode = :any mcweeny_purify(ρ0; maxdim = 3, product = :zipup)
         r(ρ) = last(TB._idempotency_residuals(ρ, TB._mpo_sq(ρ; maxdim = 3, cutoff = 1e-8)))
         @test r(P3) <= r(loop02(deepcopy(ρ0); maxiters = 30, maxdim = 3, cutoff = 1e-8, tol = 1e-5)) + 1e-12
     end
@@ -76,25 +80,29 @@ quiet(f) = with_logger(f, NullLogger())
                     TB._copy_with_mpo(H, H.mpo; scale = s, center = 0.0))
         trP(W) = real(tr(dense(W)))
         H = chain(4.4)
-        @test abs(trP(quiet(() -> mcweeny_purify(H; ϵF = -2.3, kw...)))) < 1e-3    # below the band
-        H._density_cache = nothing
-        @test trP(quiet(() -> mcweeny_purify(H; ϵF = 2.3, kw...))) ≈ N atol = 1e-3  # above it
         Id = MPO(H.sites, "Id")                                    # a channel pushed up by 6
         Hu = TB._copy_with_mpo(H, TB._sum_terms(H.mpo, 6.0 * Id; cutoff = 1e-20); scale = 8.4, center = 0.0)
-        @test abs(trP(quiet(() -> mcweeny_purify(Hu; kw...)))) < 1e-3
         # one bound state below the band (an end-site well −3), μ = −2.6: filling 1/64
         Pw = TB._site_projector_mpo(L, H.sites, 0)
         Hw = TB._copy_with_mpo(H, TB._sum_terms(H.mpo, -3.0 * Pw; cutoff = 1e-20); scale = 8.0, center = 0.0)
         F = eigen(Hermitian(dense(Hw.mpo))); V = F.vectors[:, F.values .< -2.6]
-        Pb = quiet(() -> mcweeny_purify(Hw; ϵF = -2.6, kw...))
         @test size(V, 2) == 1
-        @test trP(Pb) ≈ 1 atol = 1e-3
-        @test norm(dense(Pb) - V * V') < 1e-3
-        # the callers: no states in the window, a definite operator
-        @test abs(quiet(() -> TB.get_dos_drho(H, -2.6; dmu = 0.2, kw...))) < 1e-2
         A = TB._sum_terms(H.mpo, 3.0 * Id; cutoff = 1e-20)         # spectrum in [1, 5]
-        S = quiet(() -> TB.sign_mpo(A, H.sites; scale = 5.5, kw...))
-        @test norm(dense(S) - I) / sqrt(N) < 1e-3
+        for p in (:zipup, :sketch)                                 # the stop rule of both loops
+            k = (; kw..., product = p)
+            H._density_cache = nothing
+            @test abs(trP(quiet(() -> mcweeny_purify(H; ϵF = -2.3, k...)))) < 1e-3    # below the band
+            H._density_cache = nothing
+            @test trP(quiet(() -> mcweeny_purify(H; ϵF = 2.3, k...))) ≈ N atol = 1e-3  # above it
+            @test abs(trP(quiet(() -> mcweeny_purify(Hu; k...)))) < 1e-3
+            Pb = quiet(() -> mcweeny_purify(Hw; ϵF = -2.6, k...))
+            @test trP(Pb) ≈ 1 atol = 1e-3
+            @test norm(dense(Pb) - V * V') < 1e-3
+            # the callers: no states in the window, a definite operator
+            @test abs(quiet(() -> TB.get_dos_drho(H, -2.6; dmu = 0.2, k...))) < 1e-2
+            S = quiet(() -> TB.sign_mpo(A, H.sites; scale = 5.5, k...))
+            @test norm(dense(S) - I) / sqrt(N) < 1e-3
+        end
     end
     @testset "no drift from a correct projector (2^16 chain)" begin
         L = 16; Hl = gapped(L); ε = 1e-4 / 2.0^L
@@ -113,10 +121,12 @@ quiet(f) = with_logger(f, NullLogger())
         enderr(P) = max(abs(mel(P, bits1d(L, 0)) - Pr[1, 1]),
                         abs(mel(P, bits1d(L, 0), bits1d(L, 1)) - Pr[1, 2]))
         e_in  = enderr(ρ)
-        e_new = enderr(quiet(() -> mcweeny_purify(ρ; maxdim = 60)))
+        e_new = enderr(quiet(() -> mcweeny_purify(ρ; maxdim = 60, product = :zipup)))
+        e_def = enderr(quiet(() -> mcweeny_purify(ρ; maxdim = 60)))            # :sketch
         e_02  = enderr(loop02(deepcopy(ρ); maxiters = 30, maxdim = 60, cutoff = 1e-8, tol = 1e-5))
         @test e_in < 1e-3
         @test e_new < 2 * e_in + 1e-4
+        @test e_def < 2 * e_in + 1e-4
         @test e_02 > 3 * e_new
     end
 end

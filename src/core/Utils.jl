@@ -80,15 +80,19 @@ end
     build_shift_mpo(sites, q; cyclic=false) -> MPO
 
 Binary adder `|n⟩ → |n + q⟩` on the `L = length(sites)` qubits (site 1 the most
-significant bit), a bond-dimension-2 carry MPO, for `0 ≤ q < 2^L`: modulo `2^L` with
-`cyclic = true`, otherwise the states with `n + q ≥ 2^L` are mapped to zero. The keyword
-form defaults to the open shift; the positional `cyclic` has no default (its former
-default `true` was never reached: a two-argument call dispatches to the keyword method).
-Negative shifts: `shift_mpo`.
+significant bit), a bond-dimension-2 carry MPO, for `q ≥ 0`: modulo `2^L` with
+`cyclic = true`, otherwise the states with `n + q ≥ 2^L` are mapped to zero, so an open
+shift by `q ≥ 2^L` is the zero operator (up to 0.3.0 it was the shift by `q mod 2^L`).
+The keyword form defaults to the open shift; the positional `cyclic` has no default (its
+former default `true` was never reached: a two-argument call dispatches to the keyword
+method). Negative shifts: `shift_mpo`.
 """
 function build_shift_mpo(sites, q, cyclic)
     _require_label_sites(sites, "shift_mpo")
     N      = length(sites)
+    # The carry below keeps the low N bits of q: right on a torus (q mod 2^N), but an open
+    # shift by 2^N or more leaves the register from every state.
+    !cyclic && q > 0 && ndigits(q; base = 2) > N && return 0.0 * MPO(collect(sites), "Id")
     q_bits = [(q >> (N - i)) & 1 for i in 1:N]
     links  = [Index(2, "Link,l$n") for n in 0:N+1]
     mpo    = MPO(sites)
@@ -1202,14 +1206,18 @@ end
 """
     rms_error(a, b) -> Float64
 
-RMS distance between two MPS objects over all computational-basis states.
+RMS distance between two MPS objects over all computational-basis states, from their exact
+difference.
 """
 function rms_error(a::MPS, b::MPS)
-    diff = a - b
-    n = prod(dim(s) for s in siteinds(a))
-    # ⟨diff|diff⟩ with matching site indices (inner(diff', diff), up to v0.1.1, went
-    # through ITensors' deprecated index matching: the same contraction, with a warning)
-    return sqrt(abs(real(inner(diff, diff))) / n)
+    # The exact difference (a direct sum), orthogonalised, so that its norm is read off one
+    # tensor. Up to 0.3.0 it was `a - b`, ITensorMPS's density-matrix sum, which truncates
+    # against the norms of a and b: a difference far below the profiles was partly or wholly
+    # dropped (a 1e-6 bump on 4 of 128 sites over 0.5, rms 1.8e-7, read 4.4e-8), so the SCF
+    # loops, which stop on it, could stop on a residual they did not see.
+    diff = orthogonalize!(_dsum(a, -1.0 * b), 1)
+    n = prod(Float64(dim(s)) for s in siteinds(a))    # no Int overflow from 63 qubits
+    return norm(diff) / sqrt(n)
 end
 
 """

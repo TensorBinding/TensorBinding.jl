@@ -219,10 +219,27 @@ function _build_preset(geometry, params, L, N, sites;
                          Lx=lx_2d)
 end
 
+# The keywords of get_Hamiltonian that the multi-atom lattices do not take, which they dropped
+# without a word up to 0.3.0 and warn about since 0.3.1 (the build is unchanged): `cutoff`
+# (their build tolerance is `tol`; the direct builders call it `cutoff`) and a boundary other
+# than open (they are built open).
+function _warn_sublattice_kwargs(name::AbstractString, kwargs)
+    haskey(kwargs, :cutoff) &&
+        @warn "get_Hamiltonian(\"$name\"): cutoff = $(kwargs[:cutoff]) is ignored: the build " *
+              "tolerance of the multi-atom lattices is `tol` (`cutoff` is the name in the " *
+              "direct builders)." maxlog=1 _id=Symbol(:sublattice_cutoff_, name)
+    b = something(get(kwargs, :bc, nothing), get(kwargs, :boundary, nothing), :open)  # bc first
+    Symbol(b) in (:open, :obc, :OBC) ||
+        @warn "get_Hamiltonian(\"$name\"): boundary = $(repr(b)) is ignored: the multi-atom " *
+              "lattices are built with open boundaries." maxlog=1 _id=Symbol(:sublattice_boundary_, name)
+    return nothing
+end
+
 # The 2D multi-atom lattices: the builder `entry.builder(Lx, Ly, params...)` with the
 # parameters of `entry.defaults` in order, the geometry from `entry.positions`.
 function _build_sublattice(entry::ModelEntry, params, L;
                            scale=nothing, tol=nothing, maxdim=nothing, ref_sites=nothing, kwargs...)
+    _warn_sublattice_kwargs(entry.name, kwargs)
     Lx = get(kwargs, :Lx, L ÷ 2)
     Ly = get(kwargs, :Ly, L - Lx)
     args = Tuple(_param(params, k, v; scalar = k === :t) for (k, v) in pairs(entry.defaults))

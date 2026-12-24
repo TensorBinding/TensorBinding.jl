@@ -124,12 +124,19 @@ not a Chebyshev recursion: it rides on the `T_n` of this one inside `f!`
     T_{n+1} = truncate!(_dsum(two * _mpo_product(H̃, T_n; alg = product, cutoff, maxdim),
                               -T_{n−1}); cutoff, maxdim)
 
-an exact sum and one truncation, both in the true metric; `apply_trunc`, `add_trunc` and
-`post_trunc` are then not used, and the default `T1` is `_mpo_product(H̃, T₀; …)`. The
+an exact sum and one truncation, both in the true metric; `:sketch` (0.3.1) forms the
+same sum `two·H̃·T_n − T_{n−1}` in one randomized compression (`_sketch_mpo_sum`,
+core/Sketch.jl), truncated once in the true metric, with the order `n` as its seed.
+`apply_trunc`, `add_trunc` and `post_trunc` are then not used, and the default `T1` is
+`_mpo_product(H̃, T₀; …)`. The
 zip-up truncates in a non-orthonormal basis and loses the boundary of a large system (the
 ends of a 2^20 chain at 1e-8, the edges of a 2^12 × 2^12 lattice); see `_kpm_cutoff` for
-the cutoff that goes with the other products. A vector recursion (`T₀` an MPS) ignores
-`product`: `apply(MPO, MPS)` is a density-matrix product already.
+the cutoff that goes with the other products. A vector recursion (`T₀` an MPS) takes
+`product = :sketch` (0.3.1): each step is then one sketched sum of states
+`two·H̃·T_n − T_{n−1}` (`_sketch_sum`, core/Sketch.jl), truncated once at (`cutoff`, `maxdim`)
+in the true metric with the order as its seed, and the default `T1` is `_sketch_apply(H̃, T₀)`;
+with any other value it runs the step above (`apply(MPO, MPS)` is a density-matrix product
+already).
 
 The recursion holds only the last two terms: it drops `T_{n−1}` before calling
 `f!(n + 1, T_{n+1})`, so a callback that frees GPU memory reclaims it. `f!` may keep
@@ -148,15 +155,21 @@ function chebyshev_foreach(f!, Htilde::MPO, T0::Union{MPO,MPS}, N::Integer;
     add_kwargs   = _trunc_kwargs(add_trunc, maxdim, cutoff)
     post_kwargs  = _trunc_kwargs(post_trunc, maxdim, cutoff)
     true_metric  = T0 isa MPO && product !== :zipup
+    vector_sketch = T0 isa MPS && product === :sketch
+    vector_sketch && _check_sketch_host(Htilde, T0)
     f!(0, T0)
     Tnm1 = T0
     Tn   = T1 !== nothing ? T1 :
            true_metric    ? _mpo_product(Htilde, T0; alg = product, cutoff, maxdim) :
+           vector_sketch  ? _sketch_apply(Htilde, T0; cutoff, maxdim, seed = 1) :
                             apply(Htilde, T0; apply_kwargs...)
     f!(1, Tn)
     for n in 2:N-1
         Tnext = true_metric ?
-            _chebyshev_step_product(Htilde, Tn, Tnm1; product, cutoff, maxdim, two, negone) :
+            _chebyshev_step_product(Htilde, Tn, Tnm1; product, cutoff, maxdim, two, negone,
+                                    seed = n) :
+            vector_sketch ?
+            _chebyshev_step_sketch(Htilde, Tn, Tnm1; cutoff, maxdim, two, negone, seed = n) :
             _chebyshev_step(Htilde, Tn, Tnm1; apply_kwargs, add_kwargs, post_kwargs,
                             two, negone)
         Tnm1 = Tn
@@ -189,15 +202,47 @@ function _chebyshev_step(Htilde::MPO, Tn, Tnm1;
 end
 
 # One step of an operator recursion with a true-metric product (`product` ≠ :zipup): the
-# product at (cutoff, maxdim), the exact sum, one truncate! at (cutoff, maxdim).
+# product at (cutoff, maxdim), the exact sum, one truncate! at (cutoff, maxdim). With
+# `product = :sketch` (0.3.1) the step is one sketched sum two·H̃·T_n + negone·T_{n−1},
+# truncated once at (cutoff, maxdim) in the true metric, with the test vectors of `seed`
+# (the recursion passes the order n).
 function _chebyshev_step_product(Htilde::MPO, Tn::MPO, Tnm1::MPO; product::Symbol,
                                  cutoff::Real, maxdim, two::Number = 2,
-                                 negone::Union{Nothing,Number} = nothing)
+                                 negone::Union{Nothing,Number} = nothing, seed::Integer = 0)
+    product === :sketch &&
+        return _chebyshev_step_sketch(Htilde, Tn, Tnm1; cutoff, maxdim, two, negone, seed)
     P = _mpo_product(Htilde, Tn; alg = product, cutoff, maxdim)
     Tnext = _dsum(two * P, negone === nothing ? -Tnm1 : negone * Tnm1)
     ITensorMPS.truncate!(Tnext; cutoff, (maxdim === nothing ? (;) : (; maxdim))...)
     return Tnext
 end
+
+# The step `two·H̃·T_n + negone·T_{n−1}` as one sketched sum (`product = :sketch`, 0.3.1) of
+# operators or of states, truncated once at (cutoff, maxdim) in the true metric.
+function _chebyshev_step_sketch(Htilde::MPO, Tn::T, Tnm1::T; cutoff::Real, maxdim,
+                                two::Number = 2, negone::Union{Nothing,Number} = nothing,
+                                seed::Integer = 0) where {T<:Union{MPO,MPS}}
+    _check_sketch_host(Htilde, Tn, Tnm1)
+    terms = ((two, Htilde, Tn), (negone === nothing ? -1 : negone, nothing, Tnm1))
+    return T <: MPO ? _sketch_mpo_sum(terms; cutoff, maxdim, seed) :
+                      _sketch_sum(terms; cutoff, maxdim, seed)
+end
+
+# The product of a vector recursion a public function takes (0.3.1): `:densitymatrix`, the
+# step of 0.3 (`apply` and `+`, both density-matrix algorithms), or `:sketch`.
+function _check_vector_product(product::Symbol, fname::AbstractString)
+    product in (:densitymatrix, :sketch) ||
+        throw(ArgumentError("$fname: product is :densitymatrix or :sketch, got $(repr(product))"))
+    return product
+end
+
+# The product of a vector recursion, with `nothing` (0.3.1) the default of the vector
+# recursions (`_resolve_product(:kpm_vector, …)`, core/Sketch.jl §5), checked. `start`, which
+# every caller states, says what the recursion starts from: `true`, the caller's basis-state
+# probes under its local H (the default :sketch); `false`, superpositions or an H that
+# spreads a basis state, and an MPS that is not a basis state (the 0.3 step).
+_vector_product(product, fname::AbstractString, tensors...; start) =
+    _check_vector_product(_resolve_product(:kpm_vector, product, tensors...; start), fname)
 
 """
     _kpm_cutoff(cutoff, product::Symbol, D::Real, fname; default=1e-8) -> Real
@@ -251,7 +296,7 @@ end
 """
     KPM_Tn(H_mpo::MPO, N::Int, sites; scale=nothing, center=0.0, identity_mpo=nothing,
            maxdim=40, dmrg_nsweeps=5, dmrg_maxdim=[10, 20, 40], dmrg_linkdim=4,
-           cutoff=nothing, product=:densitymatrix, verbose=true) -> (Tn_list, scale, center)
+           cutoff=nothing, product=nothing, verbose=true) -> (Tn_list, scale, center)
 
 Build the list of Chebyshev MPOs `T_n((H−center·I)/scale)` for `n = 0…N`.
 
@@ -269,13 +314,28 @@ Build the list of Chebyshev MPOs `T_n((H−center·I)/scale)` for `n = 0…N`.
 - `maxdim`, `cutoff` : truncation of each recursion step. Default `maxdim = 40`;
   `cutoff = nothing` is `min(1e-8, 1e-4/D)` (D the dimension of the site space;
   `_kpm_cutoff`), and `1e-8` with `product = :zipup`.
-- `product` (0.3): the MPO × MPO product of each step. `:densitymatrix` (default since 0.3)
-  truncates in the true metric at about the zip-up's cost, with environments of `χ_H²χ²`
-  numbers per bond (0.8 GB at χ_H = 12, χ = 600; warned above half the free memory).
+- `product` (0.3): the MPO × MPO product of each step. `nothing` (default, 0.3.1) is the
+  operator recursions' default, `:densitymatrix` (since 0.3), which truncates in the true
+  metric at about the zip-up's cost, with environments of `χ_H²χ²` numbers per bond
+  (0.8 GB at χ_H = 12, χ = 600; warned above half the free memory).
   `:zipup` is the 0.2 step, ITensorMPS's zip-up `apply`, which truncates in a
   non-orthonormal basis and loses the boundary of a large system (the ends of an open 2^20
   chain at `1e-8`). `:exact` and `:wide` are the other choices of `_mpo_product`
-  (core/MPOTools.jl §8).
+  (core/MPOTools.jl §8). `:sketch` (0.3.1) forms each step `2H̃·T_n − T_{n−1}` in one
+  randomized compression (core/Sketch.jl), truncated once in the true metric: no
+  environments and a cost linear in χ_H; CPU only. Its test vectors are fixed (the order n
+  is the seed), so a run is reproducible. It is not the default: at a bond saturated at
+  `maxdim` it truncates the interior of some lattices worse. With N = 40, the bulk and
+  carry elements of `T_n` came out 2.5–15× further from exact than with `:densitymatrix` on
+  the square lattice of 2^20 × 2^20 sites in the binary order (χ = 64), and 2–21× (most
+  3–12×) further from a converged reference on the honeycomb lattice of 2^12 × 2^12 cells in
+  the `:auto` layout (χ = 32–64). On the uniform chain and on the square lattice in the
+  `:auto` layout it was about as close or closer; on a spinful square lattice with Rashba
+  coupling (`:auto`) closer inside, up to 3.3× further at the edge (χ = 32); on an AAH chain
+  between 2.3× further and 4.8× closer.
+  In `mode = :mps`, `nothing` is the vector recursions' default (since 0.3.1; see
+  [`KPM_Tn_mps`](@ref)): `:sketch` from a basis state `psi0`, the step of 0.3 from any other;
+  the values other than `:sketch` give the step of 0.3.
 - `verbose` : print the bond dimension every 5 orders and at the last. Default `true`.
 
 ## High-level overload
@@ -296,8 +356,9 @@ function KPM_Tn(H_mpo::MPO, N::Int, sites;
                 dmrg_maxdim        = [10, 20, 40],
                 dmrg_linkdim::Int  = 4,
                 cutoff             = nothing,
-                product::Symbol    = :densitymatrix,
+                product::Union{Nothing,Symbol} = nothing,
                 verbose::Bool    = true)
+    product = _resolve_product(:kpm_operator, product, H_mpo)
 
     # ── Spectral bounds ───────────────────────────────────────────────────
     if isnothing(scale)
@@ -329,7 +390,7 @@ end
 
 """
     KPM_Tn(H::TBHamiltonian, Ncheb::Int; mode=:mpo, psi0=nothing,
-           maxdim=40, cutoff=nothing, product=:densitymatrix, dmrg_nsweeps=5,
+           maxdim=40, cutoff=nothing, product=nothing, dmrg_nsweeps=5,
            dmrg_maxdim=[10, 20, 40], dmrg_linkdim=4, verbose=false)
         -> (Tn_list, scale, center)
 
@@ -339,8 +400,9 @@ Lazily determines `H.scale` and `H.center` via DMRG if not already set (the
 `dmrg_*` keywords, see `_ensure_scale!`), builds the rescaled Chebyshev list with
 `physical_projector(H)` as the identity, caches the result on `H`, and returns
 `(Tn_list, H.scale, H.center)`. `maxdim`, `cutoff`, `product` and `verbose` are passed to
-the raw-MPO method (`verbose` defaults to `false` here); `mode = :mps` takes no `product`
-(a vector recursion) and reads `cutoff = nothing` as `1e-8`.
+the raw-MPO method (`verbose` defaults to `false` here); `mode = :mps` runs a vector
+recursion, whose step only `product = :sketch` changes (`nothing`: the vector recursions'
+default, see `KPM_Tn_mps`), and reads `cutoff = nothing` as `1e-8`.
 
 **`mode` keyword**
 
@@ -407,7 +469,7 @@ function KPM_Tn(H::TBHamiltonian, Ncheb::Int;
                 psi0::Union{MPS, Nothing}     = nothing,
                 maxdim::Int                   = 40,
                 cutoff                        = nothing,
-                product::Symbol               = :densitymatrix,
+                product::Union{Nothing,Symbol} = nothing,
                 dmrg_nsweeps::Int             = 5,
                 dmrg_maxdim                   = [10, 20, 40],
                 dmrg_linkdim::Int             = 4,
@@ -427,12 +489,14 @@ function KPM_Tn(H::TBHamiltonian, Ncheb::Int;
         H._tn_cache = Tn
     elseif mode == :mps
         psi0 === nothing && error("KPM_Tn with mode=:mps requires the psi0 keyword argument")
+        product = _resolve_product(:kpm_vector, product, H.mpo, psi0; start = psi0)
         Tn, _, _ = KPM_Tn_mps(H.mpo, Ncheb, psi0, H.sites;
                                scale    = H.scale,
                                center   = H.center,
                                identity_mpo = physical_projector(H),
                                maxdim   = maxdim,
                                cutoff   = something(cutoff, 1e-8),
+                               product  = product === :sketch ? :sketch : :densitymatrix,
                                verbose  = verbose)
         H._tn_mps_cache = Tn
     else
@@ -450,11 +514,12 @@ end
 """
     KPM_Tn_mps(H_mpo::MPO, N::Int, psi0::MPS, sites; scale=nothing, center=0.0,
                identity_mpo=nothing, maxdim=40, dmrg_nsweeps=5,
-               dmrg_maxdim=[10, 20, 40], dmrg_linkdim=4, cutoff=1e-8, verbose=true)
+               dmrg_maxdim=[10, 20, 40], dmrg_linkdim=4, cutoff=1e-8,
+               product=nothing, verbose=true)
     -> (Tn_mps_list, scale, center)
     KPM_Tn_mps(H::TBHamiltonian, N::Int, psi0::MPS; maxdim=40, cutoff=1e-8,
                dmrg_nsweeps=5, dmrg_maxdim=[10, 20, 40], dmrg_linkdim=4,
-               verbose=false)
+               product=nothing, verbose=false)
     -> (Tn_mps_list, H.scale, H.center)
 
 MPS-based Chebyshev expansion. Instead of storing Chebyshev MPOs T_n(H) (as
@@ -474,6 +539,32 @@ weights are then obtained as `inner(ref_mps, Tn_mps_list[n+1])`.
 `KPM_Tn`: if `scale=nothing` the spectral bounds are estimated via DMRG.
 `identity_mpo`, `maxdim` and `cutoff` are as in `KPM_Tn`; `verbose` prints the bond
 dimension every 10 orders and at the last.
+
+`product` (0.3.1) is the product of each step: `:sketch` forms the whole step
+`2H̃|φ_{k−1}⟩ − |φ_{k−2}⟩` in one randomized compression (core/Sketch.jl), truncated once in
+the true metric, with the order as the seed of its test vectors, so a run is reproducible.
+It holds no environments and its cost is linear in the bond dimension of H; CPU only.
+`:densitymatrix` is the step of 0.3: ITensorMPS's density-matrix `apply` and `+`, each
+truncated at (`cutoff`, `maxdim`). On the package's models (Chern, square and honeycomb
+lattices, exciton registers; bond dimension of H 3–12), a sketched step at χ = 64–256 ran
+1.9–6.8× faster on 4 cores; at χ = 64–128 the error of the spectral function was 1.9–43×
+lower in 9 of 12 cases, the same in one and 7–20 % higher in two (2D exciton), and at
+χ = 256 within 25 % of `:densitymatrix`. `nothing` (default) is the vector recursions'
+default (since 0.3.1): `:sketch` when `psi0` is a basis state (a probe |x⟩: bonds of
+dimension 1 and one nonzero entry on every site), `:densitymatrix` from any other `psi0`.
+The test vectors of the sketch see a basis state at any depth, but a superposition such as
+|+⟩ can drop out of a step on a deep register where `maxdim` binds: on open chains of
+2^40–2^60 sites at χ = 16–32, the moments from |+⟩ were 3.5–18× further from exact than
+with `:densitymatrix` (equal or closer once the cutoff limits the bonds). The rule assumes
+an H that keeps a basis state local, as the lattice models do: an MPO that spreads a basis
+state over the register in one step (a momentum-frame or rotated operator) makes the vectors
+such superpositions (|0…0⟩ under a Hadamard-rotated chain of 2^40 sites at χ = 32: 18×
+further); pass `product = :densitymatrix` there. On tensors the sketch does not take (QN
+blocks, arrays on a device) the default is `:densitymatrix`, and an explicit `:sketch`
+throws. The functions that run this recursion take the same keyword: `get_ldos_online`,
+`get_ldos_spatial` in `:mps` mode, `get_dos_stochastic` and the exciton LDOS start from
+probes, so their default is `:sketch`; the exciton spectra, whose momentum-frame H spreads a
+probe over all k, keep `:densitymatrix`.
 Returns `(Tn_mps_list, scale, center)` where `Tn_mps_list[n+1]` = |φ_n⟩.
 
 The `TBHamiltonian` method fills `H.scale`/`H.center` on demand (`_ensure_scale!`),
@@ -489,7 +580,9 @@ function KPM_Tn_mps(H_mpo::MPO, N::Int, psi0::MPS, sites;
                     dmrg_maxdim        = [10, 20, 40],
                     dmrg_linkdim::Int  = 4,
                     cutoff::Real       = 1e-8,
+                    product::Union{Nothing,Symbol} = nothing,
                     verbose::Bool    = true)
+    product = _vector_product(product, "KPM_Tn_mps", H_mpo, psi0; start = psi0)
 
     # ── Spectral bounds ───────────────────────────────────────────────────
     if isnothing(scale)
@@ -506,7 +599,7 @@ function KPM_Tn_mps(H_mpo::MPO, N::Int, psi0::MPS, sites;
     # ── Chebyshev recursion T_0 = |ψ₀⟩,  |T_1⟩ = H_scaled|ψ₀⟩,  |T_k⟩ = 2H_scaled|ψ_{k-1}⟩ − |ψ_{k-2}⟩
     psi0_n      = psi0 / norm(psi0)  # ensure normalisation
     Tn_mps_list = MPS[]
-    chebyshev_foreach(Ham_n, psi0_n, N + 1; maxdim = maxdim, cutoff = cutoff) do n, T_n
+    chebyshev_foreach(Ham_n, psi0_n, N + 1; maxdim, cutoff, product) do n, T_n
         push!(Tn_mps_list, T_n)
         verbose && n >= 2 && ((n + 1) % 10 == 0 || n == N) &&
             println("Computed MPS T_$n with maxlinkdim = ", maxlinkdim(T_n))
@@ -521,6 +614,7 @@ function KPM_Tn_mps(H::TBHamiltonian, N::Int, psi0::MPS;
                     dmrg_nsweeps::Int  = 5,
                     dmrg_maxdim        = [10, 20, 40],
                     dmrg_linkdim::Int  = 4,
+                    product::Union{Nothing,Symbol} = nothing,
                     verbose::Bool    = false)
     _ensure_scale!(H; dmrg_nsweeps=dmrg_nsweeps,
                       dmrg_maxdim=dmrg_maxdim,
@@ -531,6 +625,7 @@ function KPM_Tn_mps(H::TBHamiltonian, N::Int, psi0::MPS;
                                 identity_mpo = physical_projector(H),
                                 maxdim    = maxdim,
                                 cutoff    = cutoff,
+                                product   = product,
                                 verbose   = verbose)
     H._tn_mps_cache = Tn_mps
     H._tn_Ncheb     = N
@@ -544,14 +639,15 @@ end
 
 """
     _run_kpm_mps!(Ham_n, psi0, Ncheb, W, valid, accum;
-                  weight=1.0, cutoff=1e-8, maxdim=100,
+                  weight=1.0, cutoff=1e-8, maxdim=100, product=:densitymatrix,
                   verbose=false, label="") -> Int
 
 Online MPS Chebyshev KPM recursion.  Computes `μ_n = ⟨psi0|T_n(Ham_n)|psi0⟩`
 for n = 1…Ncheb and accumulates `W[n,iω] × μ_n × weight` into `accum[iω]`
 for each valid energy index.  Returns the `maxlinkdim` of the final state.
 The recursion is `chebyshev_foreach` with its MPS defaults (`cutoff` and `maxdim`
-on every product and sum). The GPU exciton LDOS and stochastic DOS call it with GPU
+on every product and sum), or one sketched sum per step with `product = :sketch` (0.3.1;
+any other value is the 0.3 step). The GPU exciton LDOS and stochastic DOS call it with GPU
 tensors (`Ham_n` and `psi0` uploaded, `cutoff` as a `Float64`).
 """
 function _run_kpm_mps!(Ham_n::MPO, psi0::MPS, Ncheb::Int,
@@ -560,6 +656,7 @@ function _run_kpm_mps!(Ham_n::MPO, psi0::MPS, Ncheb::Int,
                         weight::Float64 = 1.0,
                         cutoff::Real    = 1e-8,
                         maxdim::Int     = 100,
+                        product::Symbol = :densitymatrix,
                         verbose::Bool   = false,
                         label::String   = "")
     Nω = length(valid)
@@ -570,7 +667,7 @@ function _run_kpm_mps!(Ham_n::MPO, psi0::MPS, Ncheb::Int,
             accum[iω] += W[n, iω] * mu * weight
         end
     end
-    phi_last = chebyshev_foreach(Ham_n, psi0, Ncheb; maxdim=maxdim, cutoff=cutoff) do n, phi
+    phi_last = chebyshev_foreach(Ham_n, psi0, Ncheb; maxdim, cutoff, product) do n, phi
         k = n + 1
         kpm_step!(phi, k)
         verbose && k >= 3 && (k % 10 == 0 || k == Ncheb) &&
