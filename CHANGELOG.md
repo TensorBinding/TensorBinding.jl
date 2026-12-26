@@ -54,6 +54,11 @@ bugs without breaking the API.
 
 ### Fixed
 
+- **An `l` above the row length scaled the local Chern markers silently.** The cell area was read
+  over two or more rows, as with the default `l` on a rectangular `"haldane"`, which does not
+  record its row length: on 4 × 16 sites every marker came out too small by a factor of two. The
+  marker functions now warn, once per session, and compute the result as before; an `l` below the
+  row length was an error already. Test `test/bugfix_marker_rectangular.jl`.
 - **`get_green_krylov` and the RPA bubbles and columns that use it stopped with a
   `StackOverflowError` on Julia 1.14** (tested on 1.14.0-rc1). The residual check took the
   norm of the interleaved operator with `inner(A, A)`, which reads scalars left by two

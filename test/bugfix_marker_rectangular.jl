@@ -19,8 +19,27 @@ const TB = TensorBinding
     @test vals(chern_marker(H, xf, yf; kw...)) == ref
     # a given l is passed on; L ÷ 2 scales the marker by 2^(Lx − L÷2) (or has no area)
     if Lx == 1
-        @test vals(chern_marker(H, xf, yf; l = 2, kw...)) ≈ ref ./ 2
+        C = @test_logs((:warn, r"look like more than one row"), match_mode = :any,
+                       chern_marker(H, xf, yf; l = 2, kw...))
+        @test vals(C) ≈ ref ./ 2
     end
+end
+
+@testset "Chern marker: an l above the row length warns" begin
+    area(g, l, L) = TB._marker_cell_area((i, _) -> g(i + 1)[1], (i, _) -> g(i + 1)[2], l, L)
+    geometries = (TB._square_geometry, TB._tri_geometry, TB._tri_bravais_geometry,
+                  TB._hex_geometry)
+    for geometry in geometries, Lx in 1:4
+        for l in Lx+1:5                             # the row length is 2^Lx, 2^l is too long
+            @test_logs (:warn, r"look like more than one row") area(geometry(2^Lx), l, 6)
+        end
+        @test_logs area(geometry(2^Lx), Lx, 6)      # the row length: silent
+    end
+    # "haldane" does not record its row length: the default l = L ÷ 2 on 4 × 16 sites
+    H = get_Hamiltonian("haldane", (t2 = 0.2, phi = π / 2, M = 0.1); L = 6,
+                        rs = TB.honeycomb_positions(6; Lx = 2))
+    kw = (; method = :mcweeny, maxdim = 16, evaluation = :columns)
+    @test_logs (:warn, r"look like more than one row") match_mode = :any chern_marker(H; kw...)
 end
 
 @testset "Chern marker: the default l with the geometry of H ($layout)" for layout in (:binary, :auto)

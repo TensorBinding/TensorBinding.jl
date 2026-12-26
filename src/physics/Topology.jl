@@ -634,6 +634,15 @@ function _marker_cell_area(xfunc, yfunc, l, L)
         "Chern marker: the unit cells 0, 1 and 2^l = $Lc give a cell area of $A_cell " *
         "(|a₁ × a₂| with a₁ = $a1, a₂ = $a2): check that 2^l is the row " *
         "length of xfunc and yfunc (l = $l)"))
+    # An l above the row length: cell 2^l ÷ 2 is then not on the first row but half-way to cell
+    # 2^l, and A_cell is the area of 2, 4, … cells (0.3.2; the markers were scaled silently).
+    # Positions off a straight row stay below the quarter.
+    area(a1, step(0, Lc ÷ 2)) > A_cell / 4 && @warn(
+        "Chern marker: 2^l = $Lc unit cells (l = $l) look like more than one row of xfunc and " *
+        "yfunc: cell $(Lc ÷ 2) is not on the row of cells 0 and 1. The cell area is then that " *
+        "of several cells and every local marker too small by that factor: pass the l of the " *
+        "row length, log2 of the cells along x. The result is computed as before.",
+        maxlog = 1, _id = :marker_row_length)
     (l >= 2 && L - l >= 2) || return A_cell            # fewer than four cells to compare
     same(u, v) = isapprox(collect(u), collect(v); rtol = 1e-8)
     same(step(1, 2), a1) && same(step(Lc, 2Lc), a2) && return A_cell
@@ -1010,7 +1019,8 @@ with a true-metric `product`.
 
 `l` is the number of qubits of the x coordinate, 2^l unit cells in a row: by default `H.Lx`,
 or `H.L ÷ 2` where `H.Lx` is unset, as for `"haldane"` and `"custom"`: pass `l` there on a
-rectangular lattice (0.3.2; up to 0.3.1 always `H.L ÷ 2`, which on a rectangular lattice read
+rectangular lattice (an `l` above the row length warns once per session, one below it is an
+error; 0.3.2; up to 0.3.1 always `H.L ÷ 2`, which on a rectangular lattice read
 the cell area off the wrong cells and scaled every local marker).
 
 `Lambda` is the quenching period Λ (see `get_C_op_MPO_from_P`). Up to v0.1.1 this function
