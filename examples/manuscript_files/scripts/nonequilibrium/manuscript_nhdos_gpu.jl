@@ -1,5 +1,5 @@
 #!/usr/bin/env julia
-# APSOS_nhdos_gpu.jl
+# manuscript_nhdos_gpu.jl
 #
 # GPU deterministic diagonal-trace non-Hermitian DOS / spectral-weight grid for
 # an open AAH chain with spatially modulated loss. This is the production-script
@@ -15,7 +15,7 @@
 #   NHDOS_matrix_<tag>.csv   -- matrix with rows Im(z), columns Re(z)
 #
 # Usage:
-#   julia --project=@. APSOS_nhdos_gpu.jl \
+#   julia --project=@. manuscript_nhdos_gpu.jl \
 #     L t gamma0 loss_b loss_phase scale Nh maxdim nx ny \
 #     xmin xmax ymin ymax legacy_n_random legacy_seed cutoff OUTDIR tile_id num_tiles \
 #     [aah_V aah_phi aah_b loss_harmonics nh_scale_pad nh_bound_check_stride]
@@ -31,12 +31,12 @@ using CUDA   # must be first -- enables the NDTensors GPU backend
 using Dates, LinearAlgebra, DelimitedFiles
 using ITensors, ITensorMPS
 
-include(joinpath(@__DIR__, "../../../src/TensorBinding.jl"))
+include(joinpath(@__DIR__, "../../../../src/TensorBinding.jl"))
 using .TensorBinding
 # The published results were computed in the binary site order of v0.2: keep it, whatever
 # the package default (from 0.3.0 the builders use the layout that minimises the bonds).
 TensorBinding._DEFAULT_LAYOUT[] = :binary
-include(joinpath(@__DIR__, "APSOS_NH_loss.jl"))
+include(joinpath(@__DIR__, "manuscript_NH_loss.jl"))
 
 # -- command-line arguments ---------------------------------------------------
 L            = length(ARGS) >= 1  ? parse(Int,     ARGS[1])  : 7
@@ -83,7 +83,7 @@ loss_profile, loss_period_sites = apsos_cusped_loss_profile(N_sites, gamma0, los
 loss_values = [loss_profile(n) for n in 0:(N_sites - 1)]
 loss_bound = maximum(abs, loss_values)
 
-println("[$(now())] APSOS_nhdos_gpu starting")
+println("[$(now())] manuscript_nhdos_gpu starting")
 println("[info] GPU device: $(CUDA.name(CUDA.device()))")
 println("[info] L=$L N=$N_sites")
 println("[info] AAH open chain: t=$t  V=$aah_V  phi=$aah_phi  b=$aah_b")

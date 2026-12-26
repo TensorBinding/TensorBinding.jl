@@ -39,12 +39,12 @@ mkdir -p "${SCRIPT_DIR}/${OUTDIR}"
 
 cd "${SCRIPT_DIR}"
 
-echo "[$(date)] Starting APSOS_chern_gpu on $(hostname)"
+echo "[$(date)] Starting manuscript_chern_gpu on $(hostname)"
 echo "[info] GPU: $(nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null || echo unknown)"
 echo "[info] Lx=$Lx Ly=$Ly  t2=$t2  M=$M  phi=$phi"
 echo "[info] maxdim=$maxdim  l=$l_param  Lambda=$Lambda  grid=${num_x}x${num_y}  cutoff=$cutoff"
 
-julia --project=@. APSOS_chern_gpu.jl \
+julia --project=@. manuscript_chern_gpu.jl \
     $Lx $Ly $t $t2 $M $phi \
     $maxdim $l_param $Lambda \
     $num_x $num_y $cutoff \

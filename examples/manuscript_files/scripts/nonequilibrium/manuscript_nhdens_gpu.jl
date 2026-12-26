@@ -1,5 +1,5 @@
 #!/usr/bin/env julia
-# APSOS_nhdens_gpu.jl
+# manuscript_nhdens_gpu.jl
 #
 # GPU non-Hermitian density-matrix evolution for the modulated-loss open AAH chain.
 # This is the production-script version of panel (b) in APSOS_NH_testing:
@@ -12,7 +12,7 @@
 #   maxlinkdim_<tag>.csv    -- sampled density-MPO maxlinkdim vs time
 #
 # Usage:
-#   julia --project=@. APSOS_nhdens_gpu.jl \
+#   julia --project=@. manuscript_nhdens_gpu.jl \
 #     L t gamma0 loss_b loss_phase scale nsteps dt sample_every \
 #     maxdim cutoff purif_maxiter purif_tol num_x num_avg reduce OUTDIR \
 #     [aah_V aah_phi aah_b loss_harmonics]
@@ -21,12 +21,12 @@ using CUDA   # must be first -- enables the NDTensors GPU backend
 using Dates, LinearAlgebra, DelimitedFiles
 using ITensors, ITensorMPS
 
-include(joinpath(@__DIR__, "../../../src/TensorBinding.jl"))
+include(joinpath(@__DIR__, "../../../../src/TensorBinding.jl"))
 using .TensorBinding
 # The published results were computed in the binary site order of v0.2: keep it, whatever
 # the package default (from 0.3.0 the builders use the layout that minimises the bonds).
 TensorBinding._DEFAULT_LAYOUT[] = :binary
-include(joinpath(@__DIR__, "APSOS_NH_loss.jl"))
+include(joinpath(@__DIR__, "manuscript_NH_loss.jl"))
 
 # -- command-line arguments ---------------------------------------------------
 L              = length(ARGS) >= 1  ? parse(Int,     ARGS[1])  : 20
@@ -63,7 +63,7 @@ loss_profile, loss_period_sites = apsos_cusped_loss_profile(N_sites, gamma0, los
     loss_phase=loss_phase,
     loss_harmonics=loss_harmonics)
 
-println("[$(now())] APSOS_nhdens_gpu starting")
+println("[$(now())] manuscript_nhdens_gpu starting")
 println("[info] GPU device: $(CUDA.name(CUDA.device()))")
 println("[info] L=$L N=$N_sites")
 println("[info] AAH open chain: t=$t  V=$aah_V  phi=$aah_phi  b=$aah_b")

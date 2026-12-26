@@ -161,6 +161,9 @@ bugs without breaking the API.
   markers' `fermi`) is measured from `H.center`, while that of the KPM density is an energy; the
   sign of a p-wave pairing is ⟨n|H_pair|n+1⟩ = Δ (`add_superconductivity!`, `pairingNNN`); and
   `refine_bound_state` needs a first `η` well below the distance to the next level.
+- **The scripts in `examples/manuscript_files/scripts/` find each other and the package again.**
+  They included each other, and their job files started them, under names they no longer have
+  (`APSOS_…` for `manuscript_…`), and twelve looked for the package one folder too low.
 
 ## [0.3.1] — 2026-12-24
 

@@ -46,12 +46,12 @@ mkdir -p "${SCRIPT_DIR}/${OUTDIR}"
 
 cd "${SCRIPT_DIR}"
 
-echo "[$(date)] Starting APSOS_ldos_gpu on $(hostname)"
+echo "[$(date)] Starting manuscript_ldos_gpu on $(hostname)"
 echo "[info] GPU: $(nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null || echo unknown)"
 echo "[info] Lx=$Lx Ly=$Ly  t2=$t2  M=$M  phi=$phi"
 echo "[info] Ncheb=$Ncheb  maxdim=$maxdim  num_x=$num_x  num_y=$num_y  box_half=$box_half  Nomega=$Nomega  cutoff=$cutoff  reduce=$reduce  sublattice=$sublattice  gpu_type=$gpu_type"
 
-julia --project=@. APSOS_ldos_gpu.jl \
+julia --project=@. manuscript_ldos_gpu.jl \
     $Lx $Ly $t $t2 $M $phi \
     $Ncheb $maxdim \
     $Nomega $Emin $Emax \

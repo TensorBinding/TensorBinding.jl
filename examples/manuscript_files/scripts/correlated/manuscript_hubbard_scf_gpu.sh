@@ -52,7 +52,7 @@ mkdir -p "${SCRIPT_DIR}/${OUTDIR}"
 
 cd "${SCRIPT_DIR}"
 
-echo "[$(date)] Starting APSOS_hubbard_scf_gpu on $(hostname)"
+echo "[$(date)] Starting manuscript_hubbard_scf_gpu on $(hostname)"
 echo "[info] GPU: $(nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null || echo unknown)"
 echo "[info] Lx=$Lx Ly=$Ly  t=$t  t_amp=$t_amp  U=$U  scale=$scale"
 echo "[info] maxiters=$maxiters  mixing=$mixing  tol=$tol  maxdim=$maxdim  cutoff=$cutoff"
@@ -68,6 +68,6 @@ args=(
     "$OUTDIR" "$bands_gpu_type" "$mag_reduce"
 )
 
-julia --project=@. APSOS_hubbard_scf_gpu.jl "${args[@]}"
+julia --project=@. manuscript_hubbard_scf_gpu.jl "${args[@]}"
 
 echo "[$(date)] Done."

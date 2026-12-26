@@ -46,14 +46,14 @@ mkdir -p "${SCRIPT_DIR}/${OUTDIR}"
 
 cd "${SCRIPT_DIR}"
 
-echo "[$(date)] Starting APSOS_exciton_dos_gpu on $(hostname)"
+echo "[$(date)] Starting manuscript_exciton_dos_gpu on $(hostname)"
 echo "[info] GPU: $(nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null || echo unknown)"
 echo "[info] L=$L  t=$t  U=$U  V0=$V0  scale=$scale  domainwall=$domainwall"
 echo "[info] Ncheb=$Ncheb  maxdim=$maxdim  N_sample=$N_sample  N_bound=$N_bound  Nomega=$Nomega"
 echo "[info] kernel=hodc  eta=$eta  eta_shift=$eta_shift  m_order=$m_order  cutoff=$cutoff"
 echo "[info] output split: continuum, bound, and sample-sum total"
 
-julia --project=@. APSOS_exciton_dos_gpu.jl \
+julia --project=@. manuscript_exciton_dos_gpu.jl \
     $L $t $U $V0 $scale \
     $Ncheb $maxdim \
     $Nomega $Emin $Emax \

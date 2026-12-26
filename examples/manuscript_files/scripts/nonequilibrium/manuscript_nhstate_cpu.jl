@@ -1,8 +1,8 @@
 #!/usr/bin/env julia
-# APSOS_nhstate_cpu.jl
+# manuscript_nhstate_cpu.jl
 #
 # CPU TDVP propagation of localized single-particle states for the modulated-loss
-# open AAH chain -- small-scale counterpart of APSOS_nhstate_gpu.jl.
+# open AAH chain -- small-scale counterpart of manuscript_nhstate_gpu.jl.
 # Scaffolded from panel (d) of APSOS_NH_testing.ipynb.
 #
 # Three runs: no-loss reference packet, low-loss packet, high-loss packet.
@@ -20,7 +20,7 @@
 #   cmax_<tag>.csv                 -- max |<x|psi(t)>| from no-loss run
 #
 # Usage:
-#   julia --project=@. APSOS_nhstate_cpu.jl \
+#   julia --project=@. manuscript_nhstate_cpu.jl \
 #     L t gamma0 loss_b loss_phase nsteps dt sample_every \
 #     maxdim cutoff normalize_each_step \
 #     low_center high_center OUTDIR [aah_V aah_phi aah_b loss_harmonics]
@@ -30,12 +30,12 @@
 using Dates, LinearAlgebra, DelimitedFiles
 using ITensors, ITensorMPS
 
-include(joinpath(@__DIR__, "../../../src/TensorBinding.jl"))
+include(joinpath(@__DIR__, "../../../../src/TensorBinding.jl"))
 using .TensorBinding
 # The published results were computed in the binary site order of v0.2: keep it, whatever
 # the package default (from 0.3.0 the builders use the layout that minimises the bonds).
 TensorBinding._DEFAULT_LAYOUT[] = :binary
-include(joinpath(@__DIR__, "APSOS_NH_loss.jl"))
+include(joinpath(@__DIR__, "manuscript_NH_loss.jl"))
 
 function parse_bool_arg(x)
     s = lowercase(String(x))
@@ -75,7 +75,7 @@ loss_profile, loss_period_sites = apsos_cusped_loss_profile(N_sites, gamma0, los
     loss_phase=loss_phase,
     loss_harmonics=loss_harmonics)
 
-println("[$(now())] APSOS_nhstate_cpu starting")
+println("[$(now())] manuscript_nhstate_cpu starting")
 println("[info] L=$L  N=$N_sites")
 println("[info] AAH open chain: t=$t_hop  V=$aah_V  phi=$aah_phi  b=$aah_b")
 println("[info] loss: gamma0=$gamma0  loss_b=$loss_b  period_sites=$loss_period_sites  loss_phase=$loss_phase  harmonics=$loss_harmonics")

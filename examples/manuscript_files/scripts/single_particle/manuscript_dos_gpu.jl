@@ -1,5 +1,5 @@
 #!/usr/bin/env julia
-# APSOS_dos_gpu.jl
+# manuscript_dos_gpu.jl
 #
 # GPU-accelerated stochastic DOS via MPS Chebyshev KPM.
 # Ham MPO and each sample MPS run fully on GPU; moments are scalars on CPU.
@@ -10,7 +10,7 @@
 #   DOS_<tag>.csv   — two columns: omega, DOS   (normalize=true → per-state)
 #
 # Usage:
-#   julia --project=@. APSOS_dos_gpu.jl \
+#   julia --project=@. manuscript_dos_gpu.jl \
 #     Lx Ly t t2 M phi Ncheb maxdim Nomega Emin Emax N_sample seed OUTDIR
 #
 # Defaults (all optional, fall back to small test values):
@@ -22,12 +22,12 @@ using CUDA   # must be first — enables the NDTensors GPU backend
 using Dates, LinearAlgebra, DelimitedFiles
 using ITensors, ITensorMPS
 
-include(joinpath(@__DIR__, "../../../src/TensorBinding.jl"))
+include(joinpath(@__DIR__, "../../../../src/TensorBinding.jl"))
 using .TensorBinding
 # The published results were computed in the binary site order of v0.2: keep it, whatever
 # the package default (from 0.3.0 the builders use the layout that minimises the bonds).
 TensorBinding._DEFAULT_LAYOUT[] = :binary
-include(joinpath(@__DIR__, "APSOS_Haldane.jl"))
+include(joinpath(@__DIR__, "manuscript_Haldane.jl"))
 
 # ── command-line arguments ────────────────────────────────────────────────────
 Lx       = length(ARGS) >= 1  ? parse(Int,     ARGS[1])  : 4
@@ -49,7 +49,7 @@ OUTDIR   = length(ARGS) >= 15 ? ARGS[15]                 : "outputs_dos_gpu"
 omegalist = range(Emin, Emax; length=Nomega)
 mkpath(OUTDIR)
 
-println("[$(now())] APSOS_dos_gpu starting")
+println("[$(now())] manuscript_dos_gpu starting")
 println("[info] GPU device: $(CUDA.name(CUDA.device()))")
 println("[info] Lx=$Lx Ly=$Ly  t=$t t2=$t2 M=$M phi=$phi")
 println("[info] Ncheb=$Ncheb  maxdim=$maxdim  Nomega=$Nomega  E=[$Emin, $Emax]")

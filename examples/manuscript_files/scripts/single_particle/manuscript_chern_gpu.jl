@@ -1,5 +1,5 @@
 #!/usr/bin/env julia
-# APSOS_chern_gpu.jl
+# manuscript_chern_gpu.jl
 #
 # GPU-accelerated local Chern marker C(r) over a 2D sampling grid.
 # The projector (McWeeny) and C1–C4 MPO assembly all run on GPU in F32.
@@ -8,19 +8,19 @@
 # Output: CSV with columns  ix, iy, C_real
 #
 # Usage:
-#   julia --project=@. APSOS_chern_gpu.jl \
+#   julia --project=@. manuscript_chern_gpu.jl \
 #     Lx Ly t t2 M phi maxdim l Lambda num_x num_y cutoff OUTDIR
 
 using CUDA
 using Dates, LinearAlgebra, DelimitedFiles
 using ITensors, ITensorMPS
 
-include(joinpath(@__DIR__, "../../../src/TensorBinding.jl"))
+include(joinpath(@__DIR__, "../../../../src/TensorBinding.jl"))
 using .TensorBinding
 # The published results were computed in the binary site order of v0.2: keep it, whatever
 # the package default (from 0.3.0 the builders use the layout that minimises the bonds).
 TensorBinding._DEFAULT_LAYOUT[] = :binary
-include(joinpath(@__DIR__, "APSOS_Haldane.jl"))
+include(joinpath(@__DIR__, "manuscript_Haldane.jl"))
 
 # ── command-line arguments ────────────────────────────────────────────────────
 Lx      = length(ARGS) >= 1  ? parse(Int,     ARGS[1])  : 4
@@ -41,7 +41,7 @@ Nx = 2^Lx
 Ny = 2^Ly
 mkpath(OUTDIR)
 
-println("[$(now())] APSOS_chern_gpu starting")
+println("[$(now())] manuscript_chern_gpu starting")
 println("[info] GPU device: $(CUDA.name(CUDA.device()))")
 println("[info] Lx=$Lx Ly=$Ly  t=$t t2=$t2 M=$M phi=$phi")
 println("[info] maxdim=$maxdim  l=$l_param  Lambda=$Lambda  cutoff=$cutoff")

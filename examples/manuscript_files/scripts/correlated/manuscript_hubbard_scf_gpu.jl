@@ -1,5 +1,5 @@
 #!/usr/bin/env julia
-# APSOS_hubbard_scf_gpu.jl
+# manuscript_hubbard_scf_gpu.jl
 #
 # GPU-accelerated collinear magnetic mean-field SCF for the half-filled
 # single-band Hubbard model on a 2^Lx x 2^Ly square lattice with spatially
@@ -19,7 +19,7 @@
 #   meta_<tag>.csv         : k-path ticks, labels, omega grid
 #
 # Usage:
-#   julia --project=@. APSOS_hubbard_scf_gpu.jl \
+#   julia --project=@. manuscript_hubbard_scf_gpu.jl \
 #     Lx Ly t t_amp U scale maxiters mixing tol maxdim cutoff purif_maxiter \
 #     bands_Ncheb bands_Nomega bands_Emin bands_Emax num_k \
 #     num_x num_y box_half OUTDIR bands_gpu_type mag_reduce
@@ -36,7 +36,7 @@ using CUDA   # must be first: enables the NDTensors GPU backend
 using Dates, LinearAlgebra, DelimitedFiles
 using ITensors, ITensorMPS
 
-include(joinpath(@__DIR__, "../../../src/TensorBinding.jl"))
+include(joinpath(@__DIR__, "../../../../src/TensorBinding.jl"))
 using .TensorBinding
 # The published results were computed in the binary site order of v0.2: keep it, whatever
 # the package default (from 0.3.0 the builders use the layout that minimises the bonds).
@@ -89,7 +89,7 @@ num_y <= 0 && (num_y = Ny)
 bands_omega = range(bands_Emin, bands_Emax; length = bands_Nomega)
 mkpath(OUTDIR)
 
-println("[$(now())] APSOS_hubbard_scf_gpu starting")
+println("[$(now())] manuscript_hubbard_scf_gpu starting")
 println("[info] GPU device: $(CUDA.name(CUDA.device()))")
 println("[info] Lx=$Lx Ly=$Ly  ($(Nx)x$(Ny) = $N sites)  t0=$t  t_amp=$t_amp  U=$U")
 println("[info] scale=$scale  maxiters=$maxiters  mixing=$mixing  tol=$tol")
