@@ -152,6 +152,11 @@ bugs without breaking the API.
   they now use the two-point transform, as `conjugate_by_qft` does. `thouless_pump` and
   `get_thouless_pump` with fewer than two time steps gave a `BoundsError`; they now throw an
   `ArgumentError` that says so. Test `test/bugfix_small_inputs.jl`.
+- **The SCF loops used up the note on where a new factor sits.** In the anti-mirror layouts,
+  `add_spin!` says once per session that the spin factor is not where the binary order of 0.2 put
+  it. A loop started from a spinless Hamiltonian printed it for the copy it makes for itself, and a
+  later `add_spin!` of your own was silent. The loops' own copies no longer count. Test
+  `test/bugfix_scf_layout_note.jl`.
 
 ## [0.3.1] — 2026-12-24
 

@@ -339,10 +339,12 @@ end
 # One warning per session when a spin or Nambu factor is added to a Hamiltonian in another
 # layout than the binary one (0.3.0; to go in 0.4): its site
 # is not where the binary order of v0.2 put it, and code that reads `H.sites` by position
-# reads another site there, without an error.
+# reads another site there, without an error. Not for the copies the SCF loops make spinful for
+# themselves (_spinful_copy, 0.3.2): the one warning of a session went to those.
 function _note_factor_site(H::TBHamiltonian, f::Symbol)
     lay = getfield(H, :layout)
     lay isa BinaryLayout && return nothing
+    get(task_local_storage(), :tb_internal_factor, false) && return nothing
     where_ = lay isa ChainLayout ? "after the position bits" :
              "at the centre of the chain, between the y and the x bits"
     @warn "A $f factor added to a Hamiltonian in the $(_layout_name(lay)) layout sits " *

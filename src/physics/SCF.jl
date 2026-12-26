@@ -57,6 +57,17 @@ function _subtract_background(density_mps::MPS, sites, background;
     return _sum_profiles(density_mps, -bg; maxdim, cutoff)
 end
 
+# H0, or a spinful copy of a spinless one, for a mean-field builder's own use: the note about
+# where the new factor sits in the layout is for a Hamiltonian the caller holds.
+function _spinful_copy(H0::TBHamiltonian; maxdim::Int)
+    has_aux(H0, :spin) && return H0
+    H = deepcopy(H0)
+    task_local_storage(:tb_internal_factor, true) do
+        add_spin!(H; maxdim)
+    end
+    return H
+end
+
 # The profile sums of the SCF loops and builders (0.3): the Hartree coefficients ρ − background
 # and the mixing of densities and gaps. An exact sum, truncated once at the tighter of the
 # given cutoff and the rule of the term sums on the profile's sites (core/MPOTools.jl §7). Up to
@@ -446,11 +457,7 @@ function _bdg_from_pairing(H0::TBHamiltonian, delta_mps::MPS;
     _in_layout(H0) &&
         return _layout_bdg_from_pairing(H0, delta_mps; mu, hartree_up, hartree_dn, scale,
                                         center, maxdim, cutoff)
-    H0_work = H0
-    if !has_aux(H0_work, :spin)
-        H0_work = deepcopy(H0)
-        add_spin!(H0_work; maxdim=maxdim)
-    end
+    H0_work = _spinful_copy(H0; maxdim)
 
     H_up, H_dn = _split_spin_channels(H0_work)
     sites = H_up.sites
@@ -569,11 +576,7 @@ function _triplet_equalspin_bdg(H0::TBHamiltonian, delta_up::MPS, delta_dn::MPS;
     _in_layout(H0) &&
         return _layout_triplet_bdg(H0, delta_up, delta_dn, _layout_bond_displacement(distance);
                                    mu, scale, center, maxdim, cutoff)
-    H0_work = H0
-    if !has_aux(H0_work, :spin)
-        H0_work = deepcopy(H0)
-        add_spin!(H0_work; maxdim=maxdim)
-    end
+    H0_work = _spinful_copy(H0; maxdim)
 
     H_up, H_dn = _split_spin_channels(H0_work)
     sites = H_up.sites
@@ -1067,7 +1070,7 @@ function scf_swave_superconducting(H0::TBHamiltonian, g::Number;
     used = _purification_product(product, "scf_swave_superconducting", H0.mpo;
                                  method = density_method)
     cut = _scf_cutoff(cutoff)
-    H_base_up, _ = _split_spin_channels(!has_aux(H0, :spin) ? (Htmp = deepcopy(H0); add_spin!(Htmp; maxdim=maxdim); Htmp) : H0)
+    H_base_up, _ = _split_spin_channels(_spinful_copy(H0; maxdim))
     sites = H_base_up.sites
     density_method === :kpm || _warn_scf_zipup(used, cutoff, sites, "scf_swave_superconducting")
     delta = _in_layout(H0) ?
@@ -1293,7 +1296,7 @@ function scf_pwave_equalspin(H0::TBHamiltonian, V::Number;
                                 "(dx, dy) is for the anti-mirror layout"))
         _warn_linear_index_2d(H0, "scf_pwave_equalspin", distance)
     end
-    H_base_up, _ = _split_spin_channels(!has_aux(H0, :spin) ? (Htmp = deepcopy(H0); add_spin!(Htmp; maxdim=maxdim); Htmp) : H0)
+    H_base_up, _ = _split_spin_channels(_spinful_copy(H0; maxdim))
     sites = H_base_up.sites
     density_method === :kpm || _warn_scf_zipup(used, cutoff, sites, "scf_pwave_equalspin")
     if _in_layout(H0)
@@ -1509,11 +1512,7 @@ end
 # by the spin and then the Nambu factor (_extend_factor: the same sites in every iteration).
 function _layout_bdg(H0::TBHamiltonian, pair_terms; mu::Real, hartree_up = nothing,
                      hartree_dn = nothing, scale, center::Real, maxdim::Int, cutoff::Real)
-    H0_work = H0
-    if !has_aux(H0_work, :spin)
-        H0_work = deepcopy(H0)
-        add_spin!(H0_work; maxdim = maxdim)
-    end
+    H0_work = _spinful_copy(H0; maxdim)
     H_up, H_dn = _split_spin_channels(H0_work)
     sites, reg = H_up.sites, getfield(H_up, :aux)
     Id = MPO(sites, "Id")
