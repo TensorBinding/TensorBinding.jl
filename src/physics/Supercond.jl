@@ -33,13 +33,13 @@ Returns
 
     H_pair = hopping · Kf^nn  −  Kb^nn · dag(hopping)
 
-where `Kf` / `Kb` are the quantics forward / backward unit-shift operators.
+where `Kf` / `Kb` are the unit shifts with `⟨n|Kf|n+1⟩ = 1` and `⟨n+1|Kb|n⟩ = 1`.
 The sign flip relative to `kineticNNN` (`+` → `−`) produces an antisymmetric
 matrix `Δ(i,j) = −Δ(j,i)`, satisfying the Fermi constraint `c_i†c_j† = −c_j†c_i†`.
 
 For uniform pairing `hopping = Δ·I`:
 
-    H_pair = Δ · (Kf^nn − Kb^nn)
+    H_pair = Δ · (Kf^nn − Kb^nn),   ⟨n|H_pair|n+nn⟩ = Δ
 
 `H_pair` is passed directly to `bdg_hamiltonian` or `bdg_spin_hamiltonian`;
 the `τ_- ⊗ H_pair†` (hole-particle) term is built automatically there.

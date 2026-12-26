@@ -73,10 +73,11 @@ Compute or retrieve the ground-state projector P for `H`.
 
 - `method=:kpm` (default): uses the cached `H._tn_cache` if it has at least
   `Ncheb` moments; otherwise runs `KPM_Tn(H, Ncheb)`.  The Fermi level
-  `fermi` (in physical units) is rescaled internally.
+  `fermi` (an energy in the units of `H`) is rescaled internally.
 - `method=:mcweeny`: returns `H._density_cache` if it was computed by McWeeny
   purification at the same `fermi` (or set by hand); otherwise runs McWeeny
-  purification with `ϵF=fermi`.
+  purification with `ϵF=fermi`, the level measured from `H.center`: pass `E − H.center`
+  for an energy `E`.
 - `method=:sp2`: same (at the same `Nel`) but uses SP2 purification.  `Nel` sets the
   target electron count (default: half the number of states, `prod(dim, H.sites) ÷ 2`).
 - `maxdim`, `cutoff`: bond dimension and truncation threshold forwarded to the
@@ -201,7 +202,8 @@ assigns the same x-coordinate to both A and B sites of each UC.
 
 # Arguments
 - `method`    : `:kpm`, `:mcweeny`, or `:sp2` (see `_get_projector`).
-- `fermi`     : Fermi level in physical energy units (`:kpm` and `:mcweeny`).
+- `fermi`     : Fermi level in the units of `H`: an energy for `:kpm`, measured from
+                `H.center` for `:mcweeny` (pass `E − H.center`).
 - `Ncheb`     : Chebyshev order when `method=:kpm` and no cache is present.
 - `maxdim`    : MPO bond dimension during all multiplications.
 - `cutoff`    : truncation threshold during all multiplications (`nothing`: 1e-8 for the

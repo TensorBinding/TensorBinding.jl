@@ -157,6 +157,10 @@ bugs without breaking the API.
   it. A loop started from a spinless Hamiltonian printed it for the copy it makes for itself, and a
   later `add_spin!` of your own was silent. The loops' own copies no longer count. Test
   `test/bugfix_scf_layout_note.jl`.
+- **Docstrings:** the Fermi level of a McWeeny purification (`mcweeny_purify`, `get_density`, the
+  markers' `fermi`) is measured from `H.center`, while that of the KPM density is an energy; the
+  sign of a p-wave pairing is ⟨n|H_pair|n+1⟩ = Δ (`add_superconductivity!`, `pairingNNN`); and
+  `refine_bound_state` needs a first `η` well below the distance to the next level.
 
 ## [0.3.1] — 2026-12-24
 

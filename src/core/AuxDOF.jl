@@ -462,8 +462,8 @@ Peierls phases, complex hoppings). `H` must be Hermitian: for a non-Hermitian `H
 nonreciprocal hopping) the hole block is `−Hᵀ`, which is not built.
 
 - **Spinless + p-wave** (`type=:pwave`, or auto-selected when spinless + `:swave`):
-  `H_pair = Δ·(K_forward − K_backward)`, the antisymmetric nearest-neighbour
-  matrix required by Fermi statistics (`Δ(i,j) = −Δ(j,i)`).  This is the
+  the antisymmetric nearest-neighbour matrix required by Fermi statistics
+  (`Δ(i,j) = −Δ(j,i)`), `⟨n|H_pair|n+1⟩ = Δ` and `⟨n+1|H_pair|n⟩ = −Δ`.  This is the
   Kitaev chain.  `Δ` must be a `Number`.  1D only: on a 2D Hamiltonian (`H.Lx`
   set) the shifts run along the linear position index, i.e. along x and across the
   row ends, with no y bonds, and `add_superconductivity!` warns.
@@ -558,7 +558,7 @@ function add_superconductivity!(H::TBHamiltonian, Δ;
             error("For type=:pwave, Δ must be a Number.  " *
                   "For spatially varying spinless pairing use type=:custom with a 2-arg Function Δ(i,j).")
         _warn_linear_index_2d(H, "add_superconductivity! (p-wave pairing)")
-        # H_pair = Δ·(Kf − Kb): antisymmetric NN pairing matrix.
+        # ⟨n|H_pair|n+1⟩ = Δ, ⟨n+1|H_pair|n⟩ = −Δ: the antisymmetric NN pairing matrix.
         # The τ- ⊗ H_pair† term handles the hole-particle sector automatically.
         pairingNNN(H.L, pos_s, Δ * MPO(pos_s, "Id"), 1)
     elseif type === :swave

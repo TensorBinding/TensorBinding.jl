@@ -994,7 +994,8 @@ caches the result in `H._density_cache` (recorded with `ϵF`, which `get_density
 checks), and returns the purified density matrix. `cutoff` and `product`: see
 `mcweeny_purify(ρ0)`.
 
-`ϵF` shifts the Fermi level of the initial guess, ρ₀ = (I − (H − (center + ϵF)·I)/scale) / 2
+`ϵF` is the Fermi level measured from `H.center` (not an absolute energy, unlike the `ϵF` of the
+KPM density): it shifts the level of the initial guess, ρ₀ = (I − (H − (center + ϵF)·I)/scale) / 2
 up to |ϵF| = 0.7·scale and a line of smaller slope beyond (see `purification_initial_guess`),
 allowing purification to target a band other than half-filling. Default `0.0`.
 """
@@ -1080,8 +1081,10 @@ method, Fermi level, `Nel` and order).
 - `:kpm`               — KPM Chebyshev expansion of the Fermi step function
 
 **Keyword arguments**
-- `ϵF`      : Fermi energy in physical units (`:kpm` and `:mcweeny`; `:sp2` fixes
-  the filling through `Nel` instead). Default `0.0`.
+- `ϵF`      : Fermi energy in the units of `H`, `0.0` by default. For `:kpm` it is the energy
+  itself. For `:mcweeny` it is measured from the centre of the KPM window: the level is
+  `H.center + ϵF`, so for an energy `E` pass `E − H.center` (the two agree when
+  `H.center = 0`). `:sp2` fixes the filling through `Nel` instead.
 - `Ncheb`   : Chebyshev order (`:kpm` only). Default `150`.
   Reuses `H._tn_cache` if already built at order ≥ `Ncheb`; otherwise calls
   `KPM_Tn` to build and cache it.
