@@ -147,6 +147,11 @@ bugs without breaking the API.
   failed inside the construction; only a vector of complex numbers worked in `add_onsite!`. Both now
   build such a profile, in both layouts. Real profiles are built as before, and a complex Zeeman
   field is still an error. Test `test/bugfix_complex_profiles.jl`.
+- **Inputs too small for a formula failed with an unrelated error.** `conjugate_by_qft_exciton` and
+  the GPU conductivity on two sites (one bit) stopped inside the Fourier transform of QuanticsTCI;
+  they now use the two-point transform, as `conjugate_by_qft` does. `thouless_pump` and
+  `get_thouless_pump` with fewer than two time steps gave a `BoundsError`; they now throw an
+  `ArgumentError` that says so. Test `test/bugfix_small_inputs.jl`.
 
 ## [0.3.1] — 2026-12-24
 

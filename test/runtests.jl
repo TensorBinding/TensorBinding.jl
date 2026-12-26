@@ -244,6 +244,7 @@ include("bugfix_scf_real_profiles.jl")       # the SCF loops' Hartree densities 
 include("bugfix_sketch_default_limit.jl")     # the default sketch of the purifications: a memory limit (0.3.1)
 include("bugfix_chain_complex_t.jl")          # chain_1d with a complex hop is Hermitian (0.3.2)
 include("bugfix_complex_profiles.jl")         # complex on-site and pairing profiles (0.3.2)
+include("bugfix_small_inputs.jl")             # one-bit QFT, a one-step pump (0.3.2)
 include("bugfix_add_hopping_2d_boundary.jl")  # add_hopping! on a 2D H does not drop `boundary` (0.3.2)
 include("bugfix_marker_aux_factors.jl")       # a marker of a spinful, Nambu or layered H is an error (0.3.2)
 include("bugfix_marker_rectangular.jl")       # the Chern marker's default l is H.Lx (0.3.2)

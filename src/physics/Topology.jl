@@ -1408,6 +1408,9 @@ function thouless_pump(P_array::Vector{<:MPO}, dt::Real, x_op::MPO,
                        verbose::Bool        = false,
                        return_trajectory::Bool = false)
     Nt    = length(P_array)
+    Nt >= 2 || throw(ArgumentError(
+        "thouless_pump: the pump cycle needs at least 2 time steps (Ṗ is a difference of " *
+        "projectors), got $Nt"))
     I_mpo = MPO(sites, "Id")
     # P at t = k·dt, k = 0…Nt: P_array[k+1], and P(T) = P(0) closes the cycle
     P_at(k) = k < Nt ? P_array[k+1] : P_array[1]
@@ -1487,7 +1490,7 @@ unit cell, divided by the cell length, is the charge pumped per cycle (see `thou
 **Arguments**
 - `H_of_t`   : `t -> TBHamiltonian` — all calls must share the same site indices
                (pass `ref_sites` to `get_Hamiltonian` inside the factory).
-- `Nt`       : number of time steps.
+- `Nt`       : number of time steps, at least 2 (accuracy needs many more).
 - `T`        : period of the pump cycle.
 - `xfunc`    : coordinate function `(i, N) -> Float64`, 0-indexed.
 - `P_method` : `:mcweeny`, `:sp2`, or `:kpm`; `fermi`, `Ncheb` and `Nel` are
@@ -1518,6 +1521,8 @@ function get_thouless_pump(H_of_t::Function, Nt::Int, T::Real, xfunc;
                            r_center::Union{Nothing,Int} = nothing,
                            verbose::Bool                = false,
                            product::Union{Nothing,Symbol} = nothing)
+    Nt >= 2 || throw(ArgumentError(
+        "get_thouless_pump: Nt is the number of time steps of the cycle, at least 2, got $Nt"))
     Ncheb    = something(Ncheb, 200)
     product === nothing || _check_purification_product(product, "get_thouless_pump")
     Λ        = something(Lambda, -1.0)
