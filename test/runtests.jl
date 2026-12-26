@@ -241,6 +241,7 @@ include("bugfix_marker_cell_area.jl")        # a zero cell area is an error (0.3
 include("bugfix_rms_error.jl")               # rms_error from the exact difference (0.3.1)
 include("bugfix_scf_real_profiles.jl")       # the SCF loops' Hartree densities are real (0.3.1)
 include("bugfix_sketch_default_limit.jl")     # the default sketch of the purifications: a memory limit (0.3.1)
+include("bugfix_marker_aux_factors.jl")       # a marker of a spinful, Nambu or layered H is an error (0.3.2)
 include("bugfix_marker_rectangular.jl")       # the Chern marker's default l is H.Lx (0.3.2)
 include("bugfix_gpu_marker_sp2.jl")           # SP2 on the GPU starts unshifted (0.3.2)
 include("bugfix_purification_band_edge.jl")   # McWeeny at a Fermi level near a band edge (0.3.2)

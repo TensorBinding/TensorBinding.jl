@@ -238,6 +238,7 @@ function winding_marker(H::TBHamiltonian, xfunc=nothing;
     cutoff, cutoff_P = _marker_cutoffs(cutoff, _purification_product(product, "winding_marker",
                                                                     H.mpo; method))
     _require_binary_position_space(H, "winding_marker")
+    _require_sublattice_at_most(H, "winding_marker")
     !has_aux(H, :sublattice) || aux_dim(H, :sublattice) == 2 ||
         error("winding_marker requires a 2-component sublattice index (dim=2); got dim=$(aux_dim(H, :sublattice)).")
     has_aux(H, :sublattice) ||
@@ -475,7 +476,9 @@ traceless anti-Hermitian part gave the local markers imaginary parts of O(0.1)
 # Arguments
 - `P`       : ground-state projector MPO (over `sites`)
 - `L`       : number of position qubits; system has `2^L` unit cells
-- `sites`   : full ITensor site index list (`length == L` or `L+1` for sublattice)
+- `sites`   : full ITensor site index list (`length == L` or `L+1` for sublattice), in the
+  binary order: the position bits, most significant first, then the sublattice. More sites
+  are an `ArgumentError` (0.3.2). For a Hamiltonian in another layout use `chern_marker`
 - `xfunc`, `yfunc` : coordinate functions; `i` is 0-indexed over all physical sites
 - `l`       : qubits of the x coordinate (2^l cells in a row); `L ÷ 2` if `nothing`, which is
   right on a square lattice only. `chern_marker` and `valley_chern_marker` pass `H.Lx`
@@ -591,6 +594,16 @@ function _marker_evaluation(evaluation, sequential::Bool; quenched::Bool = true,
     return mode
 end
 
+# The marker assembly knows the position register and one sublattice factor. In the binary
+# order it takes the site after the first L for the sublattice, so a spin, Nambu or layer
+# factor was read as a position bit and the markers were wrong without a warning (up to
+# 0.3.1; the anti-mirror layout already refused them).
+function _require_sublattice_at_most(H, name)
+    (has_aux(H, :spin) || has_aux(H, :nambu) || has_aux(H, :layer)) &&
+        throw(ArgumentError("$name takes a sublattice factor at most"))
+    return nothing
+end
+
 # The default truncation of the columns of P in `evaluation = :columns`: discarded weight
 # per bond relative to the column's squared norm (the column is localised, its norm does
 # not grow with the system).
@@ -639,6 +652,9 @@ function _chern_marker(P, L, sites, xfunc, yfunc;
     step!() = after_step === nothing || after_step()
     mode = _marker_evaluation(evaluation, sequential; quenched, pk_mpo, column_cutoff)
     (quenched && mode !== :operator) || _warn_marker_operator_path()
+    layout_H === nothing && length(sites) > L + 1 && throw(ArgumentError(
+        "Chern marker: $(length(sites)) sites for L = $L position qubits: it takes the " *
+        "position sites and one sublattice factor at most"))
     l_bits  = l === nothing ? div(L, 2) : l
     L_chain = 2^l_bits
 
@@ -951,6 +967,10 @@ in which case they are auto-derived:
   Bravais unit-cell position for all sublattice atoms in the same UC.
 - Otherwise falls back to `H.geometry(i+1)[1/2]`.
 
+`H` may have a sublattice factor and no other: a spin, Nambu or layer factor is an
+`ArgumentError` (in the binary order since 0.3.2). Compute the marker of a decoupled spin
+sector or layer from its own Hamiltonian.
+
 For a sublattice model the functions still receive the physical site number
 (`0 … n_sub·2^L − 1`), while the returned closure takes a unit-cell number
 `uc ∈ 1 … 2^L` and sums over the `n_sub` atoms of that cell (see Returns).
@@ -1012,11 +1032,10 @@ function chern_marker(H::TBHamiltonian, xfunc=nothing, yfunc=nothing;
     _marker_evaluation(evaluation, sequential; quenched, column_cutoff)   # before the projector
     cutoff, cutoff_P = _marker_cutoffs(cutoff, _purification_product(product, "chern_marker",
                                                                     H.mpo; method))
+    _require_sublattice_at_most(H, "chern_marker")
     if _in_layout(H)
         # another layout: the same assembly, with the position operators and probes of the
-        # layout (_chern_marker's `layout_H`); a sublattice factor at most, as below
-        (has_aux(H, :spin) || has_aux(H, :nambu) || has_aux(H, :layer)) &&
-            throw(ArgumentError("chern_marker takes a sublattice factor at most"))
+        # layout (_chern_marker's `layout_H`)
         _is_binary_position_space(H) ||
             throw(ArgumentError("chern_marker needs every cell of the register"))
     else
@@ -1202,8 +1221,7 @@ function valley_chern_marker(H::TBHamiltonian,
     cutoff_S = _marker_cutoffs(cutoff_in, _purification_product(product, "valley_chern_marker",
                                                                 H.mpo))[2]
     _in_layout(H) || _require_binary_position_space(H, "valley_chern_marker")
-    _in_layout(H) && (has_aux(H, :spin) || has_aux(H, :nambu) || has_aux(H, :layer)) &&
-        throw(ArgumentError("valley_chern_marker takes a sublattice factor only"))
+    _require_sublattice_at_most(H, "valley_chern_marker")
     valley in (:K, :K_prime) ||
         error("valley must be :K or :K_prime, got :$valley")
 

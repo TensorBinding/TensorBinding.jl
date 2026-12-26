@@ -43,6 +43,15 @@ bugs without breaking the API.
   "the spectrum left [0, 1]" (at `fermi` = ±0.8·`scale`, for one). SP2 fixes the filling through
   `Nel`; it now starts from the unshifted matrix, as on the CPU. The default `fermi = 0` gives
   the same numbers. Test `test/bugfix_gpu_marker_sp2.jl`.
+- **A Chern marker of a spinful, Nambu or layered Hamiltonian was wrong, with no warning, in the
+  binary order.** The assembly takes the site after the first L for the sublattice, so the
+  extra factor was read as a position bit: on two decoupled spin copies of a 4 × 4 Chern
+  insulator the markers had nothing to do with those of one copy. `chern_marker`,
+  `valley_chern_marker` and `chern_marker_gpu` now throw the `ArgumentError` they already threw
+  in the anti-mirror layout, `get_C_op_MPO_from_P` throws one for more than `L + 1` sites, and
+  `winding_marker`, which stopped inside a product, names the reason. Compute the marker of a
+  decoupled sector from its own Hamiltonian.
+  Test `test/bugfix_marker_aux_factors.jl`.
 
 ## [0.3.1] — 2026-12-24
 
