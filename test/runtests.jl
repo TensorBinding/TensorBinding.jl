@@ -10,6 +10,9 @@ using TensorBinding: get_Hamiltonian, KPM_Tn, get_density_from_Tn,
                      mcweeny_purify, get_ldos, get_bands, winding_marker,
                      add_spin!, add_interaction!, get_scf
 
+# The log tests ignore the deprecation warnings of the dependencies (Julia 1.14 and later).
+include("own_logs.jl")
+
 # TB_AUX_READS=throw: any read of the v0.2 auxiliary fields (H.spin_s, H.nambu_s, H.layer_s,
 # H.sublattice_s) made by the package's own source throws, so that a run of the suite shows
 # every internal read goes through the auxiliary register (core/Register.jl). Reads in the
