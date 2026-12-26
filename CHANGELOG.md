@@ -14,6 +14,18 @@ bugs without breaking the API.
   norm of the interleaved operator with `inner(A, A)`, which reads scalars left by two
   contracted deltas, and that recurses without end in NDTensors 0.4.35 on 1.14. The norm is now
   formed without such a read; the numbers are the same. Test `test/linsolve_residual.jl`.
+- **McWeeny purification at a Fermi level near a band edge returned a wrong projector, with no
+  warning.** The linear starting matrix put the states at the far band edge outside the range
+  from which McWeeny sends an eigenvalue to its own side, (1 ± √3)/2, once
+  |ϵF| > (√3 − 1)·`scale` ≈ 0.73·`scale` on a window that just holds the spectrum; the loop then
+  converged to an idempotent matrix of the wrong filling (on a 64-site chain with `scale = 2.2`,
+  trace 52 instead of 58 at ϵF = 1.9) and `get_dos_drho` gave a negative density of states there.
+  From |ϵF| = 0.7·`scale` on, the starting matrix now has a smaller slope, which keeps every
+  state in range at any ϵF, also outside the window, as long as the spectrum lies inside
+  `center` ± `scale` (an SCF loop at a fixed `scale` needs one that holds its mean field too).
+  This applies to `mcweeny_purify`, `get_density`, `get_dos_drho`, `get_ldos_drho`, the SCF
+  loops, the RPA bubbles, the markers and the GPU twins. Calls with |ϵF| ≤ 0.7·`scale` give the
+  same numbers, and no golden case moves. Test `test/bugfix_purification_band_edge.jl`.
 
 ## [0.3.1] — 2026-12-24
 

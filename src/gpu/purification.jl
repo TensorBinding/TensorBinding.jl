@@ -51,9 +51,8 @@ end
 # 2. GPU-resident McWeeny on an uploaded Hamiltonian MPO
 # ============================================================
 
-# Linear initial guess ρ₀ = (1/2 + (ϵF + center)/(2 scale))·I − H/(2 scale), formed
-# on GPU (the GPU analogue of purification_initial_guess); the identity is uploaded
-# as ComplexF32 unless `Id_gpu` is given.
+# The linear initial guess of purification_initial_guess (_linear_density_guess), formed on
+# GPU; the identity is uploaded as ComplexF32 unless `Id_gpu` is given.
 function _purification_initial_guess_gpu(H_mpo_gpu::MPO, sites;
                                          ϵF::Real,
                                          scale::Real,

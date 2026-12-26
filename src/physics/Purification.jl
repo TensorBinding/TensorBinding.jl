@@ -829,7 +829,11 @@ the required input range for both `mcweeny_purify` and `sp2_purify`.
 
 The `TBHamiltonian` overload calls `_ensure_scale!` automatically and
 accounts for a non-zero spectral center; `ϵF` shifts the level of the guess,
-ρ₀ = (I − (H − (center + ϵF)·I)/scale) / 2.
+ρ₀ = (I − (H − (center + ϵF)·I)/scale) / 2. For |ϵF| > 0.7·scale it is
+ρ₀ = I/2 − 3/(4(scale + |ϵF|))·(H − (center + ϵF)·I), whose eigenvalues stay in [−1/4, 5/4],
+where McWeeny sends each to its own side of the Fermi level (0.3.2; up to 0.3.1 the states at
+the far band edge could end on the wrong side from |ϵF| ≈ 0.73·scale on). Both forms take
+the spectrum of H inside center ± scale.
 
 The sum is exact, as a term sum (a direct sum, then one `truncate!` at the term-sum rule
 of the site space, `maxdim` as a cap; core/MPOTools.jl §7), so ρ₀ holds H as built.
@@ -869,10 +873,25 @@ end
 # T of H) with `maxdim` as a cap: the guess of the methods above, also formed from GPU MPOs
 # by _purification_initial_guess_gpu (gpu/purification.jl). `cutoff` is accepted and not
 # used (0.3; up to 0.2 the sum and the truncation ran at it).
+#
+# McWeeny takes an eigenvalue x of ρ₀ to the side of 1/2 it starts on while |x − 1/2| < √3/2;
+# beyond that it comes out on the wrong side, still idempotent. On a window that just holds
+# the spectrum |x − 1/2| ≤ (scale + |ϵF|)/(2 scale), which passes √3/2 at |ϵF| = (√3 − 1) scale
+# ≈ 0.73 scale: from 0.7 scale on, the slope −λ of the guess is reduced to
+# λ = 3/(4 (scale + |ϵF|)), so that |x − 1/2| ≤ 3/4 at any ϵF, inside the window or not
+# (0.3.2). The converged P does not depend on λ. All of this takes the spectrum inside
+# center ± scale: a window it has outgrown (a mean-field H at a fixed `scale`) reaches the
+# wrong side at a smaller |ϵF|.
 function _linear_density_guess(H_mpo::MPO, Id::MPO; ϵF::Real, center::Real, scale::Real,
                                maxdim::Int, cutoff = nothing)
-    coeff_I  = 0.5 + (ϵF + center) / (2 * scale)
-    coeff_H  = -0.5 / scale
+    if abs(ϵF) <= 0.7 * abs(scale)
+        coeff_I = 0.5 + (ϵF + center) / (2 * scale)
+        coeff_H = -0.5 / scale
+    else
+        λ       = 0.75 / (abs(scale) + abs(ϵF))
+        coeff_I = 0.5 + λ * (ϵF + center)
+        coeff_H = -λ
+    end
     D        = _site_space_dim(_mpo_ket_sites(H_mpo))
     return _sum_terms(coeff_I * Id, coeff_H * H_mpo;
                       cutoff = _kpm_shift_cutoff(D, eltype(H_mpo[1])), maxdim)
@@ -888,9 +907,9 @@ caches the result in `H._density_cache` (recorded with `ϵF`, which `get_density
 checks), and returns the purified density matrix. `cutoff` and `product`: see
 `mcweeny_purify(ρ0)`.
 
-`ϵF` shifts the Fermi level of the initial guess ρ₀ = (I − (H − (center + ϵF)·I)/scale) / 2
-(see `purification_initial_guess`), allowing purification to target a band other
-than half-filling. Default `0.0`.
+`ϵF` shifts the Fermi level of the initial guess, ρ₀ = (I − (H − (center + ϵF)·I)/scale) / 2
+up to |ϵF| = 0.7·scale and a line of smaller slope beyond (see `purification_initial_guess`),
+allowing purification to target a band other than half-filling. Default `0.0`.
 """
 function mcweeny_purify(H::TBHamiltonian;
                         ϵF::Real        = 0.0,
