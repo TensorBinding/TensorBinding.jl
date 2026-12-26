@@ -26,6 +26,11 @@ bugs without breaking the API.
   This applies to `mcweeny_purify`, `get_density`, `get_dos_drho`, `get_ldos_drho`, the SCF
   loops, the RPA bubbles, the markers and the GPU twins. Calls with |ϵF| ≤ 0.7·`scale` give the
   same numbers, and no golden case moves. Test `test/bugfix_purification_band_edge.jl`.
+- **`chern_marker_gpu(H; method = :sp2, fermi)` could fail.** It started SP2 from the matrix
+  shifted to `fermi`, whose spectrum leaves the interval [0, 1] that SP2 needs, and stopped with
+  "the spectrum left [0, 1]" (at `fermi` = ±0.8·`scale`, for one). SP2 fixes the filling through
+  `Nel`; it now starts from the unshifted matrix, as on the CPU. The default `fermi = 0` gives
+  the same numbers. Test `test/bugfix_gpu_marker_sp2.jl`.
 
 ## [0.3.1] — 2026-12-24
 

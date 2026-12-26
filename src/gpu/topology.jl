@@ -85,7 +85,10 @@ function chern_marker_gpu(H::TBHamiltonian, xfunc=nothing, yfunc=nothing;
     # ── projector: build initial guess on CPU, purify on GPU ──────────────────
     printinfo && _gpu_log("Building initial projector guess (CPU)..."; indent=0)
     _ensure_scale!(H)
-    P0_cpu = purification_initial_guess(H; ϵF=fermi, maxdim=maxdim, cutoff=cutoff)
+    # SP2 fixes the filling through Nel and needs a start in [0, 1]: the unshifted guess, as
+    # sp2_purify(H) (0.3.2; the guess at `fermi` leaves [0, 1], and SP2 could stop on it)
+    P0_cpu = purification_initial_guess(H; ϵF=(method == :sp2 ? 0.0 : fermi), maxdim=maxdim,
+                                        cutoff=cutoff)
     P = _to_gpu(P0_cpu, gpu_type)
 
     # The CPU McWeeny/SP2 loops (physics/Purification.jl) on GPU MPOs, with the GPU
