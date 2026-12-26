@@ -7,6 +7,11 @@ bugs without breaking the API.
 
 ## [0.3.2] — unreleased
 
+### Changed
+
+- QuanticsGrids 0.8 is allowed next to 0.7, and the standard libraries LinearAlgebra and Random have
+  a lower bound of 1.10, that of Julia.
+
 ### Changed results
 
 - **The default `l` of `chern_marker`, `valley_chern_marker` and `chern_marker_gpu` is `H.Lx`.**
