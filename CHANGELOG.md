@@ -52,6 +52,24 @@ bugs without breaking the API.
   `"chernhex"` on a square grid, give the same numbers. No golden case moves. Test
   `test/bugfix_marker_brick.jl`.
 
+- **`sp2_purify` returns its best iterate when it runs out of iterations, and warns when that is far
+  from a projector.** After `maxiters` it returned the last iterate, unevaluated and without a
+  warning. It now evaluates that one too (one more product) and returns the iterate with the
+  smallest bound on its distance to the projector onto `Nel` states, from its residual ‖ρ² − ρ‖ and
+  its traces, with the warning of `mcweeny_purify`. Where the loop stops on Tr ρ² > Tr ρ the same
+  choice applies (it was the smallest ‖ρ² − ρ‖/‖ρ‖). A run that reaches `tol` returns the same
+  numbers; one with `product = :zipup` that ends at `maxiters`, circling its truncation floor, moves
+  by about that floor. The same holds for `density_method = :sp2`, the default of the SCF loops, and
+  for the markers, `chern_marker_gpu` included. On an open shell, a degenerate level that `Nel`
+  fills in part (a ring at half filling), SP2 has no projector to converge to: such runs now warn on
+  small systems, where one level counts. The golden cases that stop SP2 early are regenerated in
+  both layouts: `scf/get_scf/` `cdw_converges_first_iteration`, `cdw_dense_qtci_purification`,
+  `cdw_distance_scalar`, `cdw_distance_terms`, `cdw_initial_density_and_hartree`, `cdw_local_sp2`,
+  `cdw_stored_interaction`, `magnetic_initial_and_Nel`, `pwave_eta_initial_dn` and
+  `scf/scf_swave_superconducting/pairing_only_sp2` (at 15 iterations), and the four RPA cases
+  `*_fwd_sp2_maxdim_maxiters` (at 3). Test `test/bugfix_sp2_maxiters.jl`.
+- The warning of a purification that ends at `maxiters` says to raise `maxiters`.
+
 ### Fixed
 
 - **An `l` above the row length scaled the local Chern markers silently.** The cell area was read

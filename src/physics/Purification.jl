@@ -223,22 +223,27 @@ const _MCWEENY_PATIENCE = 3
 # of `best` is at `maxdim` (a direct sign that the bond limits the projector) or the residual
 # is above 30√cutoff, once per session; and every time when the residual is above 1e-2 or
 # not finite (the projector is then wrong, not merely truncated). Quiet is not correct: a run
-# at the floor can still have lost the boundary of the system (see `mcweeny_purify`). With
+# at the floor can still have lost the boundary of the system (see `mcweeny_purify`). A run that
+# ended at `maxiters` may simply need more of them, and the cause says so (0.3.2). With
 # `fell` (some products of the loop were zip-ups under the default's memory limit,
 # _loop_product) the cause adds them, and does not suggest `product = :densitymatrix`, which
 # needs far more memory at such bonds.
 function _warn_not_purified(name::AbstractString, tol, cutoff, maxdim, best::MPO, best_err,
-                            best_iter, reason; fell::Bool = false)
+                            best_iter, reason; fell::Bool = false,
+                            which::AbstractString = "the iterate with the smallest ‖ρ²−ρ‖")
     best_err < tol && return nothing
     severe  = !isfinite(best_err) || best_err > 1e-2
     limited = maxlinkdim(best) >= maxdim
     (severe || limited || best_err > 30 * sqrt(cutoff)) || return nothing
     what = best_iter == 0 ?
         "no iterate had a finite residual, and the input is returned" :
-        "the iterate with the smallest ‖ρ²−ρ‖ is returned (iteration $best_iter, " *
+        "$which is returned (iteration $best_iter, " *
         "‖ρ²−ρ‖/‖ρ‖ = $best_err)"
     cause = limited ?
         "its bond is at maxdim = $maxdim, which limits the projector (raise maxdim)" :
+        startswith(reason, "maxiters") ?
+        "raise maxiters, unless the residual has stopped falling: at a floor set by the " *
+        "truncation (cutoff, maxdim, the MPO product) or by states at the Fermi level" :
         fell ?
         "the residual stalls at a floor set by the truncation (cutoff, maxdim) or by states " *
         "at the Fermi level" :
@@ -701,8 +706,19 @@ Convergence is quadratic.
 The iteration stops when the residual ‖ρ²−ρ‖/‖ρ‖ is below `tol`, after `maxiters`
 iterations, or once Tr(ρ²) > Tr(ρ): the spectrum has then left `[0, 1]`, which
 only truncation (or an invalid `ρ0`) can do, and the map would amplify it (see
-`_sp2_iterate`); the iterate with the smallest residual is returned in that case,
-or an error thrown when that residual is still 0.1 or more.
+`_sp2_iterate`). Short of `tol` the iterate with the smallest bound on its distance to the
+projector onto `Nel` states, from its residual and traces, is returned (0.3.2; up to 0.3.1 the
+last one after `maxiters`), with a warning when it is far from a projector, as in
+`mcweeny_purify`; in the case Tr(ρ²) > Tr(ρ) an error is thrown when no residual was below 0.1.
+
+SP2 needs a gap above the `Nel`-th level. On an **open shell**, a degenerate level that `Nel`
+fills in part (a ring at half filling, a doublet with one electron), there is no projector to
+converge to. The loop keeps the level at one fractional filling, usually until `maxiters`, and
+the warning above follows with Tr ρ about one off `Nel`; with many iterations rounding can split
+the level into an arbitrary state, which can fail to be Hermitian. An idempotent result warns
+(0.3.2) when ‖ρ − ρ†‖ is above 1e-2 ‖ρ‖ (and 10 times the residual), or Tr ρ off by more than
+0.5 and 30 √cutoff `Nel`. That shows an open shell on small systems; on large ones it can pass
+unnoticed. Choose an `Nel` that fills the level, or lift the degeneracy.
 
 The spectrum of `ρ0` must lie in `[0, 1]`; normalise with
 `ρ0 = (Id - H/scale) / 2` if starting from scratch.
@@ -710,8 +726,9 @@ The spectrum of `ρ0` must lie in `[0, 1]`; normalise with
 # Arguments
 - `ρ0`    : initial density matrix MPO with spectrum ⊆ [0,1]
 - `Nel`   : target electron number (Tr of the converged projector)
-- remaining kwargs: same as `mcweeny_purify` (`cutoff`, `product`: see there); the stop
-  at the residual minimum of `mcweeny_purify` is not SP2's, which has the stop above
+- remaining kwargs: same as `mcweeny_purify` (`cutoff`, `product`: see there). SP2 does not
+  stop early when its residual stops falling, as `mcweeny_purify` does: it is not monotone
+  in SP2
 """
 function sp2_purify(ρ0::MPO, Nel::Real;
                     maxiters::Int   = 40,
@@ -754,16 +771,23 @@ outweigh what is left of the genuine non-idempotency Σ x(1 − x), Tr ρ² > Tr
 map then amplifies them: an eigenvalue 1 + δ becomes 1 + 2δ under ρ², and, since it
 also raises Tr ρ², the rule Tr ρ² ≥ `Nel` keeps choosing ρ² (likewise −δ under
 2ρ − ρ²), so the residual doubles every iteration until the MPO overflows to NaN.
-At that point the loop returns the iterate with the smallest residual seen so far,
-or, when that residual is still 0.1 or more, throws an error: then no iterate came
+At that point the loop returns the best iterate seen so far (below), or, when no
+residual ‖ρ² − ρ‖/‖ρ‖ was below 0.1, throws an error: then no iterate came
 near a projector, and the spectrum left [0, 1] because the input is not a valid
 guess (a non-Hermitian Hamiltonian, or a scale below its spectral radius), where
 SP2 used to overflow to NaN or return whatever the last iteration gave.
-The stop cannot fire in exact arithmetic, and a run in which it does not fire returns
-what it returned up to v0.1.1. It replaces the runaway (to NaN, or to a
+The stop cannot fire in exact arithmetic. It replaces the runaway (to NaN, or to a
 matrix far from a projector at `maxiters`) of SP2 runs whose truncation floor lies
 above `tol`: with the default cutoff 1e-8 the floor was 1e-5 to 1e-3 on the small
 chains tested, against the default tol = 1e-5.
+
+**The best iterate (0.3.2).** After `maxiters` updates the last iterate is evaluated too, and the
+one with the smallest `_sp2_distance_bound` is returned (up to 0.3.1 the last one, unevaluated).
+The residual alone does not order the iterates of SP2: early ones can be close to a projector
+onto another number of states (on a 64-site chain with 60 electrons, gap 0.02, the smallest
+‖ρ² − ρ‖ picked iterates up to 4.5× further from the projector than the last one). There is no
+stop on a residual that has ceased to fall either: an update can raise x(1 − x) (ρ² does above
+x = 0.62). The matrix returned is checked by `_warn_sp2_result`.
 """
 function _sp2_iterate(ρ::MPO, Nel::Real; maxiters::Int, maxdim::Int, cutoff::Real,
                       tol::Real, trunc::Tuple = (:maxdim, :cutoff),
@@ -773,29 +797,39 @@ function _sp2_iterate(ρ::MPO, Nel::Real; maxiters::Int, maxdim::Int, cutoff::Re
     add_kwargs   = _trunc_kwargs(add_trunc, maxdim, cutoff)
     true_metric  = !_zipup_loop(product)
     sk = product === :sketch ? Ref{Any}(nothing) : nothing   # flags of the last product
-    limited = false                                          # sketch_limit changed a product
-    best, best_err = ρ, Inf
-    for iter in 1:maxiters
+    fell, limited = false, false       # sketch_limit made a product a zip-up; changed one
+    best, best_bound, best_err, best_iter = ρ, Inf, Inf, 0
+    low_err = Inf                                            # the smallest ‖ρ²−ρ‖/‖ρ‖ so far
+    reason = "maxiters = $maxiters reached"
+    for iter in 1:(maxiters + 1)
         if true_metric
-            ρ2, _, c = _loop_product(ρ, ρ; product, limit = sketch_limit, cutoff, maxdim,
+            ρ2, z, c = _loop_product(ρ, ρ; product, limit = sketch_limit, cutoff, maxdim,
                                      seed = iter, info = sk, name = "SP2")
-            limited |= c
-            err = first(_idempotency_distances(ρ, ρ2))
+            fell |= z; limited |= c
+            err, res = _idempotency_distances(ρ, ρ2)
         else
             ρ2  = _mpo_sq(ρ; maxdim, cutoff, trunc, product)
-            err = _idempotency_error(ρ, ρ2)
+            err, res = _idempotency_residuals(ρ, ρ2)
         end
-        progress === nothing || progress(iter, err, ρ)
-        err < tol && break
-        err < best_err && ((best, best_err) = (ρ, err))
-        tr_ρ2 = real(tr(ρ2))
+        iter <= maxiters && progress !== nothing && progress(iter, err, ρ)
+        tr_ρ, tr_ρ2 = real(tr(ρ)), real(tr(ρ2))
+        bound = _sp2_distance_bound(res, tr_ρ, tr_ρ2, Nel)
+        if err < tol || bound < best_bound
+            # relative to ‖ρ‖, or absolute where ‖ρ‖ < 1 (no occupied state: err stays near 1)
+            best, best_bound, best_err, best_iter = ρ, bound, min(err, res), iter
+        end
+        (err < tol || iter > maxiters) && break
+        err < low_err && (low_err = err)
         # Spectrum outside [0, 1]: the noise floor is reached (see above), unless no
         # iterate came near a projector.
-        if tr_ρ2 > real(tr(ρ))
-            best_err < 0.1 &&
-                (_warn_sketch_blind("SP2", sk, maxdim); return _mark_limited(best, limited))
+        if tr_ρ2 > tr_ρ
+            if low_err < 0.1
+                reason = "Tr ρ² > Tr ρ at iteration $iter: the truncation pushed the " *
+                         "spectrum out of [0, 1]"
+                break
+            end
             error("SP2 purification failed: the spectrum left [0, 1] (Tr ρ² > Tr ρ) at " *
-                  "iteration $iter with the smallest residual ‖ρ²−ρ‖/‖ρ‖ still $best_err. " *
+                  "iteration $iter with the smallest residual ‖ρ²−ρ‖/‖ρ‖ still $low_err. " *
                   "Check that the Hamiltonian is Hermitian and that its scale bounds the " *
                   "spectrum (ρ0 needs its spectrum in [0, 1]).")
         end
@@ -815,7 +849,53 @@ function _sp2_iterate(ρ::MPO, Nel::Real; maxiters::Int, maxdim::Int, cutoff::Re
         after_step === nothing || after_step()
     end
     _warn_sketch_blind("SP2", sk, maxdim)
-    return _mark_limited(ρ, limited)
+    # an idempotent result can still be another matrix than the projector: one warning, not two
+    (best_err <= 1e-2 && _warn_sp2_result(best, best_err, Nel, cutoff)) ||
+        _warn_not_purified("SP2", tol, cutoff, maxdim, best, best_err, best_iter, reason; fell,
+                           which = "the iterate with the smallest bound on its distance to the " *
+                                   "projector onto Nel states")
+    return _mark_limited(best, limited)
+end
+
+# A bound on ‖ρ − P‖_F, P the projector onto the Nel lowest states, for an iterate ρ of SP2 from a
+# spectrum in [0, 1] (0.3.2), out of what the loop has computed: res = ‖ρ² − ρ‖, Tr ρ and Tr ρ².
+# ρ shares its eigenvectors with P. With y = min(x, 1 − x) for each eigenvalue x,
+#   res² = Σ y²(1 − y)² ≥ Σ y²/4,
+# and a state adds y² to ‖ρ − P‖² if x is on its side of 1/2 (above when occupied), (1 − y)² ≤ 1
+# if not. Both maps, x² and 2x − x², keep the order of the eigenvalues, so the states on the wrong
+# side are all occupied or all empty, and their number is w = |#(x > 1/2) − Nel|. As
+#   #(x > 1/2) = Tr ρ + Σ_{x>1/2} y − Σ_{x≤1/2} y  and  Σ y ≤ 2 Σ y(1 − y) = 2 Tr(ρ − ρ²),
+# w ≤ |Tr ρ − Nel| + 2 Tr(ρ − ρ²), and w = 0 if that is below 1. So ‖ρ − P‖² ≤ 4 res² + w.
+# w < 1 needs an integer Nel. Truncation breaks the premises at its floor, where the bound still
+# orders the iterates. On an open shell (the level at x·I, no projector to reach) it prefers the
+# iterate with that level fullest, Tr ρ ≈ Nel + 0.8 for a doublet, which warns.
+function _sp2_distance_bound(res::Real, tr_ρ::Real, tr_ρ2::Real, Nel::Real)
+    w = abs(tr_ρ - Nel) + 2abs(tr_ρ - tr_ρ2)
+    return sqrt(4res^2 + (w < 1 ? zero(w) : w))
+end
+
+# Whether an idempotent result of SP2 is the projector onto `Nel` states (0.3.2). On an open
+# shell (`Nel` inside a degenerate level) the loop has none to converge to. The block of the level
+# is x·I in exact arithmetic, and the rule Tr ρ² ≥ Nel moves x up and down without end (such a run
+# ends at `maxiters`, far from idempotent: _warn_not_purified). After many iterations rounding can
+# make the block non-normal and part its eigenvalues to 0 and 1. The matrix is then idempotent with
+# trace Nel, so neither residual nor trace shows it, but it is not Hermitian. The thresholds lie
+# above what the truncation does to a gapped H: the skew of a sketched product at a binding
+# `maxdim` is up to about twice the residual `err` = ‖ρ²−ρ‖/‖ρ‖. Relative to ‖ρ‖ and Nel, they see
+# one level on small systems only.
+function _warn_sp2_result(ρ::MPO, err::Real, Nel::Real, cutoff::Real)
+    defect = _hermiticity_defect(ρ)
+    offset = real(tr(ρ)) - Nel
+    floor = 30 * sqrt(cutoff)
+    skew = defect > max(1e-2, floor, 10err)
+    off  = abs(offset) > max(0.5, floor * abs(Nel))
+    (skew || off) || return false
+    @warn "SP2 purification: the matrix returned is not the projector onto Nel = $Nel states: " *
+          "‖ρ−ρ†‖/‖ρ‖ = $(round(defect; sigdigits = 2)), " *
+          "Tr ρ − Nel = $(round(offset; sigdigits = 2)). SP2 needs a gap above the Nel-th level; the " *
+          "usual cause is an open shell, a degenerate level that Nel fills in part. Choose an " *
+          "Nel that fills the level, or lift the degeneracy." _id=:sp2_not_the_projector
+    return true
 end
 
 
