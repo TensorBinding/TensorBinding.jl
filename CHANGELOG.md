@@ -7,6 +7,18 @@ bugs without breaking the API.
 
 ## [0.3.2] — unreleased
 
+### Changed results
+
+- **The default `l` of `chern_marker`, `valley_chern_marker` and `chern_marker_gpu` is `H.Lx`.**
+  It was `H.L ÷ 2`, the row length of a square lattice only. On a rectangular one the area of
+  the unit cell was read off cells that are not one row apart, and every local marker came out
+  scaled: half its value on 4 × 16 cells. Square lattices, and calls that pass `l`, give the
+  same numbers; `l = H.L ÷ 2` restores the old ones. Your own `xfunc(i, L_chain)` and
+  `yfunc(i, L_chain)` now receive 2^`H.Lx` as `L_chain`. `"haldane"` and `"custom"`
+  Hamiltonians do not record `H.Lx`, and `get_C_op_MPO_from_P` has no Hamiltonian to ask: there
+  the default stays `L ÷ 2`, so pass `l` on a rectangular lattice. No golden case moves. Test
+  `test/bugfix_marker_rectangular.jl`.
+
 ### Fixed
 
 - **`get_green_krylov` and the RPA bubbles and columns that use it stopped with a

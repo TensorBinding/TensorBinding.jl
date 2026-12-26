@@ -66,6 +66,7 @@ function chern_marker_gpu(H::TBHamiltonian, xfunc=nothing, yfunc=nothing;
 
     Λ_val = Float64(something(Lambda, 10))
     Ncheb = something(Ncheb, 300)
+    l     = something(l, H.Lx, H.L ÷ 2)      # as chern_marker (0.3.2)
     # in the anti-mirror layout the position operators and probes of chern_marker (layout_H)
     _in_layout(H) || _require_binary_position_space(H, "chern_marker_gpu")
     _in_layout(H) && (has_aux(H, :spin) || has_aux(H, :nambu) || has_aux(H, :layer)) &&

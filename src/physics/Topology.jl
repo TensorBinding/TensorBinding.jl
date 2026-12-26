@@ -477,7 +477,9 @@ traceless anti-Hermitian part gave the local markers imaginary parts of O(0.1)
 - `L`       : number of position qubits; system has `2^L` unit cells
 - `sites`   : full ITensor site index list (`length == L` or `L+1` for sublattice)
 - `xfunc`, `yfunc` : coordinate functions; `i` is 0-indexed over all physical sites
-- `l`       : qubits per spatial direction; inferred as `L ÷ 2` if `nothing`
+- `l`       : qubits of the x coordinate (2^l cells in a row); `L ÷ 2` if `nothing`, which is
+  right on a square lattice only. `chern_marker` and `valley_chern_marker` pass `H.Lx`
+  (0.3.2)
 - `Lambda`  : quenching period Λ (quenching angle = coord / Λ)
 - `maxdim`  : MPO bond dimension during all multiplications
 - `cutoff`  : truncation threshold during all multiplications and subtractions
@@ -517,7 +519,7 @@ C_c   = real(C_at(uc_c))
 # Example — honeycomb via chern_marker (auto-derived geometry)
 ```julia
 C_at  = chern_marker(H)   # xfunc/yfunc from H.geometry_uc automatically
-Nx    = 2^(H.L ÷ 2)                                  # unit cells per row
+Nx    = 2^H.Lx                                       # unit cells per row
 uc_c  = (Nx ÷ 2) * Nx + Nx ÷ 2 + 1                   # central unit cell
 C_c   = real(C_at(uc_c))   # sums the A and B atoms of that cell
 ```
@@ -965,6 +967,11 @@ $(_MARKER_PRODUCT_DOC) The column evaluations (`evaluation = :columns`, `sequent
 read the boundary of whatever `P` they are given: for edges and domain walls combine them
 with a true-metric `product`.
 
+`l` is the number of qubits of the x coordinate, 2^l unit cells in a row: by default `H.Lx`,
+or `H.L ÷ 2` where `H.Lx` is unset, as for `"haldane"` and `"custom"`: pass `l` there on a
+rectangular lattice (0.3.2; up to 0.3.1 always `H.L ÷ 2`, which on a rectangular lattice read
+the cell area off the wrong cells and scaled every local marker).
+
 `Lambda` is the quenching period Λ (see `get_C_op_MPO_from_P`). Up to v0.1.1 this function
 was `get_C`; its keywords `Λ` and `Nchebychev` and the value `method=:KPM` went in 0.3.
 
@@ -1022,6 +1029,7 @@ function chern_marker(H::TBHamiltonian, xfunc=nothing, yfunc=nothing;
         xfunc === nothing && (xfunc = (i, _) -> geom(i + 1)[1])
         yfunc === nothing && (yfunc = (i, _) -> geom(i + 1)[2])
     end
+    l = something(l, H.Lx, H.L ÷ 2)      # the row length 2^Lx of the lattice (0.3.2)
     P = _get_projector(H; method=method, fermi=fermi, Ncheb=Ncheb,
                        maxdim=maxdim, cutoff=cutoff_P, Nel=Nel, product=product)
     _in_layout(H) &&
@@ -1207,6 +1215,7 @@ function valley_chern_marker(H::TBHamiltonian,
         yfunc === nothing && (yfunc = (i, _) -> geom(i + 1)[2])
     end
 
+    l     = something(l, H.Lx, H.L ÷ 2)      # as chern_marker (0.3.2)
     V_mpo = get_valley_operator(H; maxdim=maxdim, cutoff=cutoff)
     S     = use_sign ? sign_mpo(V_mpo, collect(H.sites); maxdim=maxdim, cutoff=cutoff_S,
                                 product=product) : V_mpo
