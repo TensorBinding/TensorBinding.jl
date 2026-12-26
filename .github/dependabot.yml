@@ -5,3 +5,10 @@ updates:
     directory: "/" # Location of package manifests
     schedule:
       interval: "weekly"
+  # The [compat] bounds of Project.toml (in place of the CompatHelper workflow, which is in
+  # maintenance mode and recommends Dependabot). A hyphen range is taken as a deliberate
+  # constraint and left as it is, so the upper bound on ITensorMPS stays.
+  - package-ecosystem: "julia"
+    directory: "/"
+    schedule:
+      interval: "weekly"
