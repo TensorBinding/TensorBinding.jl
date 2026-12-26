@@ -593,7 +593,7 @@ Direct builders
 ---------------
 | `geometry`   | `params`                        | Extra kwargs |
 |--------------|---------------------------------|--------------|
-| `"chain_1d"` | hopping amplitude `t::Number`   | `boundary=:open` or `:periodic` (`bc` overrides it); direct MPO, no QTCI; use `add_onsite!` for potentials |
+| `"chain_1d"` | hopping amplitude `t::Number`; a complex `t` is the hop to the right and `conj(t)` the one to the left (0.3.2) | `boundary=:open` or `:periodic` (`bc` overrides it); direct MPO, no QTCI; use `add_onsite!` for potentials |
 | `"haldane"`  | `(t2, phi, M)` NamedTuple       | `rs` (N×2 positions from `honeycomb_positions`, required); no other kwargs |
 | `"custom"`   | hopping function `f(i,j)`       | `scale` (required: a number, `:dmrg`, or `:small` up to 1024 sites), `geometry` (`i -> position` or an N×2 matrix), `type=ComplexF64`, `check=true` (the sampled self-check of [`hopping2MPO`](@ref)) |
 
@@ -878,7 +878,7 @@ function _build_chain_1d(t, L, N, sites;
                          boundary::Symbol=:open,
                          bc=nothing)
     bc === nothing || (boundary = Symbol(bc))
-    mpo = t * kinetic_1d_nn(L, sites; boundary=boundary)
+    mpo = _chain_hop_mpo(t, L, sites; boundary=boundary)
     # exact (a carry automaton); an explicit tol or maxdim truncates it
     _truncate_exact!(mpo, tol, maxdim, 2.0^L)
     sc  = something(scale, _estimate_scale("chain_1d", t))   # 2.5|t|

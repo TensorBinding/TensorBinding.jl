@@ -267,7 +267,8 @@ where each unit cell is a T-junction with three arms of `2^L` sites.
 **Arguments**
 - `Lx`, `Ly`   : log₂ of unit cell count along x and y
 - `L`          : log₂ of sites per arm
-- `t`          : intra-arm NN hopping amplitude
+- `t`          : intra-arm NN hopping amplitude (a complex `t` hops away from site 0 of the
+                 arm, `conj(t)` towards it; 0.3.2)
 - `t_j`        : junction coupling amplitude
 - `t_inter`    : inter-unit-cell hopping amplitude at arm ends
 
@@ -324,8 +325,8 @@ function tjunction_lattice_hamiltonian(Lx::Int, Ly::Int, L::Int,
     # extend MPO on lat_sites to [lat_sites..., chain_sites] via postpend
     extend_lat(m)   = (for cs in chain_sites;        m = postpend_op(m, cs, I2); end; m)
 
-    # ── 1. Intra-arm hopping: I_lat ⊗ (t * H_chain) ⊗ I_3 ───────────────────
-    H_chain     = t * kinetic_1d_nn(L, chain_sites; boundary=boundary)
+    # ── 1. Intra-arm hopping: I_lat ⊗ H_chain(t) ⊗ I_3 ──────────────────────
+    H_chain     = _chain_hop_mpo(t, L, chain_sites; boundary=boundary)
     H_chain_ext = postpend_op(extend_chain(H_chain), tj_s, I3)
 
     # ── 2. Junction coupling: I_lat ⊗ P_junc ⊗ J_mat ────────────────────────

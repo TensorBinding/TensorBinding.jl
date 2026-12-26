@@ -58,6 +58,11 @@ bugs without breaking the API.
   the way out (`to_layout(H, :auto)`), and leaves `H` as it was. An unknown `boundary` is an
   error there too. The default layout of the 2D builders, `:auto`, was right. Test
   `test/bugfix_add_hopping_2d_boundary.jl`.
+- **`get_Hamiltonian("chain_1d", t)` with a complex `t` was not Hermitian.** It multiplied the
+  whole hopping operator by `t`, so `t = im` gave an anti-Hermitian matrix. A complex `t` is now
+  the hop to the right, `t|x+1⟩⟨x| + t*|x⟩⟨x+1|`, as in `add_hopping!` and the `"uniform"` preset,
+  also for the arms of `tjunction_hamiltonian` and `tjunction_lattice_hamiltonian`. Real hops
+  keep their numbers. Test `test/bugfix_chain_complex_t.jl`.
 
 ## [0.3.1] — 2026-12-24
 
