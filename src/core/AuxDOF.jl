@@ -468,7 +468,8 @@ nonreciprocal hopping) the hole block is `−Hᵀ`, which is not built.
 - **Spinful + s-wave** (`add_spin!` called first, `type=:swave`):
   `H_pair = (i·σ_y)_spin ⊗ Δ(r)`, the standard BCS singlet Cooper-pair operator.
   On-site (s-wave) pairing is allowed here because the antisymmetry is carried
-  by the spin singlet factor `i·σ_y`.  `Δ` can be a `Number` or 1-arg `Function`.
+  by the spin singlet factor `i·σ_y`.  `Δ` can be a `Number` or 1-arg `Function`, real or
+  complex (a function with complex values, a phase that winds, since 0.3.2).
 - **Custom** (`type=:custom`): arbitrary pairing matrix via 2-arg function `Δ(i,j)`,
   compressed with TCI and checked against `Δ` on a sample of entries (`check=true`,
   the self-check of `hopping2MPO`; a build that passes is kept as it is).
@@ -560,7 +561,7 @@ function add_superconductivity!(H::TBHamiltonian, Δ;
         pairingNNN(H.L, pos_s, Δ * MPO(pos_s, "Id"), 1)
     elseif type === :swave
         Δ isa Number   ? Δ * MPO(pos_s, "Id")            :
-        Δ isa Function ? get_diagonal_mpo(H.L, pos_s, Δ) :
+        Δ isa Function ? _diagonal_mpo_by_value(H.L, pos_s, Δ) :
         error("For type=:swave, Δ must be a Number or a 1-arg Function.")
     elseif type === :custom
         Δ isa Function ||

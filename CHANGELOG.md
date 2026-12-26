@@ -142,6 +142,11 @@ bugs without breaking the API.
   the hop to the right, `t|x+1⟩⟨x| + t*|x⟩⟨x+1|`, as in `add_hopping!` and the `"uniform"` preset,
   also for the arms of `tjunction_hamiltonian` and `tjunction_lattice_hamiltonian`. Real hops
   keep their numbers. Test `test/bugfix_chain_complex_t.jl`.
+- **`add_onsite!` and s-wave `add_superconductivity!` threw an `InexactError` for complex values.**
+  A complex number or a function with complex values (a gain or loss, a pairing phase that winds)
+  failed inside the construction; only a vector of complex numbers worked in `add_onsite!`. Both now
+  build such a profile, in both layouts. Real profiles are built as before, and a complex Zeeman
+  field is still an error. Test `test/bugfix_complex_profiles.jl`.
 
 ## [0.3.1] — 2026-12-24
 

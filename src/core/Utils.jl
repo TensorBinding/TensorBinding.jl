@@ -1512,6 +1512,17 @@ end
 get_diagonal_mpo(L, sites, v::AbstractVector; type=nothing, tol::Real=1e-8, check::Bool=false) =
     get_mpo(L, sites, v; type=type, tol=tol)
 
+# get_diagonal_mpo of a function in Float64, and in ComplexF64 when the build meets a value with
+# an imaginary part (0.3.2; it threw an InexactError). A real profile is built as before.
+function _diagonal_mpo_by_value(L, sites, f; check::Bool = false)
+    try
+        return get_diagonal_mpo(L, sites, f; check)
+    catch err
+        err isa InexactError || rethrow()
+        return get_diagonal_mpo(L, sites, f; type = ComplexF64, check)
+    end
+end
+
 
 # ============================================================
 # 8. Diagonal MPO <-> MPS conversion

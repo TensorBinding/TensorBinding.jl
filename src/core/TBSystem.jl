@@ -1363,6 +1363,10 @@ must be real there. Up to v0.2.0 `add_onsite!` threw on a Hamiltonian with a spi
 Nambu index; it had to come before [`add_spin!`](@ref) and
 [`add_superconductivity!`](@ref), which give the same result.
 
+**Complex values** (a gain or loss) make `H` non-Hermitian; they are taken from a number, a vector
+or a function (0.3.2; up to 0.3.1 from a vector only, the others threw an `InexactError`), except on
+a BdG Hamiltonian. See also `add_nh_onsite!`.
+
 `tol` is the relative cutoff of the sum (an exact sum, truncated once), by default
 `max(1e-12/D, 1e-26)`, D the dimension of the site space (see "Large systems" in [`get_Hamiltonian`](@ref)).
 
@@ -1439,13 +1443,14 @@ function add_onsite!(H::TBHamiltonian, f; layer=nothing, sublat=nothing,
     val = bdg ? (v -> isreal(v) ? v : error(_BDG_COMPLEX_ONSITE_MSG)) : identity
 
     diag_mpo = if fkind === :scalar
-        get_diagonal_mpo(L, pos_s, x -> f)
+        _diagonal_mpo_by_value(L, pos_s, x -> f)
     elseif fkind === :vector
         get_diagonal_mpo(L, pos_s, f)
     elseif fkind === :pos1d
-        get_diagonal_mpo(L, pos_s, i -> val(f(round(Int, i) - 1)); check=check)
+        _diagonal_mpo_by_value(L, pos_s, i -> val(f(round(Int, i) - 1)); check=check)
     else  # :pos2d
-        get_diagonal_mpo(L, pos_s, i -> (n = round(Int, i) - 1; val(f(n % Nx, n ÷ Nx))); check=check)
+        _diagonal_mpo_by_value(L, pos_s, i -> (n = round(Int, i) - 1; val(f(n % Nx, n ÷ Nx)));
+                               check=check)
     end
 
     if has_aux(H, :spin) || has_aux(H, :nambu)
