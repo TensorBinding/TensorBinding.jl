@@ -222,6 +222,27 @@ function _norm2_Ax(A::MPO, x::MPS)
     return real(scalar(E))
 end
 
+# An order-0 tensor as a dense one. Two contracted deltas (the identity sites of
+# interleave_mpo, where no link crosses the bond) leave a scalar in NDTensors' Diag storage,
+# and reading it with `[]`, as `scalar` and the next contraction do, overflows the stack on
+# Julia 1.14 (NDTensors 0.4.35): it is read by its linear index instead.
+function _dense_scalar(T::ITensor)
+    order(T) == 0 || return T
+    st = NDTensors.storage(ITensors.tensor(T))
+    return st isa NDTensors.Diag ? ITensor(st[1]) : T
+end
+
+# ‖A‖_F² of an MPO, contracted as ITensorMPS's inner(A, A), with every scalar on the way
+# made dense.
+function _norm2_mpo(A::MPO)
+    Ad = sim(linkinds, dag(A))
+    E  = _dense_scalar(Ad[1] * A[1])
+    for j in 2:length(A)
+        E = _dense_scalar(_dense_scalar(E * Ad[j]) * A[j])
+    end
+    return real(scalar(E))
+end
+
 # ‖(a0 + a1·A)x − b‖ read off the orthogonality centre of the direct sum
 # a0·x ⊕ a1·Ax ⊕ (−b), with Ax the untruncated product: accurate to ~eps of the largest
 # term, where the inner products cancel to ~√eps of it. `nothing` when the sum cannot be
@@ -276,7 +297,7 @@ function _linsolve_residual(A::MPO, b::MPS, x::MPS, a0::Number, a1::Number;
     r2  = abs2(a1) * _norm2_Ax(A, x) + nb2 - 2real(a1 * bAx)
     iszero(a0) || (r2 += abs2(a0) * nx2 + 2real(conj(a0) * a1 * inner(x', A, x)) -
                          2real(conj(a0) * inner(x, b)))
-    σ   = max(sqrt(real(inner(A, A)) / _site_space_dim(siteinds(x))),
+    σ   = max(sqrt(_norm2_mpo(A) / _site_space_dim(siteinds(x))),
               _opnorm_estimate(A, siteinds(x)))
     S   = (abs(a0) + abs(a1) * σ)^2 * nx2 + nb2
     f2  = max(_RESIDUAL_FLOOR_FACTOR * eps(Float64) * S, -r2)    # r2 < −f²: f² was too small

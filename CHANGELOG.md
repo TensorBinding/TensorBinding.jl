@@ -5,6 +5,16 @@ reading of semantic versioning: before 1.0, a change in the minor number (0.1 �
 is breaking, and a change in the last number (0.1.0 → 0.1.1) adds features or fixes
 bugs without breaking the API.
 
+## [0.3.2] — unreleased
+
+### Fixed
+
+- **`get_green_krylov` and the RPA bubbles and columns that use it stopped with a
+  `StackOverflowError` on Julia 1.14** (tested on 1.14.0-rc1). The residual check took the
+  norm of the interleaved operator with `inner(A, A)`, which reads scalars left by two
+  contracted deltas, and that recurses without end in NDTensors 0.4.35 on 1.14. The norm is now
+  formed without such a read; the numbers are the same. Test `test/linsolve_residual.jl`.
+
 ## [0.3.1] — 2026-12-24
 
 This release keeps the 0.3 API. It adds the randomized compression of MPO products
