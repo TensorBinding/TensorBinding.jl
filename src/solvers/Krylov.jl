@@ -979,7 +979,11 @@ site space, and `1e-8` for the sketch, whose truncation is relative to the norm 
 it forms. The zip-up step truncates relative to the norm of H·Φₙ, which spreads over the
 register: at a fixed `1e-8` (the default up to 0.3.0) it lost the carry hop of a chain from
 about 2^26 sites (b off by 0.19 at 2^26, 0.41 from 2^28 to 2^40 from |x⟩⟨x| at the carry, so
-G 41–99 % off), which a cutoff of at most about 0.4/D keeps.
+G 41–99 % off), which a cutoff of at most about 0.4/D keeps. It keeps elements of
+the size of the largest ones: a much weaker bond at a carry, or what sets the ends of a chain apart
+from its bulk in an extended seed, needs a smaller one. Below a cutoff of `1e-11` the sums of the
+zip-up step, and those of `haydock_resolve_mpo`, are exact before they are truncated (0.3.2):
+ITensorMPS's own sum has a channel of relative weight w about 1e-16/w off.
 """
 function haydock_cf(H_mpo::MPO, seed::MPO, N_steps::Int;
                     maxdim::Int     = 200,
@@ -1016,12 +1020,8 @@ function haydock_cf(H_mpo::MPO, seed::MPO, N_steps::Int;
             HPhi = apply(H_mpo, Phi_curr; maxdim=maxdim, cutoff=cutoff)
             a[n] = real(_hs_inner(Phi_curr, HPhi))
 
-            r = +(HPhi, (-a[n]) * Phi_curr; maxdim=maxdim)
-            ITensorMPS.truncate!(r; cutoff=cutoff)
-            if n > 1
-                r = +(r, (-b[n]) * Phi_prev; maxdim=maxdim)
-                ITensorMPS.truncate!(r; cutoff=cutoff)
-            end
+            r = _solver_sum(HPhi, (-a[n]) * Phi_curr; maxdim, cutoff)
+            n > 1 && (r = _solver_sum(r, (-b[n]) * Phi_prev; maxdim, cutoff))
         end
 
         b_next = sqrt(max(0.0, real(_hs_inner(r, r))))
@@ -1064,7 +1064,7 @@ end
 
 
 """
-    haydock_resolve_mpo(a, b, basis, z; maxdim=200, cutoff=1e-8) -> MPO
+    haydock_resolve_mpo(a, b, basis, z; maxdim=200, cutoff=nothing) -> MPO
 
 Reconstruct (z−H)⁻¹|seed⟩ as an MPO by solving the N×N Lanczos tridiagonal
 system and forming a linear combination of the Krylov basis MPOs:
@@ -1072,12 +1072,16 @@ system and forming a linear combination of the Krylov basis MPOs:
     (z·I − T) c = b[1]·e₁,   Π₀(z) = Σₙ c[n]·basis[n]
 
 where T has diagonal `a` and off-diagonal `b[2:]`, and b[1] = norm0.
+
+The sum is truncated after each term, at `maxdim` and `cutoff`: `min(1e-8, 0.1/D)` by default (0.3.2;
+`1e-8` up to 0.3.1), the rule of `haydock_cf`, D the dimension of the site space.
 """
 function haydock_resolve_mpo(a::AbstractVector, b::AbstractVector,
                               basis::Vector{<:MPO}, z::Number;
                               maxdim::Int  = 200,
-                              cutoff::Real = 1e-8)
+                              cutoff::Union{Nothing,Real} = nothing)
     N  = length(a)
+    cut = something(cutoff, min(1e-8, 0.1 / _site_space_dim(_mpo_ket_sites(basis[1]))))
     zc = ComplexF64(z)
     d  = [zc - a[n] for n in 1:N]
     ev = N > 1 ? ComplexF64[-b[n] for n in 2:N] : ComplexF64[]
@@ -1088,8 +1092,7 @@ function haydock_resolve_mpo(a::AbstractVector, b::AbstractVector,
 
     result = c[1] * basis[1]
     for n in 2:N
-        result = +(result, c[n] * basis[n]; maxdim=maxdim)
-        ITensorMPS.truncate!(result; cutoff=cutoff)
+        result = _solver_sum(result, c[n] * basis[n]; maxdim, cutoff = cut)
     end
     return result
 end

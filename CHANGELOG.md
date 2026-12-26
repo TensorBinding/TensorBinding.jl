@@ -69,6 +69,29 @@ bugs without breaking the API.
   `scf/scf_swave_superconducting/pairing_only_sp2` (at 15 iterations), and the four RPA cases
   `*_fwd_sp2_maxdim_maxiters` (at 3). Test `test/bugfix_sp2_maxiters.jl`.
 - The warning of a purification that ends at `maxiters` says to raise `maxiters`.
+- **Three fixed `1e-8` cutoffs that lost single elements on large systems now follow the size.** The
+  weight of one bond or one end site in an operator on `D` states is about `1/D` of its squared
+  norm. Small systems move by the truncation error at most, and a `cutoff` you pass is used as
+  before.
+  - `fock_mpo_from_density` and `fock_exchange_builder`: `min(1e-8, 1e-4/D)`, the rule of the
+    density matrices. At `1e-8` the exchange at the ends of a gapped chain was that of the bulk from
+    2^24 sites (0.14 for 0.26), and that of its middle bond missing from 2^28.
+  - `get_bubble_mpo_haydock`: `min(1e-8, 0.1/D²)` for the seed, the recursion and the resolvent,
+    which live on the `D²` states of two particles, and the rule above for the density matrices. At
+    `1e-8` the bubble of a gapped chain of 2^14 sites had lost its elements across the middle. They
+    are now right to 1e-4 up to 2^26 sites at `maxdim = 60`; 2^30 sites need `maxdim = 100` (5% off
+    at 60). Much weaker elements there, and the ends of the chain, still need a smaller cutoff. The
+    bond dimension reaches `maxdim` sooner: 20 steps on 2^20 sites at `maxdim = 60` took twice the
+    time, on 2^14 at `maxdim = 100` the same.
+  - `haydock_resolve_mpo`: `min(1e-8, 0.1/D)`, the rule of `haydock_cf`. Below a cutoff of `1e-11`
+    both now form their sums exactly before they truncate them: ITensorMPS's `+` put the middle bond
+    of the bubble 0.4% off at 2^20 sites and lost it from 2^24, whatever the cutoff.
+  - The non-Hermitian KPM: with `cutoff = nothing`, the new default, `nh_spectrum_grid` and the GPU
+    grids keep `1e-8` for the Chebyshev recursion and build the block Hamiltonian at the default of
+    `hermitized_hamiltonian`, `max(1e-12 r/D, 1e-26)`; so does `nh_kpm_scale`, and with it
+    `nh_spectral_function` and `nh_kpm_partials` when they estimate the scale. At `1e-8` a probe at
+    the middle of a chain was off by 46% from 2^26 sites (z = 1 + 0.5i; by 25% from 2^24 at z = 4).
+  No golden case moves. Test `test/bugfix_fixed_cutoffs.jl`.
 
 ### Fixed
 

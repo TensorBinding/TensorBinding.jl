@@ -306,7 +306,7 @@ end
     get_nh_dos_grid_gpu(H, xlims, nx, ylims, ny, n;
                         scale=nothing, nh_scale_padding=1.05,
                         convention=:z_minus_H, block_placement=:post,
-                        n_random=10, seed=42, maxdim=100, cutoff=1e-8,
+                        n_random=10, seed=42, maxdim=100, cutoff=nothing,
                         dmrg_nsweeps=5, dmrg_maxdim=[10, 20, 40], dmrg_linkdim=4,
                         dtype=ComplexF64, verbose=false, printinfo=false)
         -> (xgrid, ygrid, Z)
@@ -321,7 +321,8 @@ One universal scale from `nh_kpm_scale` (`scale`, `nh_scale_padding`, `dmrg_*`)
 is used for every point; one random-number generator (`seed`, or the global RNG
 for `seed=nothing`) is shared by the whole grid. `dtype` is the GPU element type,
 complex only: `ComplexF64` (default) or `ComplexF32` (warned below
-`cutoff = 1e-4`).
+`cutoff = 1e-4`). `cutoff` is that of `nh_spectrum_grid`: `nothing` is `1e-8` for the
+recurrence and the size-aware default of [`hermitized_hamiltonian`](@ref) for the block.
 
 The integer `n` follows the existing NH convention: the partial recurrence runs
 to order `2n`. The output is `(s²/π)·ρ(z)` (`s` the NH scale), not the density ρ(z), and not
@@ -335,15 +336,17 @@ function get_nh_dos_grid_gpu(H::TBHamiltonian, xlims, nx::Int, ylims, ny::Int, n
                              n_random::Int           = 10,
                              seed::Union{Int,Nothing}= 42,
                              maxdim::Int             = 100,
-                             cutoff::Real            = 1e-8,
+                             cutoff::Union{Nothing,Real} = nothing,
                              dmrg_nsweeps::Int       = 5,
                              dmrg_maxdim             = [10, 20, 40],
                              dmrg_linkdim::Int       = 4,
                              dtype::Type{<:Complex}  = ComplexF64,
                              verbose::Bool           = false,
                              printinfo::Bool         = false)
+    # the block (and its scale) at `cutoff` or its own size-aware default; the recursion at `cut`
+    cut = something(cutoff, 1e-8)
     _check_gpu("get_nh_dos_grid_gpu")
-    _resolve_gpu_type("get_nh_dos_grid_gpu", dtype, nothing, cutoff; below = 1e-4)
+    _resolve_gpu_type("get_nh_dos_grid_gpu", dtype, nothing, cut; below = 1e-4)
     n > 0 || error("get_nh_dos_grid_gpu: n must be positive.")
     n_random > 0 || error("get_nh_dos_grid_gpu: n_random must be positive.")
 
@@ -377,7 +380,7 @@ function get_nh_dos_grid_gpu(H::TBHamiltonian, xlims, nx::Int, ylims, ny::Int, n
                 scale=nh_scale,
                 n_random=n_random,
                 maxdim=maxdim,
-                cutoff=cutoff,
+                cutoff=cut,
                 dtype=dtype,
                 rng=rng,
                 verbose=verbose)
@@ -392,7 +395,7 @@ end
                           scale=nothing, nh_scale_padding=1.05,
                           convention=:z_minus_H, block_placement=:post,
                           n_random=10, seed=42, seed_stride=1_000_003,
-                          point_ids=nothing, maxdim=100, cutoff=1e-8,
+                          point_ids=nothing, maxdim=100, cutoff=nothing,
                           dmrg_nsweeps=5, dmrg_maxdim=[10, 20, 40], dmrg_linkdim=4,
                           dtype=ComplexF64, verbose=false, printinfo=false)
         -> Vector{Float64}
@@ -400,7 +403,7 @@ end
 GPU stochastic NH KPM at an explicit list of complex energies. This is the
 array-job companion to `get_nh_dos_grid_gpu`: each `z_points[j]` is independent,
 so production scripts can split a large grid over many GPUs and concatenate the
-long-form CSV outputs afterward. The scale and `dtype` keywords are those of
+long-form CSV outputs afterward. The scale, `cutoff` and `dtype` keywords are those of
 [`get_nh_dos_grid_gpu`](@ref).
 
 When `seed` is an integer, each point uses a deterministic seed
@@ -419,15 +422,17 @@ function get_nh_dos_points_gpu(H::TBHamiltonian, z_points, n::Int;
                                seed_stride::Int         = 1_000_003,
                                point_ids                = nothing,
                                maxdim::Int              = 100,
-                               cutoff::Real             = 1e-8,
+                               cutoff::Union{Nothing,Real} = nothing,
                                dmrg_nsweeps::Int        = 5,
                                dmrg_maxdim              = [10, 20, 40],
                                dmrg_linkdim::Int        = 4,
                                dtype::Type{<:Complex}   = ComplexF64,
                                verbose::Bool            = false,
                                printinfo::Bool          = false)
+    # the block (and its scale) at `cutoff` or its own size-aware default; the recursion at `cut`
+    cut = something(cutoff, 1e-8)
     _check_gpu("get_nh_dos_points_gpu")
-    _resolve_gpu_type("get_nh_dos_points_gpu", dtype, nothing, cutoff; below = 1e-4)
+    _resolve_gpu_type("get_nh_dos_points_gpu", dtype, nothing, cut; below = 1e-4)
     n > 0 || error("get_nh_dos_points_gpu: n must be positive.")
     n_random > 0 || error("get_nh_dos_points_gpu: n_random must be positive.")
 
@@ -470,7 +475,7 @@ function get_nh_dos_points_gpu(H::TBHamiltonian, z_points, n::Int;
             scale=nh_scale,
             n_random=n_random,
             maxdim=maxdim,
-            cutoff=cutoff,
+            cutoff=cut,
             dtype=dtype,
             rng=rng,
             verbose=verbose)
@@ -488,7 +493,7 @@ end
     get_nh_dos_points_diag_trace_gpu(H, z_points, n;
                                      scale=nothing, nh_scale_padding=1.05,
                                      convention=:z_minus_H, block_placement=:post,
-                                     point_ids=nothing, maxdim=100, cutoff=1e-8,
+                                     point_ids=nothing, maxdim=100, cutoff=nothing,
                                      dmrg_nsweeps=5, dmrg_maxdim=[10, 20, 40],
                                      dmrg_linkdim=4, dtype=ComplexF64,
                                      source_row=2, source_col=1,
@@ -502,7 +507,7 @@ recurrence runs on GPU and evaluates the total trace through diagonal
 extraction plus a GPU-resident all-sites sum. This avoids stochastic probes.
 
 The integer `n` follows the NH convention used elsewhere in this file: the
-partial recurrence runs to order `2n`. The scale keywords are those of
+partial recurrence runs to order `2n`. The scale keywords and `cutoff` are those of
 [`get_nh_dos_grid_gpu`](@ref); `dtype` is complex only (`ComplexF64` default,
 or `ComplexF32`). `source_row`/`source_col` select the block of the NH source
 term and `block_row`/`block_col` the block whose diagonal is traced;
@@ -516,7 +521,7 @@ function get_nh_dos_points_diag_trace_gpu(H::TBHamiltonian, z_points, n::Int;
                                           block_placement::Symbol  = :post,
                                           point_ids                = nothing,
                                           maxdim::Int              = 100,
-                                          cutoff::Real             = 1e-8,
+                                          cutoff::Union{Nothing,Real} = nothing,
                                           dmrg_nsweeps::Int        = 5,
                                           dmrg_maxdim              = [10, 20, 40],
                                           dmrg_linkdim::Int        = 4,
@@ -527,6 +532,8 @@ function get_nh_dos_points_diag_trace_gpu(H::TBHamiltonian, z_points, n::Int;
                                           block_col::Int           = 1,
                                           verbose::Bool            = false,
                                           printinfo::Bool          = false)
+    # the block (and its scale) at `cutoff` or its own size-aware default; the recursion at `cut`
+    cut = something(cutoff, 1e-8)
     _check_gpu("get_nh_dos_points_diag_trace_gpu")
     n > 0 || error("get_nh_dos_points_diag_trace_gpu: n must be positive.")
 
@@ -563,7 +570,7 @@ function get_nh_dos_points_diag_trace_gpu(H::TBHamiltonian, z_points, n::Int;
         values[j] = _nh_diag_trace_scalar_online_gpu(NH, n;
             scale=nh_scale,
             maxdim=maxdim,
-            cutoff=cutoff,
+            cutoff=cut,
             source_row=source_row,
             source_col=source_col,
             block_row=block_row,
@@ -580,7 +587,7 @@ end
     get_nh_dos_grid_diag_trace_gpu(H, xlims, nx, ylims, ny, n;
                                    scale=nothing, nh_scale_padding=1.05,
                                    convention=:z_minus_H, block_placement=:post,
-                                   maxdim=100, cutoff=1e-8, dmrg_nsweeps=5,
+                                   maxdim=100, cutoff=nothing, dmrg_nsweeps=5,
                                    dmrg_maxdim=[10, 20, 40], dmrg_linkdim=4,
                                    dtype=ComplexF64, verbose=false, printinfo=false)
         -> (xgrid, ygrid, Z)
@@ -596,7 +603,7 @@ function get_nh_dos_grid_diag_trace_gpu(H::TBHamiltonian, xlims, nx::Int, ylims,
                                         convention::Symbol      = :z_minus_H,
                                         block_placement::Symbol = :post,
                                         maxdim::Int             = 100,
-                                        cutoff::Real            = 1e-8,
+                                        cutoff::Union{Nothing,Real} = nothing,
                                         dmrg_nsweeps::Int       = 5,
                                         dmrg_maxdim             = [10, 20, 40],
                                         dmrg_linkdim::Int       = 4,

@@ -247,7 +247,7 @@ end
 # ============================================================
 
 """
-    get_bubble_mpo_haydock(H1, H2, ωlist; N_steps=30, η=1e-2, maxdim=200, cutoff=1e-8,
+    get_bubble_mpo_haydock(H1, H2, ωlist; N_steps=30, η=1e-2, maxdim=200, cutoff=nothing,
                             ϵF=0.0, P_method=:purification, purify_method=:mcweeny,
                             purify_maxdim=40, purify_maxiters=30, purify_tol=1e-5,
                             Ncheb=150, haydock_product=nothing, verbose=false) -> Vector{MPO}
@@ -265,7 +265,15 @@ Returns a `Vector{MPO}` compatible with `rpa_wynn_from_bubbles`.
 - `N_steps`        : Haydock recursion depth. Default `30`.
 - `η`              : Lorentzian broadening. Default `1e-2`.
 - `maxdim`         : Maximum bond dimension. Default `200`.
-- `cutoff`         : SVD truncation cutoff. Default `1e-8`.
+- `cutoff`         : SVD truncation cutoff. By default (0.3.2), for `D` states,
+  `min(1e-8, 1e-4/D)` for the density matrices and `min(1e-8, 0.1/D²)` for the seed, the
+  recursion and the resolvent, which are operators on the `D²` states of two particles. Up to
+  0.3.1 it was `1e-8` throughout, which lost the elements across the middle of a chain from
+  about 2^13 sites. The price is a larger bond dimension: on large systems it reaches `maxdim`.
+  The default keeps elements of the size of the largest ones. Much weaker ones at the carries (a
+  weak bond across the middle) can still come out as 0, and the ends of a long chain at about the
+  bulk value; they take a smaller cutoff and a larger `maxdim`. A value you pass is used for all
+  of it.
 - `ϵF`             : Fermi energy. Default `0.0`. It reaches the density matrices
   as in `get_bubble_mpo`.
 - `P_method`       : `:purification` (default) or `:kpm`.
@@ -287,7 +295,7 @@ function get_bubble_mpo_haydock(H1::TBHamiltonian, H2::TBHamiltonian,
                                   N_steps::Int          = 30,
                                   η::Real               = 1e-2,
                                   maxdim::Int           = 200,
-                                  cutoff::Real          = 1e-8,
+                                  cutoff::Union{Nothing,Real} = nothing,
                                   ϵF::Real              = 0.0,
                                   P_method::Symbol      = :purification,
                                   purify_method::Symbol = :mcweeny,
@@ -311,12 +319,20 @@ function get_bubble_mpo_haydock(H1::TBHamiltonian, H2::TBHamiltonian,
     sites2         = sim.(H2.sites)
     sites_combined = reduce(vcat, [[s1, s2] for (s1, s2) in zip(sites1, sites2)])
 
+    # the density matrices live on D states; the operators of the recursion on D², where a
+    # single element of a chain weighs 1/D² of the norm (the rule of haydock_cf's zip-up step).
+    # The purification here is the zip-up one (_density_matrix), which leaves the middle bond of
+    # P about 1e-3 off on large chains at any cutoff; a density cached on H by
+    # mcweeny_purify(H) is used instead, and is exact there to 1e-8
+    P_cutoff = something(cutoff, min(1e-8, 1e-4 / _site_space_dim(sites1)))
+    cutoff   = something(cutoff, min(1e-8, 0.1 / _site_space_dim(sites_combined)))
+
     # ---- Density matrices ----
     verbose && println("Haydock bubble: computing P1 (P_method=$P_method)...")
-    P1 = _get_density_matrix(H1, ϵF, P_method, Ncheb, maxdim, cutoff,
+    P1 = _get_density_matrix(H1, ϵF, P_method, Ncheb, maxdim, P_cutoff,
                               purify_method, purify_maxdim, purify_maxiters, purify_tol, verbose)
     verbose && println("Haydock bubble: computing P2...")
-    P2 = _get_density_matrix(H2, ϵF, P_method, Ncheb, maxdim, cutoff,
+    P2 = _get_density_matrix(H2, ϵF, P_method, Ncheb, maxdim, P_cutoff,
                               purify_method, purify_maxdim, purify_maxiters, purify_tol, verbose)
     P2 = replace_sites(P2, sites2)
 
@@ -326,9 +342,11 @@ function get_bubble_mpo_haydock(H1::TBHamiltonian, H2::TBHamiltonian,
     Iop2 = interleave_mpo_tb(id2, sites1, sites2, :B)
     Iop1 = interleave_mpo_tb(id1, sites1, sites2, :A)
     P2op = interleave_mpo_tb(P2,  sites1, sites2, :B)
-    seed = ITensorMPS.truncate!(
-        apply(Iop1, P2op; maxdim=maxdim, cutoff=cutoff) -
-        apply(P1op, Iop2; maxdim=maxdim, cutoff=cutoff); cutoff=cutoff)
+    IP2  = apply(Iop1, P2op; maxdim=maxdim, cutoff=cutoff)
+    P1I  = apply(P1op, Iop2; maxdim=maxdim, cutoff=cutoff)
+    # an exact sum, truncated once, where ITensorMPS's would limit it (`_solver_sum`)
+    seed = cutoff < _EXACT_SUM_CUTOFF ? _sum_terms(IP2, -1 * P1I; cutoff) :
+                                        ITensorMPS.truncate!(IP2 - P1I; cutoff=cutoff)
     verbose && println("Haydock bubble: seed built, chi=$(maxlinkdim(seed))")
 
     # ---- H_eff = I⊗H₂ − H₁⊗I ----

@@ -176,7 +176,7 @@ end
 
 """
     fock_mpo_from_density(density_mpo, interaction_op, sites;
-                              sign=-1, maxdim=100, cutoff=1e-8) -> MPO
+                              sign=-1, maxdim=100, cutoff=nothing) -> MPO
 
 Build a Fock/exchange MPO from a density matrix and a two-body interaction
 kernel by element-wise multiplication:
@@ -186,13 +186,20 @@ F[i, j] = sign * V[i, j] * rho[i, j]
 ```
 
 For the usual exchange term use the default `sign=-1`.
+
+The product is exact and truncated once, at `cutoff`. The default is that of the density
+matrices, `min(1e-8, 1e-4/D)` on a site space of dimension `D` (0.3.2): it keeps the elements
+of single bonds and the ends of a chain at any size, as `density_mpo` has them. Up to 0.3.1 it
+was `1e-8`, which gave the ends of a gapped chain the exchange of the bulk from 2^24 sites, and
+dropped its middle bond from 2^28.
 """
 function fock_mpo_from_density(density_mpo::MPO, interaction_op::MPO, sites;
                                    sign::Number = -1,
                                    maxdim::Int = 100,
-                                   cutoff::Real = 1e-8)
+                                   cutoff::Union{Nothing,Real} = nothing)
+    cut  = something(cutoff, min(1e-8, 1e-4 / _site_space_dim(sites)))
     fock = hadamard_mpo(interaction_op, density_mpo, sites;
-                            maxdim=maxdim, cutoff=cutoff)
+                            maxdim=maxdim, cutoff=cut)
     return sign == 1 ? fock : sign * fock
 end
 
@@ -204,7 +211,7 @@ end
 function fock_exchange_builder(interaction_op::MPO;
                           sign::Number = -1,
                           maxdim::Int = 100,
-                          cutoff::Real = 1e-8)
+                          cutoff::Union{Nothing,Real} = nothing)
     return function (density_mpo::MPO, sites)
         return fock_mpo_from_density(density_mpo, interaction_op, sites;
                                          sign=sign,
