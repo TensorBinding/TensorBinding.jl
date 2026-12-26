@@ -1108,6 +1108,14 @@ end
 # 10. Additive interaction API
 # ============================================================
 
+# The `boundary` of add_hopping! on a 2D H in the words of add_hopping_2D! (`bc` overrides).
+function _hopping_2d_boundary(boundary, bc)
+    b = bc === nothing ? boundary : Symbol(bc)
+    b in (:periodic, :pbc, :PBC, :torus) && return :torus
+    b in (:open, :obc, :OBC) && return :open
+    throw(ArgumentError("boundary must be :open or :periodic, got :$b"))
+end
+
 """
     add_hopping!(H, f; nn=1, boundary=:open, bc=nothing, maxdim=nothing, tol=nothing,
                  type=ComplexF64, apply_kwargs=NamedTuple(), sublat=nothing,
@@ -1160,8 +1168,10 @@ A uniform hop (scalar `f`) and the inter-sublattice hops are built as exact carr
 (lattice/automata.jl), as the lattice builders are.
 
 On a 2D Hamiltonian (`H.Lx` set) the call is forwarded to
-[`add_hopping_2D!`](@ref) with `Lx = H.Lx`, `Ly = H.L - H.Lx`, `nn`, `maxdim` and
-`tol`; the sublattice keywords are not supported there.
+[`add_hopping_2D!`](@ref) with `Lx = H.Lx`, `Ly = H.L - H.Lx`, `nn`, `maxdim`, `tol` and
+`boundary`; the sublattice keywords are not supported there. A periodic 2D hop needs the
+anti-mirror layout (`to_layout(H, :auto)`): in the binary order it is an `ArgumentError`
+(0.3.2; up to 0.3.1 the keyword was dropped and the shell added open).
 
 Without sublattice keywords the function errors if any auxiliary DOF is already attached.
 Invalidates all caches.
@@ -1191,11 +1201,8 @@ function add_hopping!(H::TBHamiltonian, f;
                   "(the plain and twisted layered builders leave H.geometry unset). Call " *
                   "add_hopping_2D!(H, f; Lx=H.Lx, Ly=H.L - H.Lx, nn, layer, " *
                   "lattice=:square/:triangular/:honeycomb or geometry=...) instead.")
-        bnd = something(bc === nothing ? nothing : Symbol(bc), boundary)
-        bnd = bnd in (:periodic, :pbc, :torus) ? :torus : bnd in (:open, :obc) ? :open :
-              throw(ArgumentError("boundary must be :open or :periodic, got :$bnd"))
         return add_hopping_2D!(H, f; Lx = H.Lx, Ly = H.L - H.Lx, nn = Int(nn), maxdim, tol,
-                               boundary = bnd)
+                               boundary = _hopping_2d_boundary(boundary, bc))
     end
     _require_binary_position_space(H, "add_hopping!")
     if !isnothing(H.Lx)
@@ -1208,7 +1215,10 @@ function add_hopping!(H::TBHamiltonian, f;
                   "(the plain and twisted layered builders leave H.geometry unset). Call " *
                   "add_hopping_2D!(H, f; Lx=H.Lx, Ly=H.L - H.Lx, nn, layer, " *
                   "lattice=:square/:triangular/:honeycomb or geometry=...) instead.")
-        return add_hopping_2D!(H, f; Lx=H.Lx, Ly=H.L - H.Lx, nn=Int(nn), maxdim=maxdim, tol=tol)
+        # the binary order has no periodic 2D hop: add_hopping_2D! says so (until 0.3.2 the
+        # keyword was dropped here and the added shell came out open)
+        return add_hopping_2D!(H, f; Lx=H.Lx, Ly=H.L - H.Lx, nn=Int(nn), maxdim=maxdim, tol=tol,
+                               boundary=_hopping_2d_boundary(boundary, bc))
     end
 
     any_sublat_kw = !isnothing(sublat) || !isnothing(sublat_from)

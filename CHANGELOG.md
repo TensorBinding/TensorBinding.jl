@@ -52,6 +52,12 @@ bugs without breaking the API.
   `winding_marker`, which stopped inside a product, names the reason. Compute the marker of a
   decoupled sector from its own Hamiltonian.
   Test `test/bugfix_marker_aux_factors.jl`.
+- **`add_hopping!(H, t; boundary = :periodic)` on a 2D Hamiltonian in the binary order added an
+  open shell.** The keyword was dropped on the way to `add_hopping_2D!`, which has no periodic
+  hop in that order. The call now throws the `ArgumentError` of `add_hopping_2D!`, which names
+  the way out (`to_layout(H, :auto)`), and leaves `H` as it was. An unknown `boundary` is an
+  error there too. The default layout of the 2D builders, `:auto`, was right. Test
+  `test/bugfix_add_hopping_2d_boundary.jl`.
 
 ## [0.3.1] — 2026-12-24
 
