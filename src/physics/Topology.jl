@@ -466,7 +466,13 @@ once per session.
 
 In both modes the marker is divided by the unit-cell area `A_cell = |a₁ × a₂|`,
 with `a₁`, `a₂` the steps of `xfunc`/`yfunc` from unit cell 0 to unit cells 1 and
-`L_chain`.
+`L_chain`. Where the cells are not evenly spaced but repeat every second cell along a
+row and every second row, as the sites of the brick-wall honeycomb of
+`honeycomb_positions` do (`"haldane"`, whose Hamiltonian has no sublattice factor), it is
+a quarter of the area of 2 × 2 cells (0.3.2; the steps alone gave a site 2/3 of its area,
+and markers 3/2 too large). The spacing is read from the first four cells of the first row
+and of the first column; with fewer than four cells along x or y the steps are used as they
+are. A single site is then not a whole cell: average the marker over the two sites of one.
 
 In both modes each ⟨α|C|α⟩ is that of the Hermitian part (C + C†)/2 of the marker
 operator, i.e. its real part: C itself is not Hermitian, and up to v0.1.1 its
@@ -609,6 +615,33 @@ end
 # not grow with the system).
 const _COLUMN_CUTOFF = 1e-13
 
+# The area of one unit cell of the marker: |a₁ × a₂|, a₁ one step in the fast (x) direction and
+# a₂ one in the slow (y) direction, from cell 0. Those steps are lattice vectors only where the
+# cells are evenly spaced. On the brick-wall honeycomb (_hex_geometry: "haldane" and "hex_2d",
+# one site per "cell") they are bonds, and |a₁ × a₂| = √3/2 where a site has 3√3/4: there the
+# pattern repeats every second cell in x and in y, and the area is a quarter of that of 2 × 2
+# cells. `l` is the number of x bits of the 2^L cells (any number, `log2(Nx)` too, as long as
+# xfunc and yfunc take the indices it gives).
+function _marker_cell_area(xfunc, yfunc, l, L)
+    Lc = 2^l
+    step(i, j) = (xfunc(j, Lc) - xfunc(i, Lc), yfunc(j, Lc) - yfunc(i, Lc))
+    area(u, v) = abs(u[1] * v[2] - u[2] * v[1])
+    a1, a2 = step(0, 1), step(0, Lc)
+    A_cell = area(a1, a2)
+    # Cells 0, 1 and 2^l on one line (an l that is not the row length of xfunc/yfunc, e.g.
+    # l = 1 on a 4 × 4 lattice): every local marker was ±Inf or NaN up to 0.3.0.
+    (isfinite(A_cell) && A_cell > 0) || throw(ArgumentError(
+        "Chern marker: the unit cells 0, 1 and 2^l = $Lc give a cell area of $A_cell " *
+        "(|a₁ × a₂| with a₁ = $a1, a₂ = $a2): check that 2^l is the row " *
+        "length of xfunc and yfunc (l = $l)"))
+    (l >= 2 && L - l >= 2) || return A_cell            # fewer than four cells to compare
+    same(u, v) = isapprox(collect(u), collect(v); rtol = 1e-8)
+    same(step(1, 2), a1) && same(step(Lc, 2Lc), a2) && return A_cell
+    b1, b2 = step(0, 2), step(0, 2Lc)
+    A_two = area(b1, b2) / 4
+    return same(step(1, 3), b1) && same(step(Lc, 3Lc), b2) && A_two > 0 ? A_two : A_cell
+end
+
 """
     _chern_marker(P, L, sites, xfunc, yfunc; l, Λ, maxdim, cutoff, quenched,
                   sequential, evaluation=nothing, column_cutoff=nothing, pk_mpo,
@@ -682,19 +715,7 @@ function _chern_marker(P, L, sites, xfunc, yfunc;
     xfunc_pos = has_sub ? ((i, Lc) -> xfunc(i * n_sub, Lc)) : xfunc
     yfunc_pos = has_sub ? ((i, Lc) -> yfunc(i * n_sub, Lc)) : yfunc
 
-    # Unit cell area from the cross product of the two primitive lattice vectors.
-    # a1: one step in the fast (x) direction; a2: one step in the slow (y) direction.
-    a1x = xfunc_pos(1, L_chain) - xfunc_pos(0, L_chain)
-    a1y = yfunc_pos(1, L_chain) - yfunc_pos(0, L_chain)
-    a2x = xfunc_pos(L_chain, L_chain) - xfunc_pos(0, L_chain)
-    a2y = yfunc_pos(L_chain, L_chain) - yfunc_pos(0, L_chain)
-    A_cell = abs(a1x * a2y - a1y * a2x)
-    # Cells 0, 1 and 2^l on one line (an l that is not the row length of xfunc/yfunc, e.g.
-    # l = 1 on a 4 × 4 lattice): every local marker was ±Inf or NaN up to 0.3.0.
-    (isfinite(A_cell) && A_cell > 0) || throw(ArgumentError(
-        "Chern marker: the unit cells 0, 1 and 2^l = $L_chain give a cell area of $A_cell " *
-        "(|a₁ × a₂| with a₁ = ($a1x, $a1y), a₂ = ($a2x, $a2y)): check that 2^l is the row " *
-        "length of xfunc and yfunc (l = $l_bits)"))
+    A_cell = _marker_cell_area(xfunc_pos, yfunc_pos, l_bits, L)
 
     # Q = I − P (-1.0 * P is -P: the same values on the CPU, while on a 32-bit GPU MPO
     # the Float64 factor promotes that site, as chern_marker_gpu always did).
@@ -1009,7 +1030,8 @@ See `get_C_op_MPO_from_P` for full documentation of the remaining arguments.
 # Returns
 `calculate_chern_number(uc::Int) -> ComplexF64` where `uc` is a 1-indexed
 unit cell number; the closure sums the marker over all `n_sub` sublattice
-atoms in that UC.  The value is real (zero imaginary part; see
+atoms in that UC.  Without a sublattice factor `uc` is a site: on `"haldane"`, whose unit
+cell has two, the invariant is the average over the two sites of a cell.  The value is real (zero imaginary part; see
 `get_C_op_MPO_from_P`); `real(·)` gives the density as a `Float64`.
 """
 function chern_marker(H::TBHamiltonian, xfunc=nothing, yfunc=nothing;

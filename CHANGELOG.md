@@ -41,6 +41,16 @@ bugs without breaking the API.
     choice follows from the bonds, `maxdim` and the sketch size, not from the free memory. The
     warning above half of the free memory now counts the whole pass. Tests
     `test/sketch_memory.jl` and `test/bugfix_sketch_default_limit.jl`.
+- **The Chern markers on the brick-wall honeycomb are 2/3 of what they were.** On `"haldane"`,
+  whose sites sit at `honeycomb_positions` without a sublattice factor, `chern_marker` divided by
+  the area of the parallelogram two bonds span, √3/2, instead of the area of a site, 3√3/4: in the
+  bulk of a Chern insulator, averaged over the two sites of a cell, it gave ±3/2 instead of ±1. The
+  area now comes from 2 × 2 sites wherever the positions repeat with that period (four cells or
+  more along x and y). This holds for `chern_marker`, `chern_marker_gpu` and `get_C_op_MPO_from_P`
+  with any such coordinates, `"chernhex"` with those of `honeycomb_positions` among them. Evenly
+  spaced coordinates, as those of the honeycomb with a sublattice factor (`"honeycomb"`) or
+  `"chernhex"` on a square grid, give the same numbers. No golden case moves. Test
+  `test/bugfix_marker_brick.jl`.
 
 ### Fixed
 

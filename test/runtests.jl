@@ -246,6 +246,7 @@ include("bugfix_chain_complex_t.jl")          # chain_1d with a complex hop is H
 include("bugfix_add_hopping_2d_boundary.jl")  # add_hopping! on a 2D H does not drop `boundary` (0.3.2)
 include("bugfix_marker_aux_factors.jl")       # a marker of a spinful, Nambu or layered H is an error (0.3.2)
 include("bugfix_marker_rectangular.jl")       # the Chern marker's default l is H.Lx (0.3.2)
+include("bugfix_marker_brick.jl")             # the marker's area on the brick-wall honeycomb (0.3.2)
 include("bugfix_gpu_marker_sp2.jl")           # SP2 on the GPU starts unshifted (0.3.2)
 include("bugfix_purification_band_edge.jl")   # McWeeny at a Fermi level near a band edge (0.3.2)
 
