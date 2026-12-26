@@ -169,6 +169,7 @@ include("bugfix_cv_gpu.jl")
 include("correction_vector_gpu.jl")      # GPU twins of the correction vectors (0.3)
 include("rpa_column.jl")
 include("sketch_products.jl")            # randomized compression of products (0.3.1)
+include("sketch_memory.jl")              # a sketched pass within a memory budget (0.3.2)
 include("sketch_solvers.jl")             # the solvers with product = :sketch (0.3.1)
 include("product_defaults.jl")           # product = nothing: the default by family (0.3.1)
 

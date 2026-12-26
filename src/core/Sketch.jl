@@ -32,7 +32,8 @@
 #
 # Cost per site O(d·w·χ·s·(χ + s + d·w)) for a state of bond χ, an MPO of bond w and a sketch
 # of s ≈ 1.5χ_y vectors: linear in w, where the exact product is quadratic. Dense CPU arrays
-# only (no QN blocks, no device arrays).
+# only (no QN blocks, no device arrays). A pass that would need more memory than its budget
+# recomputes part of its sketches and works in blocks of vectors (0.3.2, _sketch_plan).
 #
 # Main entry points (internal): _sketch_sum, _sketch_mpo_sum, _sketch_apply, _sketch_product;
 # _resolve_product, the default `product` of the public entry points by family and tensor kind
@@ -305,25 +306,14 @@ function _sketch_rank_bounds(terms, dout::Vector{Int})
     return out
 end
 
-# The sketches of the left blocks are held until the backward pass: Σ_j Σ_terms χ_W,j·χ_x,j
-# numbers per test vector (the bond of the exact product at each cut), about 3χ³ per bond in
-# the McWeeny update (second factor at bond 2χ, s ≈ 1.5χ) against the 8χ³ of the zip-up's
-# largest intermediate: 0.3 GB above the zip-up's peak at χ = 96 on 14 sites (measured), 92 GB
-# at χ = 500 on 24 sites in ComplexF64 (counted). A warning (once) when that exceeds half of
-# the free memory, as for the
-# density-matrix environments (core/MPOTools.jl); nothing is clamped. The purifications'
-# default has a fixed limit instead, on the pass with its transients (_sketch_pass_bytes;
-# physics/Purification.jl, _SKETCH_DEFAULT_LIMIT).
-function _warn_sketch_memory(terms, n::Int, cols::Int, ::Type{T}) where {T}
-    n > 1 || return nothing
-    numbers = sum(Float64(size(t[3][j], 3)) * (t[2] === nothing ? 1 : size(t[2][j], 4))
-                  for t in terms for j in 1:(n - 1))
-    bytes = sizeof(T) * cols * numbers
+# A warning (once) when a pass is counted (_sketch_plan) at more than half of the free memory, as
+# for the density-matrix environments (core/MPOTools.jl); nothing is clamped.
+function _warn_sketch_memory(bytes::Real)
     bytes > 0.5 * Sys.free_memory() &&
-        @warn "the sketched product holds sketches of its left blocks of about " *
-              "$(round(bytes / 2^30; digits = 1)) GiB here, more than half of the free " *
-              "memory; a smaller maxdim needs less (and for MPO × MPO products, as in the " *
-              "purifications, so does product = :zipup or :lean)." maxlog=1 _id=:sketch_product_memory
+        @warn "the sketched product needs about $(round(bytes / 2^30; digits = 1)) GiB here, " *
+              "more than half of the free memory; a smaller maxdim needs less (and for MPO × " *
+              "MPO products, as in the purifications, so does product = :zipup or " *
+              ":lean)." maxlog=1 _id=:sketch_product_memory
     return nothing
 end
 
@@ -340,13 +330,15 @@ _sketch_cols(sz::Integer, ::Type{T}) where {T} = T <: Real ? 2 * cld(sz, 2) : sz
 #   the real and imaginary parts of a real sum;
 # - bwd[j], those of the backward step (_sketch_carry), per column of the carry: x·P and its
 #   permutation, d_x·χ_x,j−1·χ_W,j each, their product with W and the returned matrix,
-#   d_out·χ_x,j−1·χ_W,j−1 each.
+#   d_out·χ_x,j−1·χ_W,j−1 each;
+# - fwork[j] and bwork[j], the multiplications of the two steps.
 function _sketch_pass_shape(terms, dout::Vector{Int}, ::Type{T}) where {T}
     n    = length(dout)
     ow   = T <: Real ? 3 : 2
     held = zeros(n - 1)
     fwd  = zeros(n - 1)
     bwd  = zeros(n)
+    fwork, bwork = zeros(n - 1), zeros(n)
     for t in terms, j in 1:n
         a, d, b = size(t[3][j])
         k, r    = t[2] === nothing ? (1, 1) : (size(t[2][j], 1), size(t[2][j], 4))
@@ -354,22 +346,25 @@ function _sketch_pass_shape(terms, dout::Vector{Int}, ::Type{T}) where {T}
         if t[2] === nothing                     # x·S and x·P only
             j < n && (fwd[j] += Float64(d) * b)
             bwd[j] += Float64(a) * d
+            j < n && (fwork[j] += Float64(a) * d * b)
+            bwork[j] += Float64(a) * d * b
         else
             j < n && (fwd[j] += Float64(d) * k * (2b + ow * r))
             bwd[j] += 2.0 * a * (d * r + dout[j] * k)
+            j < n && (fwork[j] += Float64(d) * b * k * (a + (ow - 1) * r))
+            bwork[j] += Float64(a) * d * r * (b + k * size(t[2][j], 2))
         end
     end
-    return (; held, fwd, bwd)
+    return (; held, fwd, bwd, fwork, bwork)
 end
 
-# The bytes of one pass at sketch size `sz` (`_sketch_cols(sz, T)` columns): every sketch held,
-# plus the largest step, forward or backward (a backward step at site j carries min(sz,
-# rank[j]) columns). The steps are counted with every sketch held, which the forward ones are
+# The bytes of one pass that holds every sketch (_sketch_range), at sketch size `sz`
+# (`_sketch_cols(sz, T)` columns): the sketches plus the largest step, forward or backward (a
+# backward step at site j carries min(sz, rank[j]) columns). The steps are counted with every sketch held, which the forward ones are
 # not: an upper bound there. A count of the arrays a pass holds and its steps allocate (not
 # all live at once): the resident peak is larger by the garbage not yet collected (the arrays
 # of earlier steps, a narrower pass that doubled), 1.4× the count in one measurement (a real
-# product of bonds 96 and 192 on 14 sites, 24 Dec 2026: 690 MB against 498 MB). The limit of
-# the purifications' default (`limit` of _sketch_compress).
+# product of bonds 96 and 192 on 14 sites, 24 Dec 2026: 690 MB against 498 MB).
 function _sketch_pass_bytes(shape, sz::Integer, rank::AbstractVector{<:Integer},
                             ::Type{T}) where {T}
     isempty(shape.held) && return 0.0
@@ -380,34 +375,168 @@ function _sketch_pass_bytes(shape, sz::Integer, rank::AbstractVector{<:Integer},
     return Float64(sizeof(T)) * (cols * sum(shape.held) + step)
 end
 
-# What _sketch_compress returns in place of the cores when its next pass would need more than
-# `limit` bytes (`bytes`, _sketch_pass_bytes); _sketch_mpo_sum passes it on.
-struct _OverLimit
+# How a pass runs (0.3.2). Holding every sketch takes about 3χ³ numbers per bond in the McWeeny
+# update (second factor at bond 2χ, 1.5χ columns), and a step as much as 16 bonds of it: at
+# χ = 500 on 24 sites in ComplexF64, 92 GB of sketches and 188 GB in all. A pass over its
+# budget saves memory in up to three ways, none of which changes what is computed (the results
+# agree to rounding):
+# - steps in blocks of columns (`fwd[j]` and `bwd[j]` columns at site j, of `fcost[j]` and
+#   `bcost[j]` bytes each, over all terms), each block within the size of the largest sketch.
+#   The backward step needs its matrix M twice, for the samples and for the carry: `keep`
+#   holds all of M (d_out·χ_x·χ_W numbers per column of the carry), and without it M is
+#   computed twice;
+# - each sketch is released once the backward pass has used it;
+# - the forward sweep leaves in memory only the sketches at some bonds (`hold`: checkpoints and
+#   the bonds right of the last one), and the backward pass recomputes the others, a segment at
+#   a time, from the checkpoint on their left. A checkpoint is freed when its segment is done,
+#   so the segments further left can be longer: s sketches in memory reach over about s²/2
+#   bonds with every sketch recomputed at most once.
+# `lean = false` is the pass that holds everything (_sketch_range), taken whenever it fits, so
+# that small products keep their numbers bit for bit and their time.
+struct _SketchPlan
+    lean::Bool
+    hold::BitVector
+    fwd::Vector{Int}
+    bwd::Vector{Int}
+    fcost::Vector{Float64}
+    bcost::Vector{Float64}
+    keep::Bool
     bytes::Float64
+    work::Float64
 end
 
-# One pass at sketch size `sz` (`number[j]` vectors at bond j). Returns the cores y[α, (o,e), c],
-# whether a kept bond was not covered by its oversampling (`short`), the weight the
-# truncation dropped (Σ s², absolute) and whether `maxdim` bound a bond (the cutoff alone would
-# have kept more: `capped`).
-function _sketch_pass(terms, sz::Int, number::Vector{Int}, rank::Vector{Int}, maxdim::Int,
-                      cutoff::Real, dout::Vector{Int}, seed::Integer, ::Type{T},
-                      absolute::Bool = false) where {T}
+# The bonds the forward sweep leaves in memory when the sketches of a segment and the
+# checkpoints left of it may take `cap` numbers per column: segments as long as fit, from the
+# left. `nothing` where `cap` cannot hold the checkpoints.
+function _sketch_hold(held::Vector{Float64}, cap::Real)
+    hold = falses(length(held))
+    base, seg, last = 0.0, 0.0, 0
+    for b in eachindex(held)
+        if base + seg + held[b] <= cap
+            seg += held[b]
+        else
+            base += held[b]
+            base > cap && return nothing
+            hold[b] = true
+            seg, last = 0.0, b
+        end
+    end
+    hold[(last + 1):end] .= true
+    return hold
+end
+
+# The largest number of array elements alive in a lean pass, and the multiplications it spends
+# on recomputing: the schedule of _sketch_range_lean walked through with the sizes of `shape`.
+# `f1` and `b1` are the elements per column of a block in each step, `cq[j]` the columns of the
+# carry at bond j.
+function _sketch_lean_count(shape, dout, cols, cq, f1, b1, fwd, bwd, hold, keep)
+    n, held = length(dout), shape.held
+    peak = live = work = 0.0
+    for j in 1:(n - 1)
+        peak  = max(peak, live + cols * held[j] + f1[j] * fwd[j])
+        live += cols * held[j]
+        j > 1 && !hold[j - 1] && (live -= cols * held[j - 1])
+    end
+    inmem, cores = copy(hold), 0.0
+    for j in n:-1:2
+        i = j - 1
+        carry = j == n ? 1.0 : held[j] * cq[j]
+        for k in (something(findprev(inmem, i), 0) + 1):i       # empty when bond i is held
+            peak  = max(peak, live + cols * held[k] + f1[k] * fwd[k] + carry + cores)
+            live += cols * held[k]
+            work += cols * shape.fwork[k]
+            inmem[k] = true
+        end
+        split = bwd[j] < cq[j]
+        M = split && keep ? Float64(dout[j]) * cq[j] * held[i] : 0.0
+        split && !keep && (work += cq[j] * shape.bwork[j])
+        rest = carry + b1[j] * bwd[j] + M + 4.0 * dout[j] * cq[j] * cq[i] + cores
+        peak  = max(peak, live + rest)
+        live -= cols * held[i]
+        inmem[i] = false
+        peak  = max(peak, live + rest + held[i] * cq[i])
+        cores += Float64(dout[j]) * cq[j] * cq[i]
+    end
+    return peak, work
+end
+
+# The plan of a pass at sketch size `sz` within `budget` bytes: the pass that holds everything
+# if it fits, else the lean one that recomputes least among those that fit, else the one that
+# needs the least memory (its `bytes` are then above the budget). Decided from tensor sizes
+# alone, so that a run repeats on another machine.
+function _sketch_plan(shape, dout::Vector{Int}, sz::Integer, rank::AbstractVector{<:Integer},
+                      ::Type{T}, budget::Real) where {T}
+    n     = length(dout)
+    whole = _sketch_pass_bytes(shape, sz, rank, T)
+    best  = _SketchPlan(false, trues(max(n - 1, 0)), Int[], Int[], Float64[], Float64[], true,
+                        whole, 0.0)
+    (whole <= budget || n < 2) && return best
+    held = shape.held
+    cols = _sketch_cols(sz, T)
+    pair = T <: Real ? 2 : 1                       # a real sum's columns come in pairs
+    cq   = Int[j == n ? 1 : min(sz, rank[j]) for j in 1:n]
+    hmax = maximum(held)
+    room = cols * hmax
+    h(b) = 1 <= b < n ? held[b] : 1.0
+    # per column of a block: the arrays of the step, the block copied in, the block returned
+    f1   = [shape.fwd[j] + h(j - 1) + h(j) for j in 1:(n - 1)]
+    b1   = [shape.bwd[j] + h(j) for j in 1:n]
+    fwd  = [clamp(pair * floor(Int, room / (pair * f1[j])), pair, cols) for j in 1:(n - 1)]
+    bwd  = [clamp(floor(Int, room / b1[j]), 1, cq[j]) for j in 1:n]
+    for s in ceil(Int, sum(held) / hmax):-1:1, keep in (true, false)
+        hold = _sketch_hold(held, s * hmax)
+        hold === nothing && continue
+        numbers, work = _sketch_lean_count(shape, dout, cols, cq, f1, b1, fwd, bwd, hold, keep)
+        bytes = Float64(sizeof(T)) * numbers
+        better = bytes <= budget ? (best.bytes > budget || work < best.work) :
+                                   (best.bytes > budget && bytes < best.bytes)
+        better && (best = _SketchPlan(true, hold, fwd, bwd, sizeof(T) * f1, sizeof(T) * b1, keep,
+                                      bytes, work))
+    end
+    return best
+end
+
+# The budget in bytes of a pass without a limit (every sketched product but those of the
+# purifications' default, whose limit is their budget): beyond it a pass is lean, and beyond
+# what the leanest one needs it runs all the same. A Ref: with memory to spare a larger value
+# saves the recomputation, up to about two thirds of the arithmetic of a pass.
+const _SKETCH_PASS_BUDGET = Ref(2.0^33)
+
+# What _sketch_compress returns in place of the cores when no pass worth running fits in
+# `limit` bytes: `bytes`, what the narrowest such pass needs in its leanest form, and `free`,
+# what the pass it would run without a limit needs (_sketch_plan); _sketch_mpo_sum passes it on.
+struct _OverLimit
+    bytes::Float64
+    free::Float64
+end
+
+# The normalisation of a sketch over all its terms: one factor per site.
+function _sketch_factor(new)
+    tot = sum(sum(abs2, s) for s in new)
+    return (tot > 0 && isfinite(tot)) ? inv(sqrt(tot)) : one(tot)
+end
+
+# The empty left block: ones, for a real sum the real and imaginary parts (1, 0) of ones.
+_sketch_start(nt::Int, nv::Int, ::Type{T}) where {T} =
+    [T <: Real ? reshape(repeat(T[1, 0], nv), 1, 1, 2nv) : ones(T, 1, 1, nv) for _ in 1:nt]
+
+_sketch_op(t, j::Int) = t[2] === nothing ? nothing : t[2][j]
+
+# The range of the sum at sketch size `sz` with `number[j]` vectors at bond j: the cores
+# y[α, (o,e), c], right-orthonormal from site 2. Every sketch is held.
+function _sketch_range(terms, sz::Int, number::Vector{Int}, dout::Vector{Int}, seed::Integer,
+                       ::Type{T}) where {T}
     n  = length(dout)
     nt = length(terms)
     # 1. sketches of the left blocks: sk[j + 1] for sites 1..j. A real sum carries ⌈sz/2⌉
     #    complex vectors as their real and imaginary parts (columns 2l − 1, 2l).
     nv = T <: Real ? cld(sz, 2) : sz
-    _warn_sketch_memory(terms, n, T <: Real ? 2nv : sz, T)
     sk = Vector{Vector{Array{T,3}}}(undef, n)
-    sk[1] = [T <: Real ? reshape(repeat(T[1, 0], nv), 1, 1, 2nv) : ones(T, 1, 1, sz)
-             for _ in 1:nt]
+    sk[1] = _sketch_start(nt, nv, T)
     for j in 1:(n - 1)
         Ω   = _sketch_vectors(T, dout[j], nv, seed, j)
-        new = [_sketch_left(sk[j][i], terms[i][2] === nothing ? nothing : terms[i][2][j],
-                            terms[i][3][j], Ω) for i in 1:nt]
-        tot = sum(sum(abs2, s) for s in new)
-        f   = (tot > 0 && isfinite(tot)) ? inv(sqrt(tot)) : one(tot)
+        new = [_sketch_left(sk[j][i], _sketch_op(terms[i], j), terms[i][3][j], Ω) for i in 1:nt]
+        f   = _sketch_factor(new)
         foreach(s -> (s .*= f), new)
         sk[j + 1] = new
     end
@@ -415,8 +544,7 @@ function _sketch_pass(terms, sz::Int, number::Vector{Int}, rank::Vector{Int}, ma
     cores   = Vector{Array{T,3}}(undef, n)
     carries = [fill(T(terms[i][1]), 1, 1, 1) for i in 1:nt]
     for j in n:-1:1
-        mats = [_sketch_carry(terms[i][2] === nothing ? nothing : terms[i][2][j],
-                              terms[i][3][j], carries[i]) for i in 1:nt]
+        mats = [_sketch_carry(_sketch_op(terms[i], j), terms[i][3][j], carries[i]) for i in 1:nt]
         c = size(carries[1], 3)
         if j == 1
             cores[1] = reshape(sum(mats), 1, dout[1], c)
@@ -432,9 +560,143 @@ function _sketch_pass(terms, sz::Int, number::Vector{Int}, rank::Vector{Int}, ma
             kdim = terms[i][2] === nothing ? 1 : size(terms[i][2][j], 1)
             carries[i] = reshape(mats[i] * Qc, size(mats[i], 1) ÷ kdim, kdim, q)
         end
+        sk[j] = Array{T,3}[]                                    # used: free it
     end
+    return cores
+end
+
+# The garbage of a lean pass. Julia frees an array when its collector next runs, which it
+# decides from the size of the heap: a pass that drops its blocks one after the other then
+# peaked at twice its count (measured, 26 Dec 2026). So the pass collects itself once the
+# arrays it dropped take an eighth of its count: `young`, the blocks (a quick collection finds
+# them), and `old`, the sketches and carries, which have survived one (a full collection).
+mutable struct _SketchGarbage
+    young::Float64
+    old::Float64
+    const quota::Float64
+end
+_SketchGarbage(plan::_SketchPlan) = _SketchGarbage(0.0, 0.0, max(2.0^26, plan.bytes / 8))
+
+function _sketch_drop!(g::_SketchGarbage, bytes::Real; old::Bool = false)
+    old ? (g.old += bytes) : (g.young += bytes)
+    if g.old > g.quota
+        GC.gc(true)
+        g.old = g.young = 0.0
+    elseif g.young > g.quota
+        GC.gc(false)
+        g.young = 0.0
+    end
+    return nothing
+end
+
+# _sketch_left in blocks of `nb` columns (even for a real sum, whose columns come in pairs),
+# `cost` bytes per column of a block of this term.
+function _sketch_left_blocks(S::Array{T,3}, w, x::Array{T,3}, Ω::Matrix, nb::Int, cost::Real,
+                             g::_SketchGarbage) where {T}
+    cols = size(S, 3)
+    nb >= cols && return _sketch_left(S, w, x, Ω)
+    pair = T <: Real ? 2 : 1
+    out  = Array{T}(undef, size(x, 3), w === nothing ? 1 : size(w, 4), cols)
+    for lo in 1:nb:cols
+        cb = lo:min(lo + nb - 1, cols)
+        out[:, :, cb] = _sketch_left(S[:, :, cb], w, x, Ω[:, (cld(lo, pair)):(last(cb) ÷ pair)])
+        _sketch_drop!(g, cost * length(cb))
+    end
+    return out
+end
+
+# _sketch_range within the memory of a lean plan (_sketch_plan): the same sketches, samples and
+# cores, to rounding.
+function _sketch_range_lean(terms, sz::Int, number::Vector{Int}, dout::Vector{Int},
+                            seed::Integer, ::Type{T}, plan::_SketchPlan) where {T}
+    n  = length(dout)
+    nt = length(terms)
+    nv = T <: Real ? cld(sz, 2) : sz
+    sk = Vector{Union{Nothing,Vector{Array{T,3}}}}(nothing, n)       # sk[j + 1]: sites 1..j
+    sk[1]  = _sketch_start(nt, nv, T)
+    factor = ones(real(T), n - 1)
+    g      = _SketchGarbage(plan)
+    fcost, bcost = plan.fcost ./ nt, plan.bcost ./ nt             # per term, on average
+    left(j) = (Ω = _sketch_vectors(T, dout[j], nv, seed, j);
+               Array{T,3}[_sketch_left_blocks(sk[j][i], _sketch_op(terms[i], j), terms[i][3][j],
+                                              Ω, plan.fwd[j], fcost[j], g) for i in 1:nt])
+    free(k) = (b = sum(sizeof, sk[k]); sk[k] = nothing; _sketch_drop!(g, b; old = true))
+    # 1. the sketches: those of plan.hold stay
+    for j in 1:(n - 1)
+        new = left(j)
+        factor[j] = _sketch_factor(new)
+        foreach(s -> (s .*= factor[j]), new)
+        sk[j + 1] = new
+        j > 1 && !plan.hold[j - 1] && free(j)
+    end
+    # 2. the range, right to left
+    cores   = Vector{Array{T,3}}(undef, n)
+    carries = [fill(T(terms[i][1]), 1, 1, 1) for i in 1:nt]
+    for j in n:-1:2
+        # the sketch at bond j − 1, with those between it and the checkpoint on its left
+        for k in (findprev(!isnothing, sk, j) + 1):j
+            new = left(k - 1)
+            foreach(s -> (s .*= factor[k - 1]), new)
+            sk[k] = new
+        end
+        c, D = size(carries[1], 3), dout[j]
+        blocks = [lo:min(lo + plan.bwd[j] - 1, c) for lo in 1:plan.bwd[j]:c]
+        rows(cb) = ((first(cb) - 1) * D + 1):(last(cb) * D)
+        keep = plan.keep || length(blocks) == 1
+        mat(i, cb) = _sketch_carry(_sketch_op(terms[i], j), terms[i][3][j],
+                                   length(blocks) == 1 ? carries[i] : carries[i][:, :, cb])
+        mats = Matrix{Matrix{T}}(undef, nt, keep ? length(blocks) : 0)
+        num  = number[j - 1]
+        Y    = zeros(T, D * c, num)
+        for i in 1:nt
+            S = reshape(view(sk[j][i], :, :, 1:num), :, num)
+            for (b, cb) in enumerate(blocks)
+                M = mat(i, cb)
+                mul!(view(Y, rows(cb), :), transpose(M), S, true, true)
+                keep && (mats[i, b] = M)
+                _sketch_drop!(g, max(0.0, bcost[j] * length(cb) - (keep ? sizeof(M) : 0)))
+            end
+        end
+        free(j)
+        Q = Matrix(qr!(Y).Q)
+        q = size(Q, 2)
+        cores[j] = reshape(Matrix(transpose(Q)), q, D, c)
+        Qc = conj!(Q)
+        for i in 1:nt
+            kdim = terms[i][2] === nothing ? 1 : size(terms[i][2][j], 1)
+            adim = size(terms[i][3][j], 1)
+            C = zeros(T, adim * kdim, q)
+            for (b, cb) in enumerate(blocks)
+                mul!(C, keep ? mats[i, b] : mat(i, cb), view(Qc, rows(cb), :), true, true)
+                keep || _sketch_drop!(g, bcost[j] * length(cb))
+            end
+            used = sizeof(carries[i])
+            for b in axes(mats, 2)
+                used += sizeof(mats[i, b])
+                mats[i, b] = Matrix{T}(undef, 0, 0)
+            end
+            carries[i] = reshape(C, adim, kdim, q)
+            _sketch_drop!(g, used; old = true)
+        end
+    end
+    cores[1] = reshape(sum(_sketch_carry(_sketch_op(terms[i], 1), terms[i][3][1], carries[i])
+                           for i in 1:nt), 1, dout[1], size(carries[1], 3))
+    return cores
+end
+
+# One pass at sketch size `sz` (`number[j]` vectors at bond j), run as `plan` says. Returns the
+# cores y[α, (o,e), c], the vectors that the bonds not covered by their oversampling ask for
+# (`need`, 0 when all are), the weight the truncation dropped (Σ s², absolute) and whether
+# `maxdim` bound a bond (the cutoff alone would have kept more: `capped`).
+function _sketch_pass(terms, sz::Int, number::Vector{Int}, rank::Vector{Int}, maxdim::Int,
+                      cutoff::Real, dout::Vector{Int}, seed::Integer, ::Type{T},
+                      absolute::Bool, plan::_SketchPlan) where {T}
+    n = length(dout)
+    # 1. and 2. the sketches of the left blocks and the range, right to left
+    cores = plan.lean ? _sketch_range_lean(terms, sz, number, dout, seed, T, plan) :
+                        _sketch_range(terms, sz, number, dout, seed, T)
     # 3. truncation, left to right from the centre at site 1
-    short, capped, dropped = false, false, 0.0
+    need, capped, dropped = 0, false, 0.0
     C = ones(T, 1, 1)
     for j in 1:(n - 1)
         α, D, c = size(cores[j])
@@ -444,13 +706,14 @@ function _sketch_pass(terms, sz::Int, number::Vector{Int}, rank::Vector{Int}, ma
         dropped += Float64(sum(@view(p[(keep + 1):end]); init = zero(eltype(p))))
         length(p) > maxdim && keep == maxdim &&
             sum(@view(p[(maxdim + 1):end])) > cutoff * (absolute ? 1 : sum(p)) && (capped = true)
-        number[j] < rank[j] && _sketch_size(keep) > number[j] && (short = true)
+        number[j] < rank[j] && _sketch_size(keep) > number[j] &&
+            (need = max(need, min(_sketch_size(keep), rank[j])))
         cores[j] = reshape(F.U[:, 1:keep], size(C, 1), D, keep)
         C = Diagonal(F.S[1:keep]) * F.Vt[1:keep, :]
     end
     α, D, c = size(cores[n])
     cores[n] = reshape(C * reshape(cores[n], α, D * c), size(C, 1), D, c)
-    return cores, short, dropped, capped
+    return cores, need, dropped, capped
 end
 
 # The depth, in qubits to the left of a bond, that s test vectors see a product component at.
@@ -477,12 +740,31 @@ _sketch_visible_bits(s::Integer, complex::Bool) =
 _sketch_blind_bond(number::Integer, rank::Integer, bits::Real, complex::Bool) =
     number < rank && bits > _sketch_visible_bits(number, complex)
 
+# The widest sketch of lo..hi vectors whose pass fits in `limit` bytes, or `nothing` when that
+# of `lo` does not.
+function _sketch_widest(shape, dout, lo::Int, hi::Int, rank, ::Type{T}, limit::Real) where {T}
+    fits(sz) = _sketch_plan(shape, dout, sz, rank, T, limit).bytes <= limit
+    fits(lo) || return nothing
+    while lo < hi
+        mid = cld(lo + hi, 2)
+        fits(mid) ? (lo = mid) : (hi = mid - 1)
+    end
+    return lo
+end
+
 # The passes: from a sketch of `guess` (oversampled), doubled while short, up to the full size
 # that `maxdim` or the rank bounds allow. A pass ends short only below the full size: there
 # every bond the sketch does not cover has `full` vectors, at least the oversampling of what
-# `maxdim` lets it keep. With `limit` (bytes) a pass that would need more
-# (_sketch_pass_bytes) is not run: the result is `_OverLimit(bytes)` (a narrower pass that
-# came out short has then run for nothing).
+# `maxdim` lets it keep. Each pass is planned (_sketch_plan) within `limit` bytes, or without
+# one within _SKETCH_PASS_BUDGET[]. A pass that needs more than `limit` in its leanest form is
+# not run: the widest sketch that fits takes its place (0.3.2; `narrowed` in `info`), if it is
+# worth a pass (the first one at least the oversampled bond of the smaller operand, about that
+# of a purified ρ; a later one a quarter wider than the pass that came out short, and as wide
+# as the bonds that pass kept ask for), and otherwise the result is an `_OverLimit` (a pass
+# that came out short has then run for nothing). A narrower sketch sees less of a flat tail
+# (`tails`) and less deep (`blind`), which the test for a short pass does not show. In McWeeny
+# loops on gapped chains of 2^16–2^40 sites (bonds of 8–9, sketches narrowed by up to 1.6×) it
+# gave the ends and the carries of the unlimited loop to 2–3 digits, where the zip-up lost them.
 function _sketch_compress(terms, dout::Vector{Int}, ::Type{T}; maxdim, cutoff, seed, guess,
                           info, absolute::Bool = false, limit = nothing) where {T}
     rank = _sketch_rank_bounds(terms, dout)
@@ -490,31 +772,47 @@ function _sketch_compress(terms, dout::Vector{Int}, ::Type{T}; maxdim, cutoff, s
     md   = maxdim === nothing ? typemax(Int) : Int(maxdim)
     full = min(top, _sketch_size(min(top, md)))
     sz   = max(1, min(full, _sketch_size(min(top, guess))))
-    shape = limit === nothing ? nothing : _sketch_pass_shape(terms, dout, T)
-    passes = 0
+    shape  = _sketch_pass_shape(terms, dout, T)
+    budget = something(limit, _SKETCH_PASS_BUDGET[])
+    passes, narrowed = 0, false
+    least  = limit === nothing ? 0 : _sketch_size(min(top, md, _sketch_smaller_bond(terms)))
     while true
-        if limit !== nothing
-            bytes = _sketch_pass_bytes(shape, sz, rank, T)
-            bytes > limit && return _OverLimit(bytes)
+        plan = _sketch_plan(shape, dout, sz, rank, T, budget)
+        if limit !== nothing && plan.bytes > limit
+            least = min(least, sz)
+            fit = _sketch_widest(shape, dout, least, sz, rank, T, limit)
+            fit === nothing && return _OverLimit(
+                _sketch_plan(shape, dout, least, rank, T, limit).bytes,
+                _sketch_plan(shape, dout, sz, rank, T, _SKETCH_PASS_BUDGET[]).bytes)
+            sz, narrowed = fit, true
+            plan = _sketch_plan(shape, dout, sz, rank, T, budget)
         end
+        _warn_sketch_memory(plan.bytes)
         passes += 1
         number = Int[min(sz, r) for r in rank]
-        cores, short, dropped, capped = _sketch_pass(terms, sz, number, rank, md, cutoff, dout,
-                                                     seed, T, absolute)
-        if !short || sz >= full
+        cores, need, dropped, capped = _sketch_pass(terms, sz, number, rank, md, cutoff, dout,
+                                                    seed, T, absolute, plan)
+        if need == 0 || sz >= full
             if info !== nothing
                 tails = sum((number[j] >= rank[j] ? 0.0 : max(1.0, rank[j] / number[j])
                              for j in eachindex(rank)); init = 0.0)
                 bits  = cumsum(log2.(Float64.(dout)))
                 blind = any(_sketch_blind_bond(number[j], rank[j], bits[j], T <: Complex)
                             for j in eachindex(rank))
-                info[] = (; sketch = sz, passes, dropped, capped, tails, blind)
+                info[] = (; sketch = sz, passes, dropped, capped, tails, blind,
+                          lean = plan.lean, bytes = plan.bytes, narrowed)
             end
             return cores
         end
-        sz = min(full, 2 * sz)
+        least = max(cld(5 * sz, 4), need)
+        sz    = min(full, 2 * sz)
     end
 end
+
+# The largest bond of the smaller operand of the sum's products.
+_sketch_smaller_bond(terms) =
+    minimum(min(maximum(x -> size(x, 3), t[3]),
+                t[2] === nothing ? typemax(Int) : maximum(w -> size(w, 4), t[2])) for t in terms)
 
 # ============================================================
 # 4. Entry points
@@ -562,14 +860,16 @@ end
 # the same seed, to rounding, in every Julia version: they come from Base's `log`, `cospi` and
 # `sinpi`); `guess` (default `growth` times the largest bond of the `xᵢ`) is the bond
 # dimension the first sketch is sized for. `info`, a `Ref`, receives
-# `(; sketch, passes, dropped, capped, tails, blind)`: the final sketch size, the number of
-# passes, the weight the truncation dropped (Σ s² over the bonds, absolute), whether `maxdim`
+# `(; sketch, passes, dropped, capped, tails, blind, lean, bytes, narrowed)`: the final sketch
+# size, the number of passes, the weight the truncation dropped (Σ s² over the bonds, absolute), whether `maxdim`
 # bound the result (a bond the cutoff alone would have kept larger), `tails` = Σⱼ max(1, Rⱼ/sⱼ)
 # over the bonds whose sketch sⱼ is below their rank bound Rⱼ (what the sketch can miss there
 # is about the weight the cutoff drops at each such bond, and up to Rⱼ/sⱼ times that on a flat
 # spectrum, whose many small values a narrow sketch sees too little of to widen), and `blind`:
 # whether such a bond is deeper than the test vectors see (_sketch_visible_bits), where a
-# product component can be missed even far above the flat part, and `tails` says nothing.
+# product component can be missed even far above the flat part, and `tails` says nothing;
+# `lean` and `bytes`, whether the last pass saved memory and its count (_sketch_plan), and
+# `narrowed`, whether `limit` made a sketch narrower than it would have been.
 function _sketch_sum(terms; cutoff::Real, maxdim = nothing, seed::Integer = 0,
                      growth::Real = 2.0, guess = nothing, info = nothing,
                      absolute::Bool = false)
@@ -603,8 +903,8 @@ end
 # MPO, `Bᵢ` acting first (`apply(A, B)`), by successive randomized compression of the `Bᵢ` read
 # as states of their leg pairs (s', s). Every `Aᵢ` and `Bᵢ` lives on the site indices of the
 # first `Bᵢ`, and the result does too. Keywords as `_sketch_sum`; the cutoff is relative to the
-# squared Frobenius norm of the sum. With `limit` (bytes) it returns `_OverLimit` instead of
-# running a pass that would need more (_sketch_compress): the purifications' default.
+# squared Frobenius norm of the sum. With `limit` (bytes) every pass stays within it, and the
+# result is `_OverLimit` where none does (_sketch_compress): the purifications' default.
 function _sketch_mpo_sum(terms; cutoff::Real, maxdim = nothing, seed::Integer = 0,
                          growth::Real = 2.0, guess = nothing, info = nothing,
                          absolute::Bool = false, limit = nothing)
@@ -727,9 +1027,9 @@ end
 # below the rank of P on chains of 2^32–2^60 sites it lost the chain ends worse than the
 # zip-up, unwarned (mcweeny_purify, **Products**). A default request for a cached
 # projector reuses only a true-metric one (Purification.jl, _cached_density). The default
-# computes by the zip-up a product whose pass would need more than 4 GiB (in the McWeeny update
-# from χ ≈ 77–185 on 2^20–2^40 states, by `maxdim` and element type; Purification.jl,
-# _SKETCH_DEFAULT_LIMIT), where the sketch holds several times the zip-up's memory; the vector
+# computes by the zip-up a product that no pass within 4 GiB takes (in the McWeeny update from
+# χ ≈ 210–310 on 2^20–2^40 states, by element type; Purification.jl, _SKETCH_DEFAULT_LIMIT),
+# where the sketch needs more memory than the zip-up; the vector
 # recursions have no such limit, since their fallback needs more memory than their sketch.
 # The operator recursions keep the density matrix: at a bond saturated at maxdim their sketch
 # truncated the interior of T_n worse on two of the lattices measured, the square lattice in

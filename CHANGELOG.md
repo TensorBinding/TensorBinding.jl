@@ -18,6 +18,29 @@ bugs without breaking the API.
   Hamiltonians do not record `H.Lx`, and `get_C_op_MPO_from_P` has no Hamiltonian to ask: there
   the default stays `L ÷ 2`, so pass `l` on a rectangular lattice. No golden case moves. Test
   `test/bugfix_marker_rectangular.jl`.
+- **Large purifications stay sketched up to about 1.7× the bond.** A sketched product held the
+  sketches of all its left blocks, which at χ = 500 on 24 sites in ComplexF64 takes 188 GB with
+  the largest step. Where a pass would need more than its memory budget it now recomputes part of
+  the sketches and works in blocks of test vectors: 42 GB there, for up to two thirds more
+  arithmetic and the same result to rounding.
+  - **The default of the purifications** (also in the SCF loops, the densities, `sign_mpo` and
+    the markers) keeps its limit of 4 GiB per pass, but a product goes to the zip-up only when
+    even such a pass does not fit: in the McWeeny update from χ ≈ 310 / 280 / 270 on 2^20 /
+    2^30 / 2^40 states (245 / 220 / 210 in complex numbers), against 185 / 167 / 155 (146 / 132
+    / 122) in 0.3.1. With `maxdim` well above the bond the first sketch was sized for more than
+    it needed and reached the limit from χ ≈ 116 / 105 / 97 (92 / 83 / 77); it is now narrowed
+    to what fits. Products between the old bounds and the new ones were zip-ups and are now
+    sketches: closer to the exact projector at the boundary, and slower (a recomputing pass took
+    2.2–2.6× the time of that zip-up at χ = 64–96, and a narrowed sketch that does not cover the
+    bond is run in vain before the zip-up). A projector whose loop had zip-ups or narrowed
+    sketches is not reused for a `product = :sketch` request. `product = :zipup` is the 0.2 loop.
+  - **`product = :sketch` and the vector recursions** have no limit. A pass that would need more
+    than 8 GiB recomputes, with results that agree to rounding. With memory to spare,
+    `TensorBinding._SKETCH_PASS_BUDGET[] = 2.0^36` (bytes) raises that budget and saves the time.
+  - A pass within its budget gives the same numbers bit for bit, and no golden case moves. The
+    choice follows from the bonds, `maxdim` and the sketch size, not from the free memory. The
+    warning above half of the free memory now counts the whole pass. Tests
+    `test/sketch_memory.jl` and `test/bugfix_sketch_default_limit.jl`.
 
 ### Fixed
 

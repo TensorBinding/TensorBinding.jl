@@ -102,53 +102,58 @@ function _purification_product(product, fname::AbstractString, tensors...;
     return method === :kpm ? :zipup : _resolve_product(:purification, nothing, tensors...)
 end
 
-# The memory limit of the default sketch (0.3.1), in bytes. The sketched product holds a sketch
-# of every left block until its backward pass (core/Sketch.jl, _warn_sketch_memory): in the
-# McWeeny update about 3χ³ numbers per bond at χ (factors of bond χ and 2χ, 1.5χ columns at a
-# binding `maxdim`), plus the transients of one step, against the 8χ³ of the zip-up's largest
-# intermediate: 188 GB per pass at χ = 500 on 24 sites in ComplexF64 (92 GB of them held
-# sketches), where that intermediate is 16 GB. Under the default (`product = nothing`) a
-# sketched product whose next pass would need more than the limit (_sketch_pass_bytes, counted
-# where _sketch_compress sizes the pass: from the bonds of the two factors, `maxdim` and the
-# sketch size, so that the choice follows from the run, not from the machine) is computed by
+# The memory limit of the default sketch (0.3.1), in bytes. A sketched product that holds the
+# sketches of every left block needs about 3χ³ numbers per bond in the McWeeny update at χ
+# (factors of bond χ and 2χ, 1.5χ columns at a binding `maxdim`), plus the transients of one
+# step, against the 8χ³ of the zip-up's largest intermediate: 188 GB per pass at χ = 500 on 24
+# sites in ComplexF64, where that intermediate is 16 GB. Within a budget it recomputes part of
+# them and works in blocks (0.3.2; core/Sketch.jl, _sketch_plan), down to 42 GB there. Under the
+# default (`product = nothing`) every pass stays within the limit, and a product that no pass
+# worth running fits (_sketch_compress; counted from the bonds of the two factors, `maxdim` and
+# the sketch size, so that the choice follows from the run, not from the machine) is computed by
 # the zip-up instead (`_loop_product`), with a note once per session (and one for the floored
 # cutoff); the loop stays the true-metric one (exact sums, the residual from the exact
-# difference), only that product changes. 4 GiB: in the McWeeny update on two-level sites at a binding `maxdim` from χ ≈ 185 /
-# 167 / 155 on 2^20 / 2^30 / 2^40 states with real tensors, χ ≈ 146 / 132 / 122 with complex
-# ones; with `maxdim` well above the bond the first pass is sized from twice the bond of the
-# second factor (6χ columns), and the limit comes at χ ≈ 116 / 105 / 97 (real) and 92 / 83 / 77
-# (complex). Sites of more states reach it at a smaller χ, the P·P square at a larger one. A
-# `product = :sketch` you pass sketches every product. The vector recursions have no such limit:
-# the product they would fall back to, the density-matrix apply, holds environments of χ_x²χ_W²
-# numbers per bond, more than their sketches (χ_x·χ_W·1.5χ_x). A Ref, for tests, as
-# `_DEFAULT_LAYOUT` is for layouts.
+# difference), only that product changes. 4 GiB: in the McWeeny update on two-level sites the
+# zip-up comes from χ ≈ 310 / 280 / 270 on 2^20 / 2^30 / 2^40 states with real tensors, χ ≈ 245
+# / 220 / 210 with complex ones (185 / 167 / 155 and 146 / 132 / 122 in 0.3.1, where the passes
+# now start to recompute). With `maxdim` well above the bond the first pass is sized from twice
+# the bond of the second factor (6χ columns), recomputes from χ ≈ 116 / 105 / 97 (real) and 92 /
+# 83 / 77 (complex), and gets narrower where that no longer fits. Sites of more states reach the
+# limit at a smaller χ, the P·P square at a larger one. A `product = :sketch` you pass sketches
+# every product. The vector recursions have no such limit: the product they would fall back to,
+# the density-matrix apply, holds environments of χ_x²χ_W² numbers per bond, more than their
+# sketches (χ_x·χ_W·1.5χ_x). A Ref, for tests, as `_DEFAULT_LAYOUT` is for layouts.
 const _SKETCH_DEFAULT_LIMIT = Ref(2.0^32)
 
 # A·B in a true-metric purification loop: `_mpo_product(A, B; alg = product, …)`, except that
-# with `limit` (bytes; the default sketch) a sketched product whose next pass would need more is
-# the zip-up, assembled slice by slice (`_lean_product`, the product of `product = :lean`), at
+# with `limit` (bytes; the default sketch) a sketched product that does not fit in it is the
+# zip-up, assembled slice by slice (`_lean_product`, the product of `product = :lean`), at
 # the loop's cutoff but not below 1e-11 (at 1e-12 and below its eigen step stops resolving the
 # weights, and ITensors' zip-up switches to an SVD, which needs more memory; the default cutoff
 # is below 1e-11 from about 2^24 states, and a note of its own says so), then truncated once at the
-# loop's cutoff and `maxdim`, as the 0.3.0 loop truncated each product. Returns the product and
-# whether it fell back; the flags `info` of a product that fell back are cleared.
+# loop's cutoff and `maxdim`, as the 0.3.0 loop truncated each product. Returns the product,
+# whether it fell back, and whether the limit changed it at all (a zip-up, or a sketch narrower
+# than without the limit); the flags `info` of a product that fell back are cleared.
 function _loop_product(A::MPO, B::MPO; product::Symbol, limit, cutoff::Real, maxdim, seed,
                        info, name::AbstractString)
     (limit === nothing || product !== :sketch) &&
-        return _mpo_product(A, B; alg = product, cutoff, maxdim, seed, info), false
+        return _mpo_product(A, B; alg = product, cutoff, maxdim, seed, info), false, false
     _check_sketch_host(A, B)
-    P = _sketch_product(A, B; cutoff, maxdim, seed, info, limit)
-    P isa _OverLimit || return P, false
+    flags = info === nothing ? Ref{Any}(nothing) : info
+    P = _sketch_product(A, B; cutoff, maxdim, seed, info = flags, limit)
+    P isa _OverLimit || return P, false, flags[].narrowed
     lo = max(cutoff, 1e-11)
-    msg = "$name purification: the default product, the sketch, would need about " *
-          "$(round(P.bytes / 2^30; digits = 1)) GiB for this product, above the default's " *
-          "limit of $(round(limit / 2^30; digits = 1)) GiB, so such products are computed by the " *
+    gib(b) = "$(round(b / 2^30; sigdigits = 3)) GiB"
+    msg = "$name purification: the default product, the sketch, needs at least " *
+          "$(gib(P.bytes)) for this product, above the default's " *
+          "limit of $(gib(limit)), so such products are computed by the " *
           "zip-up (assembled as for product = :lean" *
           (lo > cutoff ? ", at cutoff 1e-11 rather than the loop's " *
                          "$(round(cutoff; sigdigits = 2))" : "") *
           ", then truncated at the loop's cutoff), which needs less memory but truncates " *
           "outside the true metric: the boundary content of the projector is less reliable. " *
-          "product = :sketch sketches every product, with that memory."
+          "product = :sketch sketches every product, without that limit (about $(gib(P.free)) " *
+          "for this one)."
     # once per session for each wording, so that the floored cutoff is announced the first time
     # it applies
     if lo > cutoff
@@ -159,12 +164,12 @@ function _loop_product(A::MPO, B::MPO; product::Symbol, limit, cutoff::Real, max
     info === nothing || (info[] = nothing)
     Z = _lean_product(A, B; cutoff = lo, maxdim)
     ITensorMPS.truncate!(Z; cutoff, maxdim)
-    return Z, true
+    return Z, true, true
 end
 
-# The projectors of default loops in which the limit above made some products zip-ups, keyed
-# by the MPO and held weakly: the density cache records them as `:sketch_limited`, which a
-# default request reuses and a `product = :sketch` one does not (_cached_density).
+# The projectors of default loops in which the limit above made some products zip-ups or
+# narrower sketches, keyed by the MPO and held weakly: the density cache records them as
+# `:sketch_limited`, which a default request reuses and a `product = :sketch` one does not (_cached_density).
 const _SKETCH_LIMITED = WeakKeyDict{MPO,Bool}()
 
 _mark_limited(ρ::MPO, limited::Bool) = (limited && (_SKETCH_LIMITED[ρ] = true); ρ)
@@ -242,7 +247,7 @@ function _warn_not_purified(name::AbstractString, tol, cutoff, maxdim, best::MPO
         "the Fermi level"
     fell && (cause *= "; some products were computed by the zip-up, at a cutoff of at least " *
                       "1e-11, because their sketch would need more than the default's memory " *
-                      "limit (product = :sketch sketches every product, with that memory)")
+                      "limit (product = :sketch sketches every product, without that limit)")
     msg = "$name purification stopped without reaching tol = $tol ($reason): $what; $cause."
     if severe
         @warn msg _id=Symbol(name, :_not_purified_severe)
@@ -346,7 +351,7 @@ const _DENSITY_KEY = WeakKeyDict{MPO,Tuple}()
 #   zip-up or lean one, which the default (`:sketch`) would not have returned: a marker after
 #   an RPA bubble purifies again rather than take the bubble's projector. Where the default
 #   falls back to the zip-up (QN blocks, device arrays), it reuses any, as up to 0.3.0. A
-#   default loop whose memory limit made some products zip-ups is recorded as `:sketch_limited`
+#   default loop whose memory limit changed some products is recorded as `:sketch_limited`
 #   (_SKETCH_LIMITED): the default reuses it, `product = :sketch` does not;
 # - for `:any` (internal: the RPA bubbles, which purify with the zip-up), any, so that a
 #   projector computed first with `get_density(H; product)` serves them.
@@ -539,21 +544,24 @@ environments hold up to 4χ⁴ numbers per bond in the update product, whose sec
 bond 2χ (~0.3 GB per bond at χ = 48 in ComplexF64, 1 GB at χ = 64; it warns above half the
 free memory): χ ≈ 50–64 in 2D. `:exact` holds the full product (bond χ²): small systems only.
 At χ in the hundreds `:sketch` is the true-metric product that fits (`:wide` at 4·`maxdim`
-costs ~16× the zip-up), but it holds a sketch of every left block until its backward pass,
-about 3χ³ numbers per bond in the update product against the 8χ³ of the zip-up's largest
-intermediate (0.3 GB more at χ = 96 on 14 sites; at χ = 500 on 24 sites in ComplexF64, 92 GB
-of sketches and 188 GB with the transients of a step, where that intermediate is 16 GB; it
-warns above half the free memory). The default therefore computes by the zip-up each product
-whose pass would need more than 4 GiB (0.3.1): in the update on two-level sites at a binding
-`maxdim` from χ ≈ 185 / 167 / 155 on 2^20 / 2^30 / 2^40 states (146 / 132 / 122 in complex
-numbers), and from χ ≈ 116 / 105 / 97 (92 / 83 / 77) with `maxdim` well above the bond, where
-the sketch is sized from twice the bond of the second factor. Such a product is assembled as
-for `:lean`, at the loop's cutoff but not below 1e-11 (the default cutoff is lower from about
-2^24 states), and truncated once at the loop's cutoff; the loop keeps its exact sums and its
-residual. The default decides from the bonds, `maxdim` and the sketch size, not from the free
-memory, and says so once per session; `product = :sketch` sketches every product. The zip-up
-runs at such χ (`:lean` where its intermediate does not
-fit in memory), with the stop at the residual minimum, but the boundary content of its
+costs ~16× the zip-up). The sketches of the left blocks take about 3χ³ numbers per bond in the
+update product, against the 8χ³ of the zip-up's largest intermediate: a pass that holds them
+all needs 188 GB at χ = 500 on 24 sites in ComplexF64 with the transients of a step, where that
+intermediate is 16 GB. Since 0.3.2 a pass that would need more than 8 GiB recomputes part of its
+sketches and works in blocks of vectors, which leaves the result as it is to rounding: 42 GB
+there, for up to two thirds more arithmetic (it warns above half the free memory). The default
+keeps every pass within 4 GiB in this way. Where that is not enough and `maxdim` is well above
+the bond, whose first sketch is sized for twice the bond of the second factor, it takes the
+widest sketch that fits (in the update on two-level sites from χ ≈ 190 / 170 / 160 on 2^20 /
+2^30 / 2^40 states, 150 / 135 / 125 in complex numbers), and a product that still does not fit
+is computed by the zip-up: from χ ≈ 310 / 280 / 270 (245 / 220 / 210), or below where the
+narrower sketch turns out not to cover the bond. Such a product is assembled as for `:lean`, at the loop's
+cutoff but not below 1e-11 (the default cutoff is lower from about 2^24 states), and truncated
+once at the loop's cutoff; the loop keeps its exact sums and its residual. The default decides
+from the bonds, `maxdim` and the sketch size, not from the free memory, and announces a zip-up
+once per session; `product = :sketch` sketches every product. The zip-up runs at such χ
+(`:lean` where its intermediate does not fit in memory), with the stop at the residual
+minimum, but the boundary content of its
 projector (edges, domain walls) is not reliable. For a local Chern marker evaluate the
 columns of P (`chern_marker(…; evaluation = :columns)`, or `sequential = true`) rather than
 operator products.
@@ -600,7 +608,7 @@ With a true-metric `product` an iteration is instead `ρ² = _mpo_product(ρ, ρ
 `ρ ← _mpo_product(ρ, M)`, each product truncated once at (`cutoff`, `maxdim`) in the true
 metric (`trunc` is then not used), with scalars of the element type of `ρ`. With
 `sketch_limit` (bytes; `mcweeny_purify` passes `_SKETCH_DEFAULT_LIMIT[]` for the default
-`:sketch`) a sketched product whose next pass would need more is a zip-up (`_loop_product`),
+`:sketch`) a sketched product that does not fit in it is a zip-up (`_loop_product`),
 and the iterate returned is recorded in `_SKETCH_LIMITED`.
 
 **Stop rule (0.3).** For a spectrum in [0, 1] the map x ↦ 3x² − 2x³ takes g = x(1 − x) to
@@ -624,14 +632,14 @@ function _mcweeny_iterate(ρ::MPO; maxiters::Int, maxdim::Int, cutoff::Real, tol
     trunc_kwargs = _trunc_kwargs(trunc, maxdim, cutoff)
     true_metric  = !_zipup_loop(product)
     sk = product === :sketch ? Ref{Any}(nothing) : nothing   # flags of the last product
-    limited = false                                          # a product over sketch_limit
+    fell, limited = false, false       # sketch_limit made a product a zip-up; changed one
     best, best_res, best_err, best_iter, stale = ρ, Inf, Inf, 0, 0
     reason = "maxiters = $maxiters reached"
     for iter in 1:(maxiters + 1)
         if true_metric
-            ρ2, fell = _loop_product(ρ, ρ; product, limit = sketch_limit, cutoff, maxdim,
+            ρ2, z, c = _loop_product(ρ, ρ; product, limit = sketch_limit, cutoff, maxdim,
                                      seed = 2iter, info = sk, name = "McWeeny")
-            limited |= fell
+            fell |= z; limited |= c
             err, res = _idempotency_distances(ρ, ρ2)
         else
             ρ2  = _mpo_sq(ρ; maxdim, cutoff, trunc, product)
@@ -657,9 +665,9 @@ function _mcweeny_iterate(ρ::MPO; maxiters::Int, maxdim::Int, cutoff::Real, tol
             T = eltype(ρ[1])
             ρ_inte = _dsum(T(3) * ρ, T(-2) * ρ2)
             ITensorMPS.truncate!(ρ_inte; cutoff, maxdim = 2maxdim)
-            ρ, fell = _loop_product(ρ, ρ_inte; product, limit = sketch_limit, cutoff, maxdim,
+            ρ, z, c = _loop_product(ρ, ρ_inte; product, limit = sketch_limit, cutoff, maxdim,
                                     seed = 2iter + 1, info = sk, name = "McWeeny")
-            limited |= fell
+            fell |= z; limited |= c
         else
             ρ_inte = +(3.0 * ρ , -2.0 * ρ2; cutoff)
             ρ  = _zipup_apply(ρ, ρ_inte; maxdim, cutoff, product)
@@ -668,8 +676,7 @@ function _mcweeny_iterate(ρ::MPO; maxiters::Int, maxdim::Int, cutoff::Real, tol
         after_step === nothing || after_step()
     end
     _warn_sketch_blind("McWeeny", sk, maxdim)
-    _warn_not_purified("McWeeny", tol, cutoff, maxdim, best, best_err, best_iter, reason;
-                       fell = limited)
+    _warn_not_purified("McWeeny", tol, cutoff, maxdim, best, best_err, best_iter, reason; fell)
     return _mark_limited(best, limited)
 end
 
@@ -766,13 +773,13 @@ function _sp2_iterate(ρ::MPO, Nel::Real; maxiters::Int, maxdim::Int, cutoff::Re
     add_kwargs   = _trunc_kwargs(add_trunc, maxdim, cutoff)
     true_metric  = !_zipup_loop(product)
     sk = product === :sketch ? Ref{Any}(nothing) : nothing   # flags of the last product
-    limited = false                                          # a product over sketch_limit
+    limited = false                                          # sketch_limit changed a product
     best, best_err = ρ, Inf
     for iter in 1:maxiters
         if true_metric
-            ρ2, fell = _loop_product(ρ, ρ; product, limit = sketch_limit, cutoff, maxdim,
+            ρ2, _, c = _loop_product(ρ, ρ; product, limit = sketch_limit, cutoff, maxdim,
                                      seed = iter, info = sk, name = "SP2")
-            limited |= fell
+            limited |= c
             err = first(_idempotency_distances(ρ, ρ2))
         else
             ρ2  = _mpo_sq(ρ; maxdim, cutoff, trunc, product)
