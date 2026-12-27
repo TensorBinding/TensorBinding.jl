@@ -744,9 +744,9 @@ profile, and `rms_error` is that residual. `history` holds one
 `(; iter, rms_error, particle_error, maxlinkdim_H, maxlinkdim_density)` per iteration.
 `max_scf_iter` must be at least 1.
 
-**`Nel`** is the number of electrons, by default half the states of `H0`, `prod(dim, H0.sites) ÷ 2`,
-with every sublattice, layer and spin counted (up to 0.3.1 `H0.N ÷ 2`, half the unit cells: a
-quarter filling on a honeycomb). `density_method = :sp2` fills that many states; `:mcweeny` and
+**`Nel`** is the number of electrons, by default half the states of `H0`, with every sublattice,
+layer and spin counted (up to 0.3.1 `H0.N ÷ 2`, half the unit cells: a quarter filling on a
+honeycomb). `density_method = :sp2` fills that many states; `:mcweeny` and
 `:kpm` fill up to `fermi` and use `Nel` for `particle_error` only. Without `initial_density` the
 loop starts from `Nel` spread evenly over the states.
 
@@ -778,7 +778,7 @@ function scf_meanfield(H0::TBHamiltonian, hartree_builder;
                        initial_fock::Union{Nothing,MPO}=nothing,
                        density_method::Symbol = :sp2,
                        density_mode::Symbol = :direct,
-                       Nel::Int = _half_filling(H0),
+                       Nel::Int = _state_count(H0) ÷ 2,
                        fermi::Real = 0.0,
                        Ncheb::Int = 100,
                        scale::Union{Nothing,Real} = nothing,
@@ -803,7 +803,7 @@ function scf_meanfield(H0::TBHamiltonian, hartree_builder;
     sites = H0.sites
     density_method === :kpm || _warn_scf_zipup(used, cutoff, sites, "scf_meanfield")
     density_mps = initial_density === nothing ?
-        constant_mps(collect(sites), float(Nel) / _site_space_dim(sites)) :
+        constant_mps(collect(sites), Nel / _state_count(H0)) :
         initial_density
     hartree_mpo = initial_hartree === nothing ?
         hartree_builder(density_mps, sites) :
@@ -1504,9 +1504,14 @@ function _copy_with_mpo(H0::TBHamiltonian, mpo::MPO; scale=0.0, center=0.0)
     return TBHamiltonian(H0; mpo=mpo, scale=Float64(scale), center=Float64(center))
 end
 
-# Half the states of one spin channel, sublattices and layers included: the default Nel_up and
-# Nel_dn of the magnetic loops (H0.N ÷ 2, half the unit cells, up to 0.3.1).
-_half_filling_per_spin(H) = prod(dim, H.sites) ÷ (has_aux(H, :spin) ? 4 : 2)
+# The number of states of H, sublattices, layers and spin included. A projected position space
+# (position_spaces/) has H.N of them, on a register with more, and takes no such factor.
+_state_count(H) = _is_binary_position_space(H) || _reorders_sites(H.position_space) ?
+                  prod(dim, H.sites) : H.N
+
+# Half the states of one spin channel: the default Nel_up and Nel_dn of the magnetic loops
+# (H0.N ÷ 2, half the unit cells, up to 0.3.1).
+_half_filling_per_spin(H) = _state_count(H) ÷ (has_aux(H, :spin) ? 4 : 2)
 
 function _split_spin_channels(H0::TBHamiltonian)
     !has_aux(H0, :spin) && return H0, H0
@@ -1838,7 +1843,7 @@ function get_scf(H0::TBHamiltonian, U, channel::Symbol;
                  density_mode::Symbol = :direct,
                  density_method::Symbol = :sp2,
                  method::Union{Nothing,Symbol} = nothing,
-                 Nel::Int = _half_filling(H0),
+                 Nel::Int = _state_count(H0) ÷ 2,
                  fermi::Real = 0.0,
                  Ncheb::Int = 100,
                  scale::Union{Nothing,Real} = nothing,

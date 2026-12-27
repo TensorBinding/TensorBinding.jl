@@ -8,6 +8,8 @@ const TB = TensorBinding
 
 values_(H, ψ) = real(diag(TB._label_matrix(TB.TBHamiltonian(H; mpo = TB.mps_to_diagonal_mpo(ψ, H.sites)))))
 
+random_state(s) = MPS(s, [string(rand(0:1)) for _ in s])
+
 # the loop of scf_meanfield on dense matrices, from the density n: the unmixed density of its last step
 function dense_loop(h, V, n, Nel; iters, mix = 0.4)
     new = n
@@ -34,6 +36,16 @@ end
     end
     ρ, err, n = start(honeycomb; Nel = 8, density_method = :kpm, fermi = 0.0)   # Nel spread over 32 states
     @test ρ ≈ fill(0.25, 32) atol = 1e-12
+end
+
+@testset "a projected position space counts its own sites" begin
+    H = TB.fibonacci_hamiltonian(5; A = 1.0, B = 0.5)     # 13 sites on a register of 32 states
+    @test (H.N, TB._state_count(H)) == (13, 13)
+    seen = MPS[]; hb = TB.cdw_hartree_builder(0.5; background = 0.5)
+    r = TB.scf_meanfield(H, (ρ, s) -> (push!(seen, ρ); hb(ρ, s)); density_method = :kpm, scale = 4.0,
+                         max_scf_iter = 1, verbose = false)
+    @test inner(random_state(H.sites), first(seen)) ≈ 6 / 13 atol = 1e-12
+    @test r.history[1].particle_error ≈ abs(real(tr(r.density_mpo)) - 6) atol = 1e-10
 end
 
 @testset "the charge-density wave of the honeycomb, layout $layout" for layout in (:binary, :auto)

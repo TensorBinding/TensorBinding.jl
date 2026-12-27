@@ -638,7 +638,8 @@ function _marker_cell_area(xfunc, yfunc, l, L)
         "length of xfunc and yfunc (l = $l)"))
     # An l above the row length: cell 2^l ÷ 2 is then not on the first row but half-way to cell
     # 2^l, and A_cell is the area of 2, 4, … cells (0.3.2; the markers were scaled silently).
-    # Positions off a straight row stay below the quarter.
+    # Straight rows stay below the quarter. Zigzag ones (cells 0 and 1 at different heights)
+    # do not, and warn although the area below is right.
     area(a1, step(0, Lc ÷ 2)) > A_cell / 4 && @warn(
         "Chern marker: 2^l = $Lc unit cells (l = $l) look like more than one row of xfunc and " *
         "yfunc: cell $(Lc ÷ 2) is not on the row of cells 0 and 1. The cell area is then that " *

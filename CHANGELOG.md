@@ -58,12 +58,12 @@ bugs without breaking the API.
   `test/bugfix_marker_brick.jl`.
 
 - **`sp2_purify` returns the iterate with the smallest error bound when it runs out of iterations,
-  and warns when that is far from a projector.** After `maxiters` it returned the last iterate, unevaluated and without a
-  warning. It now evaluates that one too (one more product) and returns the iterate with the
-  smallest bound on its distance to the projector onto `Nel` states, from its residual ‖ρ² − ρ‖ and
-  its traces, with the warning of `mcweeny_purify`. Where the loop stops on Tr ρ² > Tr ρ the same
-  choice applies (it was the smallest ‖ρ² − ρ‖/‖ρ‖). A run that reaches `tol` returns the same
-  numbers; one with `product = :zipup` that ends at `maxiters`, circling its truncation floor, moves
+  and warns when that is far from a projector.** After `maxiters` it returned the last iterate,
+  unevaluated and without a warning. It now evaluates that one too (one more product) and returns
+  the iterate with the smallest bound on its distance to the projector onto `Nel` states, from its
+  residual ‖ρ² − ρ‖ and its traces, with the warning of `mcweeny_purify`. Where the loop stops on
+  Tr ρ² > Tr ρ the same choice applies (it was the smallest ‖ρ² − ρ‖/‖ρ‖). A run that reaches `tol`
+  returns the same numbers; one with `product = :zipup` that ends at `maxiters`, circling its truncation floor, moves
   by about that floor. The same holds for `density_method = :sp2`, the default of the SCF loops, and
   for the markers, `chern_marker_gpu` included. On an open shell, a degenerate level that `Nel`
   fills in part (a ring at half filling), SP2 has no projector to converge to: such runs now warn on
@@ -127,18 +127,20 @@ bugs without breaking the API.
   unit cells: with the default SP2 a quarter filling on a honeycomb, a bilayer or a chain with
   spin. It is now half the states of `H0`, the default of `get_density` and `sp2_purify` since
   0.2.0. The default start spreads `Nel` over the states (it was `Nel` per unit cell), so a call on
-  such a lattice that passes `Nel` without `initial_density` also starts elsewhere. `Nel = H.N ÷ 2`
-  gives the old filling. Lattices with one state per cell give the same numbers, and with
-  `:mcweeny` or `:kpm`, which fill up to `fermi`, the default changes `particle_error` only. No
+  such a lattice that passes `Nel` without `initial_density` also starts elsewhere; `Nel = H.N ÷ 2`
+  gives the old filling, from a start with that many electrons (0.25 per site on a honeycomb, where
+  it was 0.5). Lattices with one state per cell give the same numbers, and with `:mcweeny` or
+  `:kpm`, which fill up to `fermi`, the default changes `particle_error` only. An open honeycomb flake is nearly gapless at half filling (zigzag edge
+  states: 3e-4 of the hop on 8 × 8 cells), and SP2 can stop short there, with its warning. No
   golden case moves. Test `test/bugfix_cdw_filling.jl`.
 
 ### Fixed
 
 - **An `l` above the row length scaled the local Chern markers silently.** The cell area was read
   over two or more rows, as with the default `l` on a rectangular `"haldane"`, which does not
-  record its row length: on 4 × 16 sites every marker came out too small by a factor of two. The
-  marker functions now warn, once per session, and compute the result as before; an `l` below the
-  row length was an error already. Test `test/bugfix_marker_rectangular.jl`.
+  record its row length: on 4 × 16 sites every marker came out at half its value with the right
+  `l`. The marker functions now warn, once per session, and compute the result as before; an `l`
+  below the row length was an error already. Test `test/bugfix_marker_rectangular.jl`.
 - **`get_green_krylov` and the RPA bubbles and columns that use it stopped with a
   `StackOverflowError` on Julia 1.14** (tested on 1.14.0-rc1). The residual check took the
   norm of the interleaved operator with `inner(A, A)`, which reads scalars left by two
@@ -169,7 +171,9 @@ bugs without breaking the API.
   `valley_chern_marker` and `chern_marker_gpu` now throw the `ArgumentError` they already threw
   in the anti-mirror layout, `get_C_op_MPO_from_P` throws one for more than `L + 1` sites, and
   `winding_marker`, which stopped inside a product, names the reason. Compute the marker of a
-  decoupled sector from its own Hamiltonian.
+  decoupled sector from its own Hamiltonian. (One such factor placed last, `position = :post`, on a
+  lattice without a sublattice factor took the sublattice's place, and the marker was the sum over
+  its two states. It is refused with the others; `get_C_op_MPO_from_P` still gives that sum.)
   Test `test/bugfix_marker_aux_factors.jl`.
 - **`add_hopping!(H, t; boundary = :periodic)` on a 2D Hamiltonian in the binary order added an
   open shell.** The keyword was dropped on the way to `add_hopping_2D!`, which has no periodic
@@ -185,8 +189,8 @@ bugs without breaking the API.
 - **`add_onsite!` and s-wave `add_superconductivity!` threw an `InexactError` for complex values.**
   A complex number or a function with complex values (a gain or loss, a pairing phase that winds)
   failed inside the construction; only a vector of complex numbers worked in `add_onsite!`. Both now
-  build such a profile, in both layouts. Real profiles are built as before, and a complex Zeeman
-  field is still an error. Test `test/bugfix_complex_profiles.jl`.
+  build such a profile, in both layouts. Real profiles are built as before, and a Zeeman field
+  given as a function with complex values is still an error. Test `test/bugfix_complex_profiles.jl`.
 - **Inputs too small for a formula failed with an unrelated error.** `conjugate_by_qft_exciton` and
   the GPU conductivity on two sites (one bit) stopped inside the Fourier transform of QuanticsTCI;
   they now use the two-point transform, as `conjugate_by_qft` does. `thouless_pump` and
