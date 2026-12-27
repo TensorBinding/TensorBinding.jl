@@ -111,6 +111,15 @@ bugs without breaking the API.
   throughout, as before (`cutoff = 1e-8` is the old default; one below `1e-11` now gets the exact
   sums). `krylov_cutoff`, `rpa_cutoff` and `cutoff_apply` keep their `1e-8`. No golden case moves.
   Test `test/bugfix_bubble_cutoff.jl`.
+- **The magnetic SCF loops fill half the states by default, not half the unit cells.** `Nel_up` and
+  `Nel_dn` of `scf_magnetic_hubbard`, which `get_scf(H, U, :magnetic)` calls, were `H.N ÷ 2`, and
+  `H.N` counts cells: with the default SP2 a honeycomb was filled to a quarter, although the loop
+  subtracts a background of one half. They are now half the states of a spin channel, sublattices
+  and layers included. A ferrimagnet, as on a Lieb or dice lattice, still needs both set. Lattices
+  with one site per cell give the same numbers, and so do calls that pass both. On the others the
+  loop ran only with your own `initial_up` and `initial_dn` (see *Fixed*).
+  `scf_magnetic_hubbard_gpu` purifies at `fermi`: there only the recorded `particle_error` changes.
+  No golden case moves. Test `test/bugfix_staggered_start.jl`.
 
 ### Fixed
 
@@ -183,6 +192,14 @@ bugs without breaking the API.
 - **The scripts in `examples/manuscript_files/scripts/` find each other and the package again.**
   They included each other, and their job files started them, under names they no longer have
   (`APSOS_…` for `manuscript_…`), and twelve looked for the package one folder too low.
+- **The magnetic SCF loops could not start by themselves on a lattice with several sites per cell or
+  several layers.** `staggered_magnetic_initial` stopped with a `DimensionMismatch`, and with it
+  `scf_magnetic_hubbard`, `scf_magnetic_hubbard_gpu` and `get_scf(H, U, :magnetic)` without
+  `initial_up` and `initial_dn`. The start now has the first sublattice up and the others down in
+  every cell, the Néel state of a honeycomb, and in a stack each layer takes the sign for which the
+  interlayer hopping joins opposite spins. Lattices with one site per cell and one layer start as
+  before, in 2D from columns. A Hamiltonian with a Nambu factor is refused with an `ArgumentError`.
+  Test `test/bugfix_staggered_start.jl`.
 
 ## [0.3.1] — 2026-12-24
 

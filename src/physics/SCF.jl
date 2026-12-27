@@ -404,12 +404,33 @@ end
 Build a simple antiferromagnetic initial guess for a Hubbard mean-field loop.
 If `H` is spinful, the spin core is first projected out so the returned
 profiles live on the same spinless position/sublattice sites as each spin block.
+
+The densities are `background ± amplitude·s`, with `+` for spin up. The sign `s` is
+
+- `(−1)^n` over the site label `n` of a chain or of a lattice with one site per cell. In 2D,
+  `n = ix + iy·2^Lx`, so these are columns, not a Néel state.
+- With a sublattice factor (0.3.2): `+1` on the first sublattice and `−1` on the others, the same
+  in every cell: the Néel state of a honeycomb, and the ferrimagnet of a Lieb or dice lattice. The
+  two spins of a ferrimagnet have different numbers of electrons, so there the loop needs
+  `Nel_up = H.N` and `Nel_dn = 2H.N`, or `density_method = :mcweeny`: at the default filling, half
+  of each spin, it does not converge.
+- With a layer factor (0.3.2): the pattern above in each layer, with the sign of the next layer
+  chosen so that the interlayer hopping joins opposite spins. It is reversed from one layer to the
+  next for AA stacking, and the same for Bernal stacking.
+
+For any other order pass your own `initial_up` and `initial_dn` to the loop.
 """
 function staggered_magnetic_initial(H::TBHamiltonian;
                                         amplitude::Real = 0.05,
                                         background::Real = 0.5)
     _in_layout(H) || _require_binary_site_order(H, "staggered_magnetic_initial")
     H_up, _ = _split_spin_channels(H)
+    has_aux(H_up, :nambu) && throw(ArgumentError(
+        "staggered_magnetic_initial: H has a Nambu factor; pass the normal-state Hamiltonian"))
+    if has_aux(H_up, :sublattice) || has_aux(H_up, :layer)
+        one_, s = constant_mps(collect(H_up.sites), background), _staggered_signs(H_up)
+        return _dsum(one_, amplitude * s), _dsum(one_, -amplitude * s)
+    end
     if _in_layout(H)
         # the binary profile n ↦ background ± amplitude·(−1)^n on the binary frame of the
         # spin block, brought over: the same initial state as the binary path
@@ -425,6 +446,35 @@ function staggered_magnetic_initial(H::TBHamiltonian;
                     n -> background - amplitude * (-1)^n;
                     type=Float64)
     return rho_up, rho_dn
+end
+
+# The signs of staggered_magnetic_initial with a sublattice or layer factor, a product state on
+# the sites of H. From one layer to the next the sign turns when the interlayer block V joins
+# sites of equal sign, i.e. when Σ_ij s_i |V_ij|² s_j > 0, and also when that sum vanishes to
+# rounding (no coupling, or one that joins as many equal as opposite signs).
+function _staggered_signs(H::TBHamiltonian)
+    layers = ones(Int, has_aux(H, :layer) ? aux_dim(H, :layer) : 1)
+    for l in 1:length(layers)-1
+        V = aux_block(H, :layer => (l + 1, l))
+        S = mps_to_diagonal_mpo(_sign_pattern(V, layers), V.sites)
+        weight = _norm2_mpo(V.mpo)
+        joined = weight == 0 ? 0.0 : real(inner(apply(S, apply(V.mpo, S)), V.mpo))
+        layers[l+1] = joined < -1e-8 * weight ? layers[l] : -layers[l]
+    end
+    return _sign_pattern(H, layers)
+end
+
+function _sign_pattern(H::TBHamiltonian, layers::Vector{Int})
+    fs, reg = _in_layout(H) ? _binary_frame(H)[1:2] : (H.sites, getfield(H, :aux))
+    lowest  = last(position_sites(H))
+    vecs = map(fs) do s
+        f = _own_factor_of(reg, s)
+        f === :sublattice ? [1.0; fill(-1.0, dim(s) - 1)] :
+        f === :layer      ? Float64.(layers) :
+        s == lowest && !has_aux(H, :sublattice) ? [1.0, -1.0] : ones(dim(s))
+    end
+    S = _product_mps(fs, vecs)
+    return _in_layout(H) ? _from_binary_frame(S, H) : S
 end
 
 
@@ -840,6 +890,11 @@ H_up = H0_up + U * diag(n_down - background)
 H_dn = H0_dn + U * diag(n_up   - background)
 ```
 
+`Nel_up` and `Nel_dn` are the numbers of electrons of each spin that `density_method = :sp2`, the
+default, fills. They default to half the states of the channel, sublattices and layers included
+(up to 0.3.1 `H0.N ÷ 2`, half the unit cells: a quarter filling on a honeycomb). A ferrimagnet, as
+on a Lieb or dice lattice, needs them set (see `staggered_magnetic_initial`).
+
 Returns `(; converged, iterations, rms_error, rho_up, rho_dn, density_up_mpo,
 density_dn_mpo, H_up, H_dn, history)`: the mixed spin-resolved density profiles (MPS),
 the last density matrices of each spin (`nothing` when no iteration ran), the last
@@ -865,8 +920,8 @@ function scf_magnetic_hubbard(H0::TBHamiltonian, U::Union{Number, MPO};
                               initial_dn::Union{Nothing,MPS}=nothing,
                               background::Real = 0.5,
                               density_method::Symbol = :sp2,
-                              Nel_up::Int = H0.N ÷ 2,
-                              Nel_dn::Int = H0.N ÷ 2,
+                              Nel_up::Int = _half_filling_per_spin(H0),
+                              Nel_dn::Int = _half_filling_per_spin(H0),
                               fermi::Real = 0.0,
                               Ncheb::Int = 100,
                               scale::Union{Nothing,Real} = H0.scale == 0.0 ? nothing : H0.scale,
@@ -1442,6 +1497,10 @@ end
 function _copy_with_mpo(H0::TBHamiltonian, mpo::MPO; scale=0.0, center=0.0)
     return TBHamiltonian(H0; mpo=mpo, scale=Float64(scale), center=Float64(center))
 end
+
+# Half the states of one spin channel, sublattices and layers included: the default Nel_up and
+# Nel_dn of the magnetic loops (H0.N ÷ 2, half the unit cells, up to 0.3.1).
+_half_filling_per_spin(H) = prod(dim, H.sites) ÷ (has_aux(H, :spin) ? 4 : 2)
 
 function _split_spin_channels(H0::TBHamiltonian)
     !has_aux(H0, :spin) && return H0, H0
