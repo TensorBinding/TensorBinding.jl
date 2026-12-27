@@ -133,6 +133,12 @@ bugs without breaking the API.
   `:kpm`, which fill up to `fermi`, the default changes `particle_error` only. An open honeycomb flake is nearly gapless at half filling (zigzag edge
   states: 3e-4 of the hop on 8 × 8 cells), and SP2 can stop short there, with its warning. No
   golden case moves. Test `test/bugfix_cdw_filling.jl`.
+- **A complex p-wave pairing in the binary order is antisymmetric.** `pairingNNN`, and with it
+  `add_superconductivity!(H, Δ; type = :pwave)` on a chain, put Δ on the bonds n → n + 1 and −Δ*
+  on n + 1 → n, where fermions need −Δ: the BdG spectrum depended on the phase of a uniform Δ, a
+  gauge choice. The 2D pairings of the anti-mirror layout and the p-wave SCF loop were right. A real
+  Δ gives the same numbers. The golden case `supercond/bdg_hamiltonian` (Δ = 0.3 + 0.1i) is
+  regenerated in both layouts. Test `test/bugfix_complex_profiles.jl`.
 
 ### Fixed
 

@@ -603,7 +603,7 @@ function add_superconductivity!(H::TBHamiltonian, Δ;
     _invalidate_cache!(H)
     # KPM scale of the BdG Hamiltonian (center 0): the normal blocks H and −H* lie within
     # ±(|center| + scale) of H, the pairing adds at most its norm ‖Δ̂‖ (|Δ| on site,
-    # 2|Δ| for the p-wave Δ K_f − Δ* K_b), padded by 10 %. Only when that bound is
+    # 2|Δ| for the p-wave Δ (K_f − K_b)), padded by 10 %. Only when that bound is
     # known: a scale set on H (not the DMRG sentinel 0) and a number Δ; otherwise the
     # scale stays 0 and is estimated by DMRG on first use. (Up to v0.1.1 an update
     # scale + 1.1|Δ| stood before _invalidate_cache!, which reset it to 0.)

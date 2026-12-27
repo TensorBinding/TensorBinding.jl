@@ -40,4 +40,19 @@ dense(H) = layout_matrix(H)                      # in the (ix, iy) and factor or
     @test_throws InexactError add_zeeman!(square(), i -> 0.1im * i)
 end
 
+# the second half of pairingNNN had the conjugate of Δ
+@testset "a complex p-wave pairing is antisymmetric, layout $layout" for layout in (:binary, :auto)
+    bdg(Δ) = Hermitian(dense(add_superconductivity!(get_Hamiltonian("chain_1d", 1.0; L = 4, layout), Δ;
+                                                    type = :pwave)))
+    Δ = 0.4cis(0.7)
+    A, A0 = bdg(Δ), bdg(0.4)
+    @test eigvals(A) ≈ eigvals(A0) atol = 1e-10              # the phase of a uniform Δ is a gauge
+    bonds = findall(x -> abs(x) > 1e-10, A0 - bdg(1e-14))
+    @test length(bonds) == 60                                 # 15 bonds, two orders, two blocks
+    s = TB.siteinds("Qubit", 3)
+    D = TB._mpo_dense_matrix(TB.pairingNNN(3, s, TB.get_diagonal_mpo(3, s, cis.(1:8)), 1))   # one phase a bond
+    @test D ≈ -transpose(D) atol = 1e-10
+    @test [D[n, n+1] for n in 1:7] ≈ cis.(1:7) atol = 1e-10
+end
+
 end # module

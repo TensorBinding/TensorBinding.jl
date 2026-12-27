@@ -31,11 +31,13 @@ Antisymmetric analogue of `kineticNNN` for superconducting pairing.
 
 Returns
 
-    H_pair = hopping · Kf^nn  −  Kb^nn · dag(hopping)
+    H_pair = hopping · Kf^nn  −  Kb^nn · hopping
 
-where `Kf` / `Kb` are the unit shifts with `⟨n|Kf|n+1⟩ = 1` and `⟨n+1|Kb|n⟩ = 1`.
+where `Kf` / `Kb` are the unit shifts with `⟨n|Kf|n+1⟩ = 1` and `⟨n+1|Kb|n⟩ = 1`, and `hopping`
+is diagonal (the pairing of each bond).
 The sign flip relative to `kineticNNN` (`+` → `−`) produces an antisymmetric
-matrix `Δ(i,j) = −Δ(j,i)`, satisfying the Fermi constraint `c_i†c_j† = −c_j†c_i†`.
+matrix `Δ(i,j) = −Δ(j,i)`, satisfying the Fermi constraint `c_i†c_j† = −c_j†c_i†`, also for a
+complex `hopping` (up to 0.3.1 the second term had its conjugate, `Δ(i,j) = −Δ(j,i)*`).
 
 For uniform pairing `hopping = Δ·I`:
 
@@ -70,7 +72,7 @@ function pairingNNN(L, sites, hopping::MPO, nn::Integer; apply_kwargs = NamedTup
     Am = compose_power(k2, nn; side=:left,  apply_kwargs)
     # the two halves summed exactly and truncated once at the rule (MPOTools §7), as kineticNNN
     return _sum_terms(apply(hopping, An; apply_kwargs...),
-                      -1.0 * apply(Am, dag(hopping); apply_kwargs...);
+                      -1.0 * apply(Am, hopping; apply_kwargs...);
                       cutoff = _sum_cutoff(2.0^L))
 end
 
