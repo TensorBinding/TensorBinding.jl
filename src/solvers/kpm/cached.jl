@@ -281,10 +281,13 @@ whose factors multiply the operator one at a time, left to right
 (`((Tn[n] * a) * b) * …`). A caller's `2 * T * g * k` is the tuple `(2, g, k)`:
 scalar products of an MPO/MPS scale one tensor in place, so the grouping of the
 factors, not only their product, fixes the floating-point result.
+
+`exact = true` forms each sum as a direct sum before it is truncated (`_sum_terms`).
 """
-function _chebyshev_sum(Tn, coeffs; maxdim::Int, cutoff::Real)
+function _chebyshev_sum(Tn, coeffs; maxdim::Int, cutoff::Real, exact::Bool = false)
     A = _chebyshev_term(Tn[1], coeffs[1])
     for n in 2:length(coeffs)
+        exact && (A = _sum_terms(A, _chebyshev_term(Tn[n], coeffs[n]); cutoff, maxdim); continue)
         A = +(A, _chebyshev_term(Tn[n], coeffs[n]); maxdim=maxdim)
         A = ITensorMPS.truncate!(A; cutoff=cutoff)
     end
@@ -323,7 +326,7 @@ end
 
 function get_Green_retarded_from_Tn(Tn_list, N, ω; η=1e-2, maxdim=40, cutoff=1e-8,
                                      kernel=:jackson, lambda=4.0,
-                                     zl=nothing, wl=nothing)
+                                     zl=nothing, wl=nothing, exact_sums::Bool=false)
     if kernel == :hodc
         zl === nothing && error("kernel=:hodc requires zl and wl from compute_hodc_params()")
         return get_Green_retarded_from_Tn_hodc(Tn_list, N, ω, zl, wl;
@@ -339,7 +342,7 @@ function get_Green_retarded_from_Tn(Tn_list, N, ω; η=1e-2, maxdim=40, cutoff=1
     end
 
     G = _chebyshev_sum(Tn_list, [(G_n(n, ω, η), kweights[n]) for n in 1:N];
-                       maxdim=maxdim, cutoff=cutoff)
+                       maxdim=maxdim, cutoff=cutoff, exact=exact_sums)
     G /= N
     return G
 end

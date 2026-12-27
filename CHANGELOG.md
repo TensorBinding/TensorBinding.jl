@@ -97,6 +97,20 @@ bugs without breaking the API.
     `nh_spectral_function` and `nh_kpm_partials` when they estimate the scale. At `1e-8` a probe at
     the middle of a chain was off by 46% from 2^26 sites (z = 1 + 0.5i; by 25% from 2^24 at z = 4).
   No golden case moves. Test `test/bugfix_fixed_cutoffs.jl`.
+- **`get_bubble_mpo`, and with it the RPA functions, truncates by the size of the system.** Its
+  default `cutoff` was `1e-8` for operators that live on the `D²` states of two particles, where one
+  element of a chain weighs about `1/D²` of the squared norm. On a gapped chain the elements of the
+  bubble across the middle bond were 26% off at 2^12 sites and missing from 2^14. With `cutoff =
+  nothing`, the new default of `get_bubble_mpo`, `get_rpa_susceptibility` and
+  `get_rpa_susceptibility_wynn`, the Green function, the numerator and their product use `min(1e-8,
+  1e-4/D²)` and the density matrices `min(1e-8, 1e-4/D)`, and below a cutoff of `1e-11` the sums are
+  formed exactly before they are truncated. That bond is now right to better than 1e-4 at 2^14 sites
+  and 1e-5 from 2^20 to 2^30. Up to 2^6 states nothing changes, above that the results move by the
+  truncation error. The bonds fill `maxdim` sooner: 20 Chebyshev terms at `maxdim = 60` took 1.3
+  times as long at 2^8 sites, 2.3 times at 2^14 and 3.6 times at 2^20. A `cutoff` you pass is used
+  throughout, as before (`cutoff = 1e-8` is the old default; one below `1e-11` now gets the exact
+  sums). `krylov_cutoff`, `rpa_cutoff` and `cutoff_apply` keep their `1e-8`. No golden case moves.
+  Test `test/bugfix_bubble_cutoff.jl`.
 
 ### Fixed
 
