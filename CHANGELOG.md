@@ -26,8 +26,8 @@ bugs without breaking the API.
 - **Large purifications stay sketched up to about 1.7× the bond.** A sketched product held the
   sketches of all its left blocks, which at χ = 500 on 24 sites in ComplexF64 takes 188 GB with
   the largest step. Where a pass would need more than its memory budget it now recomputes part of
-  the sketches and works in blocks of test vectors: 42 GB there, for up to two thirds more
-  arithmetic and the same result to rounding.
+  the sketches and works in blocks of test vectors: 42 GB there by the same count (49 GB measured),
+  for up to two thirds more arithmetic and the same result to rounding.
   - **The default of the purifications** (also in the SCF loops, the densities, `sign_mpo` and
     the markers) keeps its limit of 4 GiB per pass, but a product goes to the zip-up only when
     even such a pass does not fit: in the McWeeny update from χ ≈ 310 / 280 / 270 on 2^20 /
