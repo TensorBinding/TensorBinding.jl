@@ -744,6 +744,12 @@ profile, and `rms_error` is that residual. `history` holds one
 `(; iter, rms_error, particle_error, maxlinkdim_H, maxlinkdim_density)` per iteration.
 `max_scf_iter` must be at least 1.
 
+**`Nel`** is the number of electrons, by default half the states of `H0`, `prod(dim, H0.sites) ÷ 2`,
+with every sublattice, layer and spin counted (up to 0.3.1 `H0.N ÷ 2`, half the unit cells: a
+quarter filling on a honeycomb). `density_method = :sp2` fills that many states; `:mcweeny` and
+`:kpm` fill up to `fermi` and use `Nel` for `particle_error` only. Without `initial_density` the
+loop starts from `Nel` spread evenly over the states.
+
 **`cutoff` and `product` (0.3).** `product` is the MPO × MPO product of the purification
 (`nothing`, the default, is the purifications' default `:sketch`, `:zipup` up to 0.3.0;
 `:sketch`, `:densitymatrix`, `:exact`, `:wide`, `:zipup` or `:lean`; see
@@ -772,7 +778,7 @@ function scf_meanfield(H0::TBHamiltonian, hartree_builder;
                        initial_fock::Union{Nothing,MPO}=nothing,
                        density_method::Symbol = :sp2,
                        density_mode::Symbol = :direct,
-                       Nel::Int = H0.N ÷ 2,
+                       Nel::Int = _half_filling(H0),
                        fermi::Real = 0.0,
                        Ncheb::Int = 100,
                        scale::Union{Nothing,Real} = nothing,
@@ -797,7 +803,7 @@ function scf_meanfield(H0::TBHamiltonian, hartree_builder;
     sites = H0.sites
     density_method === :kpm || _warn_scf_zipup(used, cutoff, sites, "scf_meanfield")
     density_mps = initial_density === nothing ?
-        constant_mps(collect(sites), float(Nel) / float(H0.N)) :
+        constant_mps(collect(sites), float(Nel) / _site_space_dim(sites)) :
         initial_density
     hartree_mpo = initial_hartree === nothing ?
         hartree_builder(density_mps, sites) :
@@ -1801,7 +1807,8 @@ list the fields, which differ by channel.
   interaction kind and pair distance (`:cdw`).
 - `background=0.5` (`:cdw`, `:magnetic`); `fermi=0.0` (`:cdw`, `:magnetic`).
 - `initial_density=nothing`, `initial_hartree=nothing`, `density_mode=:direct`,
-  `Nel=H0.N ÷ 2`, `spectral_bounds=nothing`, `stop_on_increase=false` (`:cdw`).
+  `Nel` (half the states of `H0`), `spectral_bounds=nothing`, `stop_on_increase=false`
+  (`:cdw`).
 - `density_method=:sp2`, or `method` (default `nothing`), which takes precedence.
 - `product=nothing`, `cutoff=nothing` (0.3): the purification's MPO × MPO product and the
   solver's cutoff (`nothing`: `1e-8`, and the size-aware purification cutoff with a
@@ -1831,7 +1838,7 @@ function get_scf(H0::TBHamiltonian, U, channel::Symbol;
                  density_mode::Symbol = :direct,
                  density_method::Symbol = :sp2,
                  method::Union{Nothing,Symbol} = nothing,
-                 Nel::Int = H0.N ÷ 2,
+                 Nel::Int = _half_filling(H0),
                  fermi::Real = 0.0,
                  Ncheb::Int = 100,
                  scale::Union{Nothing,Real} = nothing,

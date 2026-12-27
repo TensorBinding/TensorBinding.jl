@@ -120,6 +120,14 @@ bugs without breaking the API.
   loop ran only with your own `initial_up` and `initial_dn` (see *Fixed*).
   `scf_magnetic_hubbard_gpu` purifies at `fermi`: there only the recorded `particle_error` changes.
   No golden case moves. Test `test/bugfix_staggered_start.jl`.
+- **So do `scf_meanfield` and `get_scf(H, U, :cdw)`.** Their `Nel` was `H0.N ÷ 2` as well, half the
+  unit cells: with the default SP2 a quarter filling on a honeycomb, a bilayer or a chain with
+  spin. It is now half the states of `H0`, the default of `get_density` and `sp2_purify` since
+  0.2.0. The default start spreads `Nel` over the states (it was `Nel` per unit cell), so a call on
+  such a lattice that passes `Nel` without `initial_density` also starts elsewhere. `Nel = H.N ÷ 2`
+  gives the old filling. Lattices with one state per cell give the same numbers, and with
+  `:mcweeny` or `:kpm`, which fill up to `fermi`, the default changes `particle_error` only. No
+  golden case moves. Test `test/bugfix_cdw_filling.jl`.
 
 ### Fixed
 

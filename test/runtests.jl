@@ -255,6 +255,7 @@ include("bugfix_sp2_maxiters.jl")             # SP2 short of its tolerance, open
 include("bugfix_fixed_cutoffs.jl")            # the Fock builder, the Haydock bubble, the NH block (0.3.2)
 include("bugfix_bubble_cutoff.jl")            # get_bubble_mpo keeps the bond across the middle (0.3.2)
 include("bugfix_staggered_start.jl")          # the staggered start with sublattice and layer factors (0.3.2)
+include("bugfix_cdw_filling.jl")              # the default filling of scf_meanfield counts states (0.3.2)
 include("bugfix_purification_band_edge.jl")   # McWeeny at a Fermi level near a band edge (0.3.2)
 
 # The lattice builders as exact carry automata (src/lattice/automata.jl).
