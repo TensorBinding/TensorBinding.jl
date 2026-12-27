@@ -57,8 +57,8 @@ bugs without breaking the API.
   `"chernhex"` on a square grid, give the same numbers. No golden case moves. Test
   `test/bugfix_marker_brick.jl`.
 
-- **`sp2_purify` returns its best iterate when it runs out of iterations, and warns when that is far
-  from a projector.** After `maxiters` it returned the last iterate, unevaluated and without a
+- **`sp2_purify` returns the iterate with the smallest error bound when it runs out of iterations,
+  and warns when that is far from a projector.** After `maxiters` it returned the last iterate, unevaluated and without a
   warning. It now evaluates that one too (one more product) and returns the iterate with the
   smallest bound on its distance to the projector onto `Nel` states, from its residual ‖ρ² − ρ‖ and
   its traces, with the warning of `mcweeny_purify`. Where the loop stops on Tr ρ² > Tr ρ the same
@@ -73,6 +73,9 @@ bugs without breaking the API.
   `cdw_stored_interaction`, `magnetic_initial_and_Nel`, `pwave_eta_initial_dn` and
   `scf/scf_swave_superconducting/pairing_only_sp2` (at 15 iterations), and the four RPA cases
   `*_fwd_sp2_maxdim_maxiters` (at 3). Test `test/bugfix_sp2_maxiters.jl`.
+  Far from convergence the bound is loose, and the iterate can be further from the projector than
+  the last one (on a 32-site chain with 30 electrons, stopped at 12 iterations, 1.8 times): the
+  warning gives Tr ρ − `Nel`, and more iterations are the cure.
 - The warning of a purification that ends at `maxiters` says to raise `maxiters`.
 - **Three fixed `1e-8` cutoffs that lost single elements on large systems now follow the size.** The
   weight of one bond or one end site in an operator on `D` states is about `1/D` of its squared
@@ -152,7 +155,8 @@ bugs without breaking the API.
   `center` ± `scale` (an SCF loop at a fixed `scale` needs one that holds its mean field too).
   This applies to `mcweeny_purify`, `get_density`, `get_dos_drho`, `get_ldos_drho`, the SCF
   loops, the RPA bubbles, the markers and the GPU twins. Calls with |ϵF| ≤ 0.7·`scale` give the
-  same numbers, and no golden case moves. Test `test/bugfix_purification_band_edge.jl`.
+  same numbers, those above it that were right agree to the truncation, and no golden case moves.
+  Test `test/bugfix_purification_band_edge.jl`.
 - **`chern_marker_gpu(H; method = :sp2, fermi)` could fail.** It started SP2 from the matrix
   shifted to `fermi`, whose spectrum leaves the interval [0, 1] that SP2 needs, and stopped with
   "the spectrum left [0, 1]" (at `fermi` = ±0.8·`scale`, for one). SP2 fixes the filling through

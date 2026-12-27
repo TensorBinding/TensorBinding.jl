@@ -230,7 +230,8 @@ const _MCWEENY_PATIENCE = 3
 # needs far more memory at such bonds.
 function _warn_not_purified(name::AbstractString, tol, cutoff, maxdim, best::MPO, best_err,
                             best_iter, reason; fell::Bool = false,
-                            which::AbstractString = "the iterate with the smallest ‖ρ²−ρ‖")
+                            which::AbstractString = "the iterate with the smallest ‖ρ²−ρ‖",
+                            offset::Union{Nothing,Real} = nothing)     # Tr ρ − Nel, of SP2
     best_err < tol && return nothing
     severe  = !isfinite(best_err) || best_err > 1e-2
     limited = maxlinkdim(best) >= maxdim
@@ -238,7 +239,8 @@ function _warn_not_purified(name::AbstractString, tol, cutoff, maxdim, best::MPO
     what = best_iter == 0 ?
         "no iterate had a finite residual, and the input is returned" :
         "$which is returned (iteration $best_iter, " *
-        "‖ρ²−ρ‖/‖ρ‖ = $best_err)"
+        "‖ρ²−ρ‖/‖ρ‖ = $best_err" *
+        (offset === nothing ? ")" : ", Tr ρ − Nel = $(round(offset; sigdigits = 2)))")
     cause = limited ?
         "its bond is at maxdim = $maxdim, which limits the projector (raise maxdim)" :
         startswith(reason, "maxiters") ?
@@ -482,8 +484,9 @@ bond is at `maxdim`, or the residual is above 30√`cutoff` (once per session), 
 - `verbose`  : print the residual every 15 iterations
 - `product`  : the MPO × MPO product (0.3). `nothing` (default, 0.3.1) is the purifications'
                default, `:sketch` (`:zipup` on QN blocks and on arrays on a device, which
-               the sketch does not take; `:zipup` up to 0.3.0), whose products that would
-               need more than 4 GiB are zip-ups inside the same loop (see **Products**).
+               the sketch does not take; `:zipup` up to 0.3.0), kept within 4 GiB per
+               pass: a product that would need more recomputes part of its sketch, then
+               narrows it, and is a zip-up if even that does not fit (see **Products**).
                `:sketch`, `:densitymatrix`, `:exact` or `:wide` truncate in the
                true metric (core/MPOTools.jl §8): exact sums, the residual from the exact
                difference and the size-aware cutoff above. `:zipup` is the 0.2 loop (see
@@ -798,7 +801,7 @@ function _sp2_iterate(ρ::MPO, Nel::Real; maxiters::Int, maxdim::Int, cutoff::Re
     true_metric  = !_zipup_loop(product)
     sk = product === :sketch ? Ref{Any}(nothing) : nothing   # flags of the last product
     fell, limited = false, false       # sketch_limit made a product a zip-up; changed one
-    best, best_bound, best_err, best_iter = ρ, Inf, Inf, 0
+    best, best_bound, best_err, best_iter, best_offset = ρ, Inf, Inf, 0, nothing
     low_err = Inf                                            # the smallest ‖ρ²−ρ‖/‖ρ‖ so far
     reason = "maxiters = $maxiters reached"
     for iter in 1:(maxiters + 1)
@@ -817,6 +820,7 @@ function _sp2_iterate(ρ::MPO, Nel::Real; maxiters::Int, maxdim::Int, cutoff::Re
         if err < tol || bound < best_bound
             # relative to ‖ρ‖, or absolute where ‖ρ‖ < 1 (no occupied state: err stays near 1)
             best, best_bound, best_err, best_iter = ρ, bound, min(err, res), iter
+            best_offset = tr_ρ - Nel
         end
         (err < tol || iter > maxiters) && break
         err < low_err && (low_err = err)
@@ -852,6 +856,7 @@ function _sp2_iterate(ρ::MPO, Nel::Real; maxiters::Int, maxdim::Int, cutoff::Re
     # an idempotent result can still be another matrix than the projector: one warning, not two
     (best_err <= 1e-2 && _warn_sp2_result(best, best_err, Nel, cutoff)) ||
         _warn_not_purified("SP2", tol, cutoff, maxdim, best, best_err, best_iter, reason; fell,
+                           offset = best_offset,
                            which = "the iterate with the smallest bound on its distance to the " *
                                    "projector onto Nel states")
     return _mark_limited(best, limited)
@@ -1068,8 +1073,8 @@ and the default (`product = nothing`) takes one purified with a true-metric prod
 leave (0.3.1; up to 0.3.0 the default, `:zipup` and `:lean` took any, and the default still
 does where it falls back to `:zipup`, on QN blocks and on arrays on a device). The RPA
 bubbles take any. The `:kpm` density is reused at its key whatever the product. A
-default projector whose loop computed some products by the zip-up (the memory limit of the
-default sketch, see `mcweeny_purify`) serves the default, not `product = :sketch`. Any other
+default projector whose loop computed some products by the zip-up or with a narrowed sketch (the
+memory limit of the default, see `mcweeny_purify`) serves the default, not `product = :sketch`. Any other
 is recomputed (and replaced). Set
 `H._density_cache = nothing` to force a fresh computation. An unknown `method` is an
 error even when a density matrix is cached (up to v0.1.1 the cache answered every

@@ -72,6 +72,9 @@ end
     @test length(seen) == 3
     @test length(texts) == 1 && occursin("maxiters = 3 reached", only(texts)) &&
           occursin("raise maxiters", only(texts))
+    offset = match(r"Tr ρ − Nel = (\S+)\)", only(texts))      # the electrons it is off by
+    @test offset !== nothing
+    @test parse(Float64, offset[1]) ≈ tr(dense(ρ)) - 32 atol = 1e-3 rtol = 0.06
     ρ, texts, _ = run_sp2(H, 32)
     @test isempty(texts)
     @test abs(tr(dense(ρ)) - 32) < 1e-2
