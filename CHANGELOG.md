@@ -61,21 +61,22 @@ bugs without breaking the API.
   and warns when that is far from a projector.** After `maxiters` it returned the last iterate,
   unevaluated and without a warning. It now evaluates that one too (one more product) and returns
   the iterate with the smallest bound on its distance to the projector onto `Nel` states, from its
-  residual ‖ρ² − ρ‖ and its traces, with the warning of `mcweeny_purify`. Where the loop stops on
-  Tr ρ² > Tr ρ the same choice applies (it was the smallest ‖ρ² − ρ‖/‖ρ‖). A run that reaches `tol`
-  returns the same numbers; one with `product = :zipup` that ends at `maxiters`, circling its truncation floor, moves
-  by about that floor. The same holds for `density_method = :sp2`, the default of the SCF loops, and
-  for the markers, `chern_marker_gpu` included. On an open shell, a degenerate level that `Nel`
-  fills in part (a ring at half filling), SP2 has no projector to converge to: such runs now warn on
-  small systems, where one level counts. The golden cases that stop SP2 early are regenerated in
-  both layouts: `scf/get_scf/` `cdw_converges_first_iteration`, `cdw_dense_qtci_purification`,
-  `cdw_distance_scalar`, `cdw_distance_terms`, `cdw_initial_density_and_hartree`, `cdw_local_sp2`,
-  `cdw_stored_interaction`, `magnetic_initial_and_Nel`, `pwave_eta_initial_dn` and
+  residual ‖ρ² − ρ‖ and its traces, with the warning of `mcweeny_purify`. Where the loop stops on Tr
+  ρ² > Tr ρ the same choice applies (it was the smallest ‖ρ² − ρ‖/‖ρ‖). A run that reaches `tol`
+  returns the same numbers; one with `product = :zipup` that ends at `maxiters`, circling its
+  truncation floor, moves by about that floor. The same holds for `density_method = :sp2`, the
+  default of the SCF loops, and for the markers, `chern_marker_gpu` included. On an open shell, a
+  degenerate level that `Nel` fills in part (a ring at half filling), SP2 has no projector to
+  converge to: such runs now warn on small systems, where one level counts. The golden cases that
+  stop SP2 early are regenerated in both layouts: `scf/get_scf/` `cdw_converges_first_iteration`,
+  `cdw_dense_qtci_purification`, `cdw_distance_scalar`, `cdw_distance_terms`,
+  `cdw_initial_density_and_hartree`, `cdw_local_sp2`, `cdw_stored_interaction`,
+  `magnetic_initial_and_Nel`, `pwave_eta_initial_dn` and
   `scf/scf_swave_superconducting/pairing_only_sp2` (at 15 iterations), and the four RPA cases
-  `*_fwd_sp2_maxdim_maxiters` (at 3). Test `test/bugfix_sp2_maxiters.jl`.
-  Far from convergence the bound is loose, and the iterate can be further from the projector than
-  the last one (on a 32-site chain with 30 electrons, stopped at 12 iterations, 1.8 times): the
-  warning gives Tr ρ − `Nel`, and more iterations are the cure.
+  `*_fwd_sp2_maxdim_maxiters` (at 3). Test `test/bugfix_sp2_maxiters.jl`. Far from convergence the
+  bound is loose, and the iterate can be further from the projector than the last one (on a 32-site
+  chain with 30 electrons, stopped at 12 iterations, 1.8 times): the warning gives Tr ρ − `Nel`, and
+  more iterations are the cure.
 - The warning of a purification that ends at `maxiters` says to raise `maxiters`.
 - **Three fixed `1e-8` cutoffs that lost single elements on large systems now follow the size.** The
   weight of one bond or one end site in an operator on `D` states is about `1/D` of its squared
@@ -124,15 +125,15 @@ bugs without breaking the API.
   `scf_magnetic_hubbard_gpu` purifies at `fermi`: there only the recorded `particle_error` changes.
   No golden case moves. Test `test/bugfix_staggered_start.jl`.
 - **So do `scf_meanfield` and `get_scf(H, U, :cdw)`.** Their `Nel` was `H0.N ÷ 2` as well, half the
-  unit cells: with the default SP2 a quarter filling on a honeycomb, a bilayer or a chain with
-  spin. It is now half the states of `H0`, the default of `get_density` and `sp2_purify` since
-  0.2.0. The default start spreads `Nel` over the states (it was `Nel` per unit cell), so a call on
-  such a lattice that passes `Nel` without `initial_density` also starts elsewhere; `Nel = H.N ÷ 2`
-  gives the old filling, from a start with that many electrons (0.25 per site on a honeycomb, where
-  it was 0.5). Lattices with one state per cell give the same numbers, and with `:mcweeny` or
-  `:kpm`, which fill up to `fermi`, the default changes `particle_error` only. An open honeycomb flake is nearly gapless at half filling (zigzag edge
-  states: 3e-4 of the hop on 8 × 8 cells), and SP2 can stop short there, with its warning. No
-  golden case moves. Test `test/bugfix_cdw_filling.jl`.
+  unit cells: with the default SP2 a quarter filling on a honeycomb, a bilayer or a chain with spin.
+  It is now half the states of `H0`, the default of `get_density` and `sp2_purify` since 0.2.0. The
+  default start spreads `Nel` over the states (it was `Nel` per unit cell), so a call on such a
+  lattice that passes `Nel` without `initial_density` also starts elsewhere; `Nel = H.N ÷ 2` gives
+  the old filling, from a start with that many electrons (0.25 per site on a honeycomb, where it was
+  0.5). Lattices with one state per cell give the same numbers, and with `:mcweeny` or `:kpm`, which
+  fill up to `fermi`, the default changes `particle_error` only. An open honeycomb flake is nearly
+  gapless at half filling (zigzag edge states: 3e-4 of the hop on 8 × 8 cells), and SP2 can stop
+  short there, with its warning. No golden case moves. Test `test/bugfix_cdw_filling.jl`.
 - **A complex p-wave pairing in the binary order is antisymmetric.** `pairingNNN`, and with it
   `add_superconductivity!(H, Δ; type = :pwave)` on a chain, put Δ on the bonds n → n + 1 and −Δ*
   on n + 1 → n, where fermions need −Δ: the BdG spectrum depended on the phase of a uniform Δ, a
