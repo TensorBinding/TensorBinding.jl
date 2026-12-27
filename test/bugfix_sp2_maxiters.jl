@@ -122,7 +122,8 @@ end
     s = siteinds("Qubit", 3)
     warned(A, Nel; err = 1e-6) = (l = Test.TestLogger(respect_maxlog = false);
                       w = with_logger(() -> TB._warn_sp2_result(matrix_mpo(A), err, Nel, 1e-8), l);
-                      (w, length(l.logs)))
+                      # not the deprecation warnings of the dependencies (Julia 1.14)
+                      (w, count(r -> startswith(r.message, "SP2 purification"), l.logs)))
     # an operator as an MPO, from its matrix elements
     function matrix_mpo(A)
         T = ITensor(reshape(A, 2, 2, 2, 2, 2, 2), reverse(prime.(s))..., reverse(s)...)
