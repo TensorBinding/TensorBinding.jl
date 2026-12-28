@@ -66,10 +66,10 @@ function chern_marker_gpu(H::TBHamiltonian, xfunc=nothing, yfunc=nothing;
 
     Λ_val = Float64(something(Lambda, 10))
     Ncheb = something(Ncheb, 300)
+    l     = something(l, H.Lx, H.L ÷ 2)      # as chern_marker (0.3.2)
     # in the anti-mirror layout the position operators and probes of chern_marker (layout_H)
     _in_layout(H) || _require_binary_position_space(H, "chern_marker_gpu")
-    _in_layout(H) && (has_aux(H, :spin) || has_aux(H, :nambu) || has_aux(H, :layer)) &&
-        throw(ArgumentError("chern_marker_gpu takes a sublattice factor at most"))
+    _require_sublattice_at_most(H, "chern_marker_gpu")
     _check_gpu("chern_marker_gpu")
     gpu_type = _resolve_gpu_type("chern_marker_gpu", dtype, nothing, cutoff)
 
@@ -85,7 +85,10 @@ function chern_marker_gpu(H::TBHamiltonian, xfunc=nothing, yfunc=nothing;
     # ── projector: build initial guess on CPU, purify on GPU ──────────────────
     printinfo && _gpu_log("Building initial projector guess (CPU)..."; indent=0)
     _ensure_scale!(H)
-    P0_cpu = purification_initial_guess(H; ϵF=fermi, maxdim=maxdim, cutoff=cutoff)
+    # SP2 fixes the filling through Nel and needs a start in [0, 1]: the unshifted guess, as
+    # sp2_purify(H) (0.3.2; the guess at `fermi` leaves [0, 1], and SP2 could stop on it)
+    P0_cpu = purification_initial_guess(H; ϵF=(method == :sp2 ? 0.0 : fermi), maxdim=maxdim,
+                                        cutoff=cutoff)
     P = _to_gpu(P0_cpu, gpu_type)
 
     # The CPU McWeeny/SP2 loops (physics/Purification.jl) on GPU MPOs, with the GPU

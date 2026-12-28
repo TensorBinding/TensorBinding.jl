@@ -57,6 +57,17 @@ function _subtract_background(density_mps::MPS, sites, background;
     return _sum_profiles(density_mps, -bg; maxdim, cutoff)
 end
 
+# H0, or a spinful copy of a spinless one, for a mean-field builder's own use: the note about
+# where the new factor sits in the layout is for a Hamiltonian the caller holds.
+function _spinful_copy(H0::TBHamiltonian; maxdim::Int)
+    has_aux(H0, :spin) && return H0
+    H = deepcopy(H0)
+    task_local_storage(:tb_internal_factor, true) do
+        add_spin!(H; maxdim)
+    end
+    return H
+end
+
 # The profile sums of the SCF loops and builders (0.3): the Hartree coefficients ρ − background
 # and the mixing of densities and gaps. An exact sum, truncated once at the tighter of the
 # given cutoff and the rule of the term sums on the profile's sites (core/MPOTools.jl §7). Up to
@@ -176,7 +187,7 @@ end
 
 """
     fock_mpo_from_density(density_mpo, interaction_op, sites;
-                              sign=-1, maxdim=100, cutoff=1e-8) -> MPO
+                              sign=-1, maxdim=100, cutoff=nothing) -> MPO
 
 Build a Fock/exchange MPO from a density matrix and a two-body interaction
 kernel by element-wise multiplication:
@@ -186,13 +197,20 @@ F[i, j] = sign * V[i, j] * rho[i, j]
 ```
 
 For the usual exchange term use the default `sign=-1`.
+
+The product is exact and truncated once, at `cutoff`. The default is that of the density
+matrices, `min(1e-8, 1e-4/D)` on a site space of dimension `D` (0.3.2): it keeps the elements
+of single bonds and the ends of a chain at any size, as `density_mpo` has them. Up to 0.3.1 it
+was `1e-8`, which gave the ends of a gapped chain the exchange of the bulk from 2^24 sites, and
+dropped its middle bond from 2^28.
 """
 function fock_mpo_from_density(density_mpo::MPO, interaction_op::MPO, sites;
                                    sign::Number = -1,
                                    maxdim::Int = 100,
-                                   cutoff::Real = 1e-8)
+                                   cutoff::Union{Nothing,Real} = nothing)
+    cut  = something(cutoff, min(1e-8, 1e-4 / _site_space_dim(sites)))
     fock = hadamard_mpo(interaction_op, density_mpo, sites;
-                            maxdim=maxdim, cutoff=cutoff)
+                            maxdim=maxdim, cutoff=cut)
     return sign == 1 ? fock : sign * fock
 end
 
@@ -204,7 +222,7 @@ end
 function fock_exchange_builder(interaction_op::MPO;
                           sign::Number = -1,
                           maxdim::Int = 100,
-                          cutoff::Real = 1e-8)
+                          cutoff::Union{Nothing,Real} = nothing)
     return function (density_mpo::MPO, sites)
         return fock_mpo_from_density(density_mpo, interaction_op, sites;
                                          sign=sign,
@@ -386,12 +404,33 @@ end
 Build a simple antiferromagnetic initial guess for a Hubbard mean-field loop.
 If `H` is spinful, the spin core is first projected out so the returned
 profiles live on the same spinless position/sublattice sites as each spin block.
+
+The densities are `background ± amplitude·s`, with `+` for spin up. The sign `s` is
+
+- `(−1)^n` over the site label `n` of a chain or of a lattice with one site per cell. In 2D,
+  `n = ix + iy·2^Lx`, so these are columns, not a Néel state.
+- With a sublattice factor (0.3.2): `+1` on the first sublattice and `−1` on the others, the same
+  in every cell: the Néel state of a honeycomb, and the ferrimagnet of a Lieb or dice lattice. The
+  two spins of a ferrimagnet have different numbers of electrons, so there the loop needs
+  `Nel_up = H.N` and `Nel_dn = 2H.N`, or `density_method = :mcweeny`: at the default filling, half
+  of each spin, it does not converge.
+- With a layer factor (0.3.2): the pattern above in each layer, with the sign of the next layer
+  chosen so that the interlayer hopping joins opposite spins. It is reversed from one layer to the
+  next for AA stacking, and the same for Bernal stacking.
+
+For any other order pass your own `initial_up` and `initial_dn` to the loop.
 """
 function staggered_magnetic_initial(H::TBHamiltonian;
                                         amplitude::Real = 0.05,
                                         background::Real = 0.5)
     _in_layout(H) || _require_binary_site_order(H, "staggered_magnetic_initial")
     H_up, _ = _split_spin_channels(H)
+    has_aux(H_up, :nambu) && throw(ArgumentError(
+        "staggered_magnetic_initial: H has a Nambu factor; pass the normal-state Hamiltonian"))
+    if has_aux(H_up, :sublattice) || has_aux(H_up, :layer)
+        one_, s = constant_mps(collect(H_up.sites), background), _staggered_signs(H_up)
+        return _dsum(one_, amplitude * s), _dsum(one_, -amplitude * s)
+    end
     if _in_layout(H)
         # the binary profile n ↦ background ± amplitude·(−1)^n on the binary frame of the
         # spin block, brought over: the same initial state as the binary path
@@ -407,6 +446,35 @@ function staggered_magnetic_initial(H::TBHamiltonian;
                     n -> background - amplitude * (-1)^n;
                     type=Float64)
     return rho_up, rho_dn
+end
+
+# The signs of staggered_magnetic_initial with a sublattice or layer factor, a product state on
+# the sites of H. From one layer to the next the sign turns when the interlayer block V joins
+# sites of equal sign, i.e. when Σ_ij s_i |V_ij|² s_j > 0, and also when that sum vanishes to
+# rounding (no coupling, or one that joins as many equal as opposite signs).
+function _staggered_signs(H::TBHamiltonian)
+    layers = ones(Int, has_aux(H, :layer) ? aux_dim(H, :layer) : 1)
+    for l in 1:length(layers)-1
+        V = aux_block(H, :layer => (l + 1, l))
+        S = mps_to_diagonal_mpo(_sign_pattern(V, layers), V.sites)
+        weight = _norm2_mpo(V.mpo)
+        joined = weight == 0 ? 0.0 : real(inner(apply(S, apply(V.mpo, S)), V.mpo))
+        layers[l+1] = joined < -1e-8 * weight ? layers[l] : -layers[l]
+    end
+    return _sign_pattern(H, layers)
+end
+
+function _sign_pattern(H::TBHamiltonian, layers::Vector{Int})
+    fs, reg = _in_layout(H) ? _binary_frame(H)[1:2] : (H.sites, getfield(H, :aux))
+    lowest  = last(position_sites(H))
+    vecs = map(fs) do s
+        f = _own_factor_of(reg, s)
+        f === :sublattice ? [1.0; fill(-1.0, dim(s) - 1)] :
+        f === :layer      ? Float64.(layers) :
+        s == lowest && !has_aux(H, :sublattice) ? [1.0, -1.0] : ones(dim(s))
+    end
+    S = _product_mps(fs, vecs)
+    return _in_layout(H) ? _from_binary_frame(S, H) : S
 end
 
 
@@ -439,11 +507,7 @@ function _bdg_from_pairing(H0::TBHamiltonian, delta_mps::MPS;
     _in_layout(H0) &&
         return _layout_bdg_from_pairing(H0, delta_mps; mu, hartree_up, hartree_dn, scale,
                                         center, maxdim, cutoff)
-    H0_work = H0
-    if !has_aux(H0_work, :spin)
-        H0_work = deepcopy(H0)
-        add_spin!(H0_work; maxdim=maxdim)
-    end
+    H0_work = _spinful_copy(H0; maxdim)
 
     H_up, H_dn = _split_spin_channels(H0_work)
     sites = H_up.sites
@@ -562,11 +626,7 @@ function _triplet_equalspin_bdg(H0::TBHamiltonian, delta_up::MPS, delta_dn::MPS;
     _in_layout(H0) &&
         return _layout_triplet_bdg(H0, delta_up, delta_dn, _layout_bond_displacement(distance);
                                    mu, scale, center, maxdim, cutoff)
-    H0_work = H0
-    if !has_aux(H0_work, :spin)
-        H0_work = deepcopy(H0)
-        add_spin!(H0_work; maxdim=maxdim)
-    end
+    H0_work = _spinful_copy(H0; maxdim)
 
     H_up, H_dn = _split_spin_channels(H0_work)
     sites = H_up.sites
@@ -684,6 +744,12 @@ profile, and `rms_error` is that residual. `history` holds one
 `(; iter, rms_error, particle_error, maxlinkdim_H, maxlinkdim_density)` per iteration.
 `max_scf_iter` must be at least 1.
 
+**`Nel`** is the number of electrons, by default half the states of `H0`, with every sublattice,
+layer and spin counted (up to 0.3.1 `H0.N ÷ 2`, half the unit cells: a quarter filling on a
+honeycomb). `density_method = :sp2` fills that many states; `:mcweeny` and
+`:kpm` fill up to `fermi` and use `Nel` for `particle_error` only. Without `initial_density` the
+loop starts from `Nel` spread evenly over the states.
+
 **`cutoff` and `product` (0.3).** `product` is the MPO × MPO product of the purification
 (`nothing`, the default, is the purifications' default `:sketch`, `:zipup` up to 0.3.0;
 `:sketch`, `:densitymatrix`, `:exact`, `:wide`, `:zipup` or `:lean`; see
@@ -712,7 +778,7 @@ function scf_meanfield(H0::TBHamiltonian, hartree_builder;
                        initial_fock::Union{Nothing,MPO}=nothing,
                        density_method::Symbol = :sp2,
                        density_mode::Symbol = :direct,
-                       Nel::Int = H0.N ÷ 2,
+                       Nel::Int = _state_count(H0) ÷ 2,
                        fermi::Real = 0.0,
                        Ncheb::Int = 100,
                        scale::Union{Nothing,Real} = nothing,
@@ -737,7 +803,7 @@ function scf_meanfield(H0::TBHamiltonian, hartree_builder;
     sites = H0.sites
     density_method === :kpm || _warn_scf_zipup(used, cutoff, sites, "scf_meanfield")
     density_mps = initial_density === nothing ?
-        constant_mps(collect(sites), float(Nel) / float(H0.N)) :
+        constant_mps(collect(sites), Nel / _state_count(H0)) :
         initial_density
     hartree_mpo = initial_hartree === nothing ?
         hartree_builder(density_mps, sites) :
@@ -830,6 +896,11 @@ H_up = H0_up + U * diag(n_down - background)
 H_dn = H0_dn + U * diag(n_up   - background)
 ```
 
+`Nel_up` and `Nel_dn` are the numbers of electrons of each spin that `density_method = :sp2`, the
+default, fills. They default to half the states of the channel, sublattices and layers included
+(up to 0.3.1 `H0.N ÷ 2`, half the unit cells: a quarter filling on a honeycomb). A ferrimagnet, as
+on a Lieb or dice lattice, needs them set (see `staggered_magnetic_initial`).
+
 Returns `(; converged, iterations, rms_error, rho_up, rho_dn, density_up_mpo,
 density_dn_mpo, H_up, H_dn, history)`: the mixed spin-resolved density profiles (MPS),
 the last density matrices of each spin (`nothing` when no iteration ran), the last
@@ -855,8 +926,8 @@ function scf_magnetic_hubbard(H0::TBHamiltonian, U::Union{Number, MPO};
                               initial_dn::Union{Nothing,MPS}=nothing,
                               background::Real = 0.5,
                               density_method::Symbol = :sp2,
-                              Nel_up::Int = H0.N ÷ 2,
-                              Nel_dn::Int = H0.N ÷ 2,
+                              Nel_up::Int = _half_filling_per_spin(H0),
+                              Nel_dn::Int = _half_filling_per_spin(H0),
                               fermi::Real = 0.0,
                               Ncheb::Int = 100,
                               scale::Union{Nothing,Real} = H0.scale == 0.0 ? nothing : H0.scale,
@@ -1060,7 +1131,7 @@ function scf_swave_superconducting(H0::TBHamiltonian, g::Number;
     used = _purification_product(product, "scf_swave_superconducting", H0.mpo;
                                  method = density_method)
     cut = _scf_cutoff(cutoff)
-    H_base_up, _ = _split_spin_channels(!has_aux(H0, :spin) ? (Htmp = deepcopy(H0); add_spin!(Htmp; maxdim=maxdim); Htmp) : H0)
+    H_base_up, _ = _split_spin_channels(_spinful_copy(H0; maxdim))
     sites = H_base_up.sites
     density_method === :kpm || _warn_scf_zipup(used, cutoff, sites, "scf_swave_superconducting")
     delta = _in_layout(H0) ?
@@ -1286,7 +1357,7 @@ function scf_pwave_equalspin(H0::TBHamiltonian, V::Number;
                                 "(dx, dy) is for the anti-mirror layout"))
         _warn_linear_index_2d(H0, "scf_pwave_equalspin", distance)
     end
-    H_base_up, _ = _split_spin_channels(!has_aux(H0, :spin) ? (Htmp = deepcopy(H0); add_spin!(Htmp; maxdim=maxdim); Htmp) : H0)
+    H_base_up, _ = _split_spin_channels(_spinful_copy(H0; maxdim))
     sites = H_base_up.sites
     density_method === :kpm || _warn_scf_zipup(used, cutoff, sites, "scf_pwave_equalspin")
     if _in_layout(H0)
@@ -1433,6 +1504,15 @@ function _copy_with_mpo(H0::TBHamiltonian, mpo::MPO; scale=0.0, center=0.0)
     return TBHamiltonian(H0; mpo=mpo, scale=Float64(scale), center=Float64(center))
 end
 
+# The number of states of H, sublattices, layers and spin included. A projected position space
+# (position_spaces/) has H.N of them, on a register with more, and takes no such factor.
+_state_count(H) = _is_binary_position_space(H) || _reorders_sites(H.position_space) ?
+                  prod(dim, H.sites) : H.N
+
+# Half the states of one spin channel: the default Nel_up and Nel_dn of the magnetic loops
+# (H0.N ÷ 2, half the unit cells, up to 0.3.1).
+_half_filling_per_spin(H) = _state_count(H) ÷ (has_aux(H, :spin) ? 4 : 2)
+
 function _split_spin_channels(H0::TBHamiltonian)
     !has_aux(H0, :spin) && return H0, H0
     # in the anti-mirror layout the spin can share the fused site: its sector blocks, on the
@@ -1502,11 +1582,7 @@ end
 # by the spin and then the Nambu factor (_extend_factor: the same sites in every iteration).
 function _layout_bdg(H0::TBHamiltonian, pair_terms; mu::Real, hartree_up = nothing,
                      hartree_dn = nothing, scale, center::Real, maxdim::Int, cutoff::Real)
-    H0_work = H0
-    if !has_aux(H0_work, :spin)
-        H0_work = deepcopy(H0)
-        add_spin!(H0_work; maxdim = maxdim)
-    end
+    H0_work = _spinful_copy(H0; maxdim)
     H_up, H_dn = _split_spin_channels(H0_work)
     sites, reg = H_up.sites, getfield(H_up, :aux)
     Id = MPO(sites, "Id")
@@ -1736,7 +1812,8 @@ list the fields, which differ by channel.
   interaction kind and pair distance (`:cdw`).
 - `background=0.5` (`:cdw`, `:magnetic`); `fermi=0.0` (`:cdw`, `:magnetic`).
 - `initial_density=nothing`, `initial_hartree=nothing`, `density_mode=:direct`,
-  `Nel=H0.N ÷ 2`, `spectral_bounds=nothing`, `stop_on_increase=false` (`:cdw`).
+  `Nel` (half the states of `H0`), `spectral_bounds=nothing`, `stop_on_increase=false`
+  (`:cdw`).
 - `density_method=:sp2`, or `method` (default `nothing`), which takes precedence.
 - `product=nothing`, `cutoff=nothing` (0.3): the purification's MPO × MPO product and the
   solver's cutoff (`nothing`: `1e-8`, and the size-aware purification cutoff with a
@@ -1766,7 +1843,7 @@ function get_scf(H0::TBHamiltonian, U, channel::Symbol;
                  density_mode::Symbol = :direct,
                  density_method::Symbol = :sp2,
                  method::Union{Nothing,Symbol} = nothing,
-                 Nel::Int = H0.N ÷ 2,
+                 Nel::Int = _state_count(H0) ÷ 2,
                  fermi::Real = 0.0,
                  Ncheb::Int = 100,
                  scale::Union{Nothing,Real} = nothing,

@@ -73,10 +73,11 @@ Compute or retrieve the ground-state projector P for `H`.
 
 - `method=:kpm` (default): uses the cached `H._tn_cache` if it has at least
   `Ncheb` moments; otherwise runs `KPM_Tn(H, Ncheb)`.  The Fermi level
-  `fermi` (in physical units) is rescaled internally.
+  `fermi` (an energy in the units of `H`) is rescaled internally.
 - `method=:mcweeny`: returns `H._density_cache` if it was computed by McWeeny
   purification at the same `fermi` (or set by hand); otherwise runs McWeeny
-  purification with `ϵF=fermi`.
+  purification with `ϵF=fermi`, the level measured from `H.center`: pass `E − H.center`
+  for an energy `E`.
 - `method=:sp2`: same (at the same `Nel`) but uses SP2 purification.  `Nel` sets the
   target electron count (default: half the number of states, `prod(dim, H.sites) ÷ 2`).
 - `maxdim`, `cutoff`: bond dimension and truncation threshold forwarded to the
@@ -201,7 +202,8 @@ assigns the same x-coordinate to both A and B sites of each UC.
 
 # Arguments
 - `method`    : `:kpm`, `:mcweeny`, or `:sp2` (see `_get_projector`).
-- `fermi`     : Fermi level in physical energy units (`:kpm` and `:mcweeny`).
+- `fermi`     : Fermi level in the units of `H`: an energy for `:kpm`, measured from
+                `H.center` for `:mcweeny` (pass `E − H.center`).
 - `Ncheb`     : Chebyshev order when `method=:kpm` and no cache is present.
 - `maxdim`    : MPO bond dimension during all multiplications.
 - `cutoff`    : truncation threshold during all multiplications (`nothing`: 1e-8 for the
@@ -238,6 +240,7 @@ function winding_marker(H::TBHamiltonian, xfunc=nothing;
     cutoff, cutoff_P = _marker_cutoffs(cutoff, _purification_product(product, "winding_marker",
                                                                     H.mpo; method))
     _require_binary_position_space(H, "winding_marker")
+    _require_sublattice_at_most(H, "winding_marker")
     !has_aux(H, :sublattice) || aux_dim(H, :sublattice) == 2 ||
         error("winding_marker requires a 2-component sublattice index (dim=2); got dim=$(aux_dim(H, :sublattice)).")
     has_aux(H, :sublattice) ||
@@ -465,7 +468,13 @@ once per session.
 
 In both modes the marker is divided by the unit-cell area `A_cell = |a₁ × a₂|`,
 with `a₁`, `a₂` the steps of `xfunc`/`yfunc` from unit cell 0 to unit cells 1 and
-`L_chain`.
+`L_chain`. Where the cells are not evenly spaced but repeat every second cell along a
+row and every second row, as the sites of the brick-wall honeycomb of
+`honeycomb_positions` do (`"haldane"`, whose Hamiltonian has no sublattice factor), it is
+a quarter of the area of 2 × 2 cells (0.3.2; the steps alone gave a site 2/3 of its area,
+and markers 3/2 too large). The spacing is read from the first four cells of the first row
+and of the first column; with fewer than four cells along x or y the steps are used as they
+are. A single site is then not a whole cell: average the marker over the two sites of one.
 
 In both modes each ⟨α|C|α⟩ is that of the Hermitian part (C + C†)/2 of the marker
 operator, i.e. its real part: C itself is not Hermitian, and up to v0.1.1 its
@@ -475,9 +484,13 @@ traceless anti-Hermitian part gave the local markers imaginary parts of O(0.1)
 # Arguments
 - `P`       : ground-state projector MPO (over `sites`)
 - `L`       : number of position qubits; system has `2^L` unit cells
-- `sites`   : full ITensor site index list (`length == L` or `L+1` for sublattice)
+- `sites`   : full ITensor site index list (`length == L` or `L+1` for sublattice), in the
+  binary order: the position bits, most significant first, then the sublattice. More sites
+  are an `ArgumentError` (0.3.2). For a Hamiltonian in another layout use `chern_marker`
 - `xfunc`, `yfunc` : coordinate functions; `i` is 0-indexed over all physical sites
-- `l`       : qubits per spatial direction; inferred as `L ÷ 2` if `nothing`
+- `l`       : qubits of the x coordinate (2^l cells in a row); `L ÷ 2` if `nothing`, which is
+  right on a square lattice only. `chern_marker` and `valley_chern_marker` pass `H.Lx`
+  (0.3.2)
 - `Lambda`  : quenching period Λ (quenching angle = coord / Λ)
 - `maxdim`  : MPO bond dimension during all multiplications
 - `cutoff`  : truncation threshold during all multiplications and subtractions
@@ -517,7 +530,7 @@ C_c   = real(C_at(uc_c))
 # Example — honeycomb via chern_marker (auto-derived geometry)
 ```julia
 C_at  = chern_marker(H)   # xfunc/yfunc from H.geometry_uc automatically
-Nx    = 2^(H.L ÷ 2)                                  # unit cells per row
+Nx    = 2^H.Lx                                       # unit cells per row
 uc_c  = (Nx ÷ 2) * Nx + Nx ÷ 2 + 1                   # central unit cell
 C_c   = real(C_at(uc_c))   # sums the A and B atoms of that cell
 ```
@@ -589,10 +602,57 @@ function _marker_evaluation(evaluation, sequential::Bool; quenched::Bool = true,
     return mode
 end
 
+# The marker assembly knows the position register and one sublattice factor. In the binary
+# order it takes the site after the first L for the sublattice, so a spin, Nambu or layer
+# factor was read as a position bit and the markers were wrong without a warning (up to
+# 0.3.1; the anti-mirror layout already refused them).
+function _require_sublattice_at_most(H, name)
+    (has_aux(H, :spin) || has_aux(H, :nambu) || has_aux(H, :layer)) &&
+        throw(ArgumentError("$name takes a sublattice factor at most"))
+    return nothing
+end
+
 # The default truncation of the columns of P in `evaluation = :columns`: discarded weight
 # per bond relative to the column's squared norm (the column is localised, its norm does
 # not grow with the system).
 const _COLUMN_CUTOFF = 1e-13
+
+# The area of one unit cell of the marker: |a₁ × a₂|, a₁ one step in the fast (x) direction and
+# a₂ one in the slow (y) direction, from cell 0. Those steps are lattice vectors only where the
+# cells are evenly spaced. On the brick-wall honeycomb (_hex_geometry: "haldane" and "hex_2d",
+# one site per "cell") they are bonds, and |a₁ × a₂| = √3/2 where a site has 3√3/4: there the
+# pattern repeats every second cell in x and in y, and the area is a quarter of that of 2 × 2
+# cells. `l` is the number of x bits of the 2^L cells (any number, `log2(Nx)` too, as long as
+# xfunc and yfunc take the indices it gives).
+function _marker_cell_area(xfunc, yfunc, l, L)
+    Lc = 2^l
+    step(i, j) = (xfunc(j, Lc) - xfunc(i, Lc), yfunc(j, Lc) - yfunc(i, Lc))
+    area(u, v) = abs(u[1] * v[2] - u[2] * v[1])
+    a1, a2 = step(0, 1), step(0, Lc)
+    A_cell = area(a1, a2)
+    # Cells 0, 1 and 2^l on one line (an l that is not the row length of xfunc/yfunc, e.g.
+    # l = 1 on a 4 × 4 lattice): every local marker was ±Inf or NaN up to 0.3.0.
+    (isfinite(A_cell) && A_cell > 0) || throw(ArgumentError(
+        "Chern marker: the unit cells 0, 1 and 2^l = $Lc give a cell area of $A_cell " *
+        "(|a₁ × a₂| with a₁ = $a1, a₂ = $a2): check that 2^l is the row " *
+        "length of xfunc and yfunc (l = $l)"))
+    # An l above the row length: cell 2^l ÷ 2 is then not on the first row but half-way to cell
+    # 2^l, and A_cell is the area of 2, 4, … cells (0.3.2; the markers were scaled silently).
+    # Straight rows stay below the quarter. Zigzag ones (cells 0 and 1 at different heights)
+    # do not, and warn although the area below is right.
+    area(a1, step(0, Lc ÷ 2)) > A_cell / 4 && @warn(
+        "Chern marker: 2^l = $Lc unit cells (l = $l) look like more than one row of xfunc and " *
+        "yfunc: cell $(Lc ÷ 2) is not on the row of cells 0 and 1. The cell area is then that " *
+        "of several cells and every local marker too small by that factor: pass the l of the " *
+        "row length, log2 of the cells along x. The result is computed as before.",
+        maxlog = 1, _id = :marker_row_length)
+    (l >= 2 && L - l >= 2) || return A_cell            # fewer than four cells to compare
+    same(u, v) = isapprox(collect(u), collect(v); rtol = 1e-8)
+    same(step(1, 2), a1) && same(step(Lc, 2Lc), a2) && return A_cell
+    b1, b2 = step(0, 2), step(0, 2Lc)
+    A_two = area(b1, b2) / 4
+    return same(step(1, 3), b1) && same(step(Lc, 3Lc), b2) && A_two > 0 ? A_two : A_cell
+end
 
 """
     _chern_marker(P, L, sites, xfunc, yfunc; l, Λ, maxdim, cutoff, quenched,
@@ -637,6 +697,9 @@ function _chern_marker(P, L, sites, xfunc, yfunc;
     step!() = after_step === nothing || after_step()
     mode = _marker_evaluation(evaluation, sequential; quenched, pk_mpo, column_cutoff)
     (quenched && mode !== :operator) || _warn_marker_operator_path()
+    layout_H === nothing && length(sites) > L + 1 && throw(ArgumentError(
+        "Chern marker: $(length(sites)) sites for L = $L position qubits: it takes the " *
+        "position sites and one sublattice factor at most"))
     l_bits  = l === nothing ? div(L, 2) : l
     L_chain = 2^l_bits
 
@@ -664,19 +727,7 @@ function _chern_marker(P, L, sites, xfunc, yfunc;
     xfunc_pos = has_sub ? ((i, Lc) -> xfunc(i * n_sub, Lc)) : xfunc
     yfunc_pos = has_sub ? ((i, Lc) -> yfunc(i * n_sub, Lc)) : yfunc
 
-    # Unit cell area from the cross product of the two primitive lattice vectors.
-    # a1: one step in the fast (x) direction; a2: one step in the slow (y) direction.
-    a1x = xfunc_pos(1, L_chain) - xfunc_pos(0, L_chain)
-    a1y = yfunc_pos(1, L_chain) - yfunc_pos(0, L_chain)
-    a2x = xfunc_pos(L_chain, L_chain) - xfunc_pos(0, L_chain)
-    a2y = yfunc_pos(L_chain, L_chain) - yfunc_pos(0, L_chain)
-    A_cell = abs(a1x * a2y - a1y * a2x)
-    # Cells 0, 1 and 2^l on one line (an l that is not the row length of xfunc/yfunc, e.g.
-    # l = 1 on a 4 × 4 lattice): every local marker was ±Inf or NaN up to 0.3.0.
-    (isfinite(A_cell) && A_cell > 0) || throw(ArgumentError(
-        "Chern marker: the unit cells 0, 1 and 2^l = $L_chain give a cell area of $A_cell " *
-        "(|a₁ × a₂| with a₁ = ($a1x, $a1y), a₂ = ($a2x, $a2y)): check that 2^l is the row " *
-        "length of xfunc and yfunc (l = $l_bits)"))
+    A_cell = _marker_cell_area(xfunc_pos, yfunc_pos, l_bits, L)
 
     # Q = I − P (-1.0 * P is -P: the same values on the CPU, while on a 32-bit GPU MPO
     # the Float64 factor promotes that site, as chern_marker_gpu always did).
@@ -949,6 +1000,10 @@ in which case they are auto-derived:
   Bravais unit-cell position for all sublattice atoms in the same UC.
 - Otherwise falls back to `H.geometry(i+1)[1/2]`.
 
+`H` may have a sublattice factor and no other: a spin, Nambu or layer factor is an
+`ArgumentError` (in the binary order since 0.3.2). Compute the marker of a decoupled spin
+sector or layer from its own Hamiltonian.
+
 For a sublattice model the functions still receive the physical site number
 (`0 … n_sub·2^L − 1`), while the returned closure takes a unit-cell number
 `uc ∈ 1 … 2^L` and sums over the `n_sub` atoms of that cell (see Returns).
@@ -964,6 +1019,12 @@ The projector assumes a Hermitian `H`: a purification or KPM density of an `H` w
 $(_MARKER_PRODUCT_DOC) The column evaluations (`evaluation = :columns`, `sequential = true`)
 read the boundary of whatever `P` they are given: for edges and domain walls combine them
 with a true-metric `product`.
+
+`l` is the number of qubits of the x coordinate, 2^l unit cells in a row: by default `H.Lx`,
+or `H.L ÷ 2` where `H.Lx` is unset, as for `"haldane"` and `"custom"`: pass `l` there on a
+rectangular lattice (an `l` above the row length warns once per session, one below it is an
+error; 0.3.2; up to 0.3.1 always `H.L ÷ 2`, which on a rectangular lattice read
+the cell area off the wrong cells and scaled every local marker).
 
 `Lambda` is the quenching period Λ (see `get_C_op_MPO_from_P`). Up to v0.1.1 this function
 was `get_C`; its keywords `Λ` and `Nchebychev` and the value `method=:KPM` went in 0.3.
@@ -982,7 +1043,8 @@ See `get_C_op_MPO_from_P` for full documentation of the remaining arguments.
 # Returns
 `calculate_chern_number(uc::Int) -> ComplexF64` where `uc` is a 1-indexed
 unit cell number; the closure sums the marker over all `n_sub` sublattice
-atoms in that UC.  The value is real (zero imaginary part; see
+atoms in that UC.  Without a sublattice factor `uc` is a site: on `"haldane"`, whose unit
+cell has two, the invariant is the average over the two sites of a cell.  The value is real (zero imaginary part; see
 `get_C_op_MPO_from_P`); `real(·)` gives the density as a `Float64`.
 """
 function chern_marker(H::TBHamiltonian, xfunc=nothing, yfunc=nothing;
@@ -1005,11 +1067,10 @@ function chern_marker(H::TBHamiltonian, xfunc=nothing, yfunc=nothing;
     _marker_evaluation(evaluation, sequential; quenched, column_cutoff)   # before the projector
     cutoff, cutoff_P = _marker_cutoffs(cutoff, _purification_product(product, "chern_marker",
                                                                     H.mpo; method))
+    _require_sublattice_at_most(H, "chern_marker")
     if _in_layout(H)
         # another layout: the same assembly, with the position operators and probes of the
-        # layout (_chern_marker's `layout_H`); a sublattice factor at most, as below
-        (has_aux(H, :spin) || has_aux(H, :nambu) || has_aux(H, :layer)) &&
-            throw(ArgumentError("chern_marker takes a sublattice factor at most"))
+        # layout (_chern_marker's `layout_H`)
         _is_binary_position_space(H) ||
             throw(ArgumentError("chern_marker needs every cell of the register"))
     else
@@ -1022,6 +1083,7 @@ function chern_marker(H::TBHamiltonian, xfunc=nothing, yfunc=nothing;
         xfunc === nothing && (xfunc = (i, _) -> geom(i + 1)[1])
         yfunc === nothing && (yfunc = (i, _) -> geom(i + 1)[2])
     end
+    l = something(l, H.Lx, H.L ÷ 2)      # the row length 2^Lx of the lattice (0.3.2)
     P = _get_projector(H; method=method, fermi=fermi, Ncheb=Ncheb,
                        maxdim=maxdim, cutoff=cutoff_P, Nel=Nel, product=product)
     _in_layout(H) &&
@@ -1194,8 +1256,7 @@ function valley_chern_marker(H::TBHamiltonian,
     cutoff_S = _marker_cutoffs(cutoff_in, _purification_product(product, "valley_chern_marker",
                                                                 H.mpo))[2]
     _in_layout(H) || _require_binary_position_space(H, "valley_chern_marker")
-    _in_layout(H) && (has_aux(H, :spin) || has_aux(H, :nambu) || has_aux(H, :layer)) &&
-        throw(ArgumentError("valley_chern_marker takes a sublattice factor only"))
+    _require_sublattice_at_most(H, "valley_chern_marker")
     valley in (:K, :K_prime) ||
         error("valley must be :K or :K_prime, got :$valley")
 
@@ -1207,6 +1268,7 @@ function valley_chern_marker(H::TBHamiltonian,
         yfunc === nothing && (yfunc = (i, _) -> geom(i + 1)[2])
     end
 
+    l     = something(l, H.Lx, H.L ÷ 2)      # as chern_marker (0.3.2)
     V_mpo = get_valley_operator(H; maxdim=maxdim, cutoff=cutoff)
     S     = use_sign ? sign_mpo(V_mpo, collect(H.sites); maxdim=maxdim, cutoff=cutoff_S,
                                 product=product) : V_mpo
@@ -1349,6 +1411,9 @@ function thouless_pump(P_array::Vector{<:MPO}, dt::Real, x_op::MPO,
                        verbose::Bool        = false,
                        return_trajectory::Bool = false)
     Nt    = length(P_array)
+    Nt >= 2 || throw(ArgumentError(
+        "thouless_pump: the pump cycle needs at least 2 time steps (Ṗ is a difference of " *
+        "projectors), got $Nt"))
     I_mpo = MPO(sites, "Id")
     # P at t = k·dt, k = 0…Nt: P_array[k+1], and P(T) = P(0) closes the cycle
     P_at(k) = k < Nt ? P_array[k+1] : P_array[1]
@@ -1428,7 +1493,7 @@ unit cell, divided by the cell length, is the charge pumped per cycle (see `thou
 **Arguments**
 - `H_of_t`   : `t -> TBHamiltonian` — all calls must share the same site indices
                (pass `ref_sites` to `get_Hamiltonian` inside the factory).
-- `Nt`       : number of time steps.
+- `Nt`       : number of time steps, at least 2 (accuracy needs many more).
 - `T`        : period of the pump cycle.
 - `xfunc`    : coordinate function `(i, N) -> Float64`, 0-indexed.
 - `P_method` : `:mcweeny`, `:sp2`, or `:kpm`; `fermi`, `Ncheb` and `Nel` are
@@ -1459,6 +1524,8 @@ function get_thouless_pump(H_of_t::Function, Nt::Int, T::Real, xfunc;
                            r_center::Union{Nothing,Int} = nothing,
                            verbose::Bool                = false,
                            product::Union{Nothing,Symbol} = nothing)
+    Nt >= 2 || throw(ArgumentError(
+        "get_thouless_pump: Nt is the number of time steps of the cycle, at least 2, got $Nt"))
     Ncheb    = something(Ncheb, 200)
     product === nothing || _check_purification_product(product, "get_thouless_pump")
     Λ        = something(Lambda, -1.0)

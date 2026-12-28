@@ -1,10 +1,11 @@
-# The default sketch of the purifications has a memory limit (0.3.1). The sketched product holds
-# a sketch of every left block until its backward pass, about 3χ³ numbers per bond in the
-# McWeeny update (188 GB per pass with the transients of a step at χ = 500 on 24 sites in
-# ComplexF64, where the zip-up's largest intermediate is 16 GB). Under the default a product whose pass
-# would need more than `_SKETCH_DEFAULT_LIMIT[]` bytes (4 GiB) is computed by the zip-up, with a
-# note once per session; `product = :sketch` sketches every product. The tests lower the limit
-# to zero to reach it on small chains.
+# The default sketch of the purifications has a memory limit (0.3.1). A sketched product that
+# holds the sketch of every left block needs about 3χ³ numbers per bond in the McWeeny update
+# (188 GB per pass with the transients of a step at χ = 500 on 24 sites in ComplexF64, where the
+# zip-up's largest intermediate is 16 GB). Under the default a pass stays within
+# `_SKETCH_DEFAULT_LIMIT[]` bytes (4 GiB), by recomputing (0.3.2, sketch_memory.jl), and a
+# product that does not fit is computed by the zip-up, with a note once per session;
+# `product = :sketch` sketches every product. The tests lower the limit to zero to reach it on
+# small chains.
 
 using Test, Logging
 using TensorBinding, ITensors, ITensorMPS, LinearAlgebra
@@ -95,13 +96,17 @@ end
     ckw = (; cutoff = 1e-10, maxdim = 16)
 
     @testset "the kernel stops before a pass over the limit" begin
-        P = _TBL._sketch_product(A, B; ckw...)
+        inf = Ref{Any}(nothing)
+        P = _TBL._sketch_product(A, B; ckw..., info = inf)
+        @test !inf[].lean
+        Pl = _TBL._sketch_product(A, B; ckw..., limit = inf[].bytes)   # at the limit: as it was
+        @test _sl_dense(Pl) == _sl_dense(P)
         r = _TBL._sketch_product(A, B; ckw..., limit = 0.0)
         @test r isa _TBL._OverLimit
-        @test r.bytes > 0
-        Pl = _TBL._sketch_product(A, B; ckw..., limit = r.bytes)   # at the limit: run
+        @test 0 < r.bytes <= inf[].bytes
+        Pl = _TBL._sketch_product(A, B; ckw..., limit = r.bytes)       # what it needs: run
         @test Pl isa MPO
-        @test _sl_dense(Pl) == _sl_dense(P)
+        @test norm(_sl_dense(Pl) - _sl_dense(P)) < 1e-4 * norm(_sl_dense(P))
         @test _TBL._sketch_product(A, B; ckw..., limit = prevfloat(r.bytes)) isa _TBL._OverLimit
         # a first pass that comes out short (guess = 1: 11 columns, where H²·H² has bonds of rank
         # 16) and doubles: the limit is checked again before the wider pass, and the flags
@@ -186,6 +191,41 @@ end
         ρd = mcweeny_purify(H; kw...)
         @test _sl_dense(ρd) == _sl_dense(ρs)
         @test _TBL._DENSITY_PRODUCT[ρd] === :sketch
+    end
+
+    # a pass that holds every sketch would need up to 0.3 MB here: at 128 kB the products
+    # recompute and stay sketched, where 0.3.1 computed them by the zip-up (8e-5 off)
+    @testset "a limit that only a recomputing pass fits keeps the sketch" begin
+        logs, ρm = _sl_logs(() -> _sl_with_limit(() -> mcweeny_purify(H; kw...), 2.0^17))
+        @test _sl_notes(logs) == 0
+        @test _TBL._DENSITY_PRODUCT[ρm] === :sketch
+        @test norm(_sl_dense(ρm) - _sl_dense(ρs)) < 1e-10 * norm(_sl_dense(ρs))
+        # one product of the loop's kind at half the memory of its whole pass: it recomputes,
+        # and is neither a zip-up nor narrowed
+        M = _TBL._dsum(3.0 * ρs,
+                       -2.0 * _TBL._sketch_product(ρs, ρs; cutoff = 1e-12, maxdim = 16))
+        info = Ref{Any}(nothing)
+        step(limit) = _TBL._loop_product(ρs, M; product = :sketch, limit, info, cutoff = 1e-12,
+                                         maxdim = 16, seed = 1, name = "McWeeny")
+        Yw, fell, changed = step(Inf)
+        whole = info[].bytes
+        @test !fell && !changed && !info[].lean
+        Yl, fell, changed = step(whole / 2)
+        @test !fell && !changed && info[].lean && info[].bytes <= whole / 2
+        @test norm(_sl_dense(Yl) - _sl_dense(Yw)) < 1e-10 * norm(_sl_dense(Yw))
+    end
+
+    # a limit that some first sketches fit only when narrowed: no zip-up and no note, but the
+    # projector is not the one of `product = :sketch`, and a request for that does not get it
+    @testset "a limit that narrows a sketch marks the projector" begin
+        H._density_cache = nothing
+        logs, ρn = _sl_logs(() -> _sl_with_limit(() -> _TBL.get_density(H; kw...), 2.0^16.5))
+        @test _sl_notes(logs) == 0
+        @test _TBL._DENSITY_PRODUCT[ρn] === :sketch_limited
+        @test norm(_sl_dense(ρn) - _sl_dense(ρs)) < 1e-5 * norm(_sl_dense(ρs))
+        @test _TBL.get_density(H; kw...) === ρn
+        @test _TBL.get_density(H; kw..., product = :sketch) !== ρn
+        H._density_cache = nothing
     end
 
     @testset "above it the default's products are zip-ups" begin

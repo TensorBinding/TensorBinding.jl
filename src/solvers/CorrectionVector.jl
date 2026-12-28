@@ -596,7 +596,10 @@ peak, which a spectrum at finite η only broadens. The other levels enter at ord
 accuracy: with the default 1e-4 and Δ of order one, E to ~1e-8.
 
 Start `ω0` within the peak's width at the first η (a coarse scan with `get_ldos_cv`
-at η ≈ 0.1–0.2 finds it). `history` holds `(; eta, omega, energy, weight, residual)`
+at η ≈ 0.1–0.2 finds it), and take that η well below the distance to the next level the probe
+sees, further below if that level is brighter: at a larger η the quotient mixes the two, ω moves
+towards the brighter one, and the run can end, `converged`, on that one instead. `history` holds
+`(; eta, omega, energy, weight, residual)`
 per step, and `energy_step` is the last move of the energy, `|E − ω|` of the last
 step.
 

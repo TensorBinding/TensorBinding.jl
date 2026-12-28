@@ -339,10 +339,12 @@ end
 # One warning per session when a spin or Nambu factor is added to a Hamiltonian in another
 # layout than the binary one (0.3.0; to go in 0.4): its site
 # is not where the binary order of v0.2 put it, and code that reads `H.sites` by position
-# reads another site there, without an error.
+# reads another site there, without an error. Not for the copies the SCF loops make spinful for
+# themselves (_spinful_copy, 0.3.2): the one warning of a session went to those.
 function _note_factor_site(H::TBHamiltonian, f::Symbol)
     lay = getfield(H, :layout)
     lay isa BinaryLayout && return nothing
+    get(task_local_storage(), :tb_internal_factor, false) && return nothing
     where_ = lay isa ChainLayout ? "after the position bits" :
              "at the centre of the chain, between the y and the x bits"
     @warn "A $f factor added to a Hamiltonian in the $(_layout_name(lay)) layout sits " *
@@ -460,15 +462,16 @@ Peierls phases, complex hoppings). `H` must be Hermitian: for a non-Hermitian `H
 nonreciprocal hopping) the hole block is `−Hᵀ`, which is not built.
 
 - **Spinless + p-wave** (`type=:pwave`, or auto-selected when spinless + `:swave`):
-  `H_pair = Δ·(K_forward − K_backward)`, the antisymmetric nearest-neighbour
-  matrix required by Fermi statistics (`Δ(i,j) = −Δ(j,i)`).  This is the
+  the antisymmetric nearest-neighbour matrix required by Fermi statistics
+  (`Δ(i,j) = −Δ(j,i)`), `⟨n|H_pair|n+1⟩ = Δ` and `⟨n+1|H_pair|n⟩ = −Δ`.  This is the
   Kitaev chain.  `Δ` must be a `Number`.  1D only: on a 2D Hamiltonian (`H.Lx`
   set) the shifts run along the linear position index, i.e. along x and across the
   row ends, with no y bonds, and `add_superconductivity!` warns.
 - **Spinful + s-wave** (`add_spin!` called first, `type=:swave`):
   `H_pair = (i·σ_y)_spin ⊗ Δ(r)`, the standard BCS singlet Cooper-pair operator.
   On-site (s-wave) pairing is allowed here because the antisymmetry is carried
-  by the spin singlet factor `i·σ_y`.  `Δ` can be a `Number` or 1-arg `Function`.
+  by the spin singlet factor `i·σ_y`.  `Δ` can be a `Number` or 1-arg `Function`, real or
+  complex (a function with complex values, a phase that winds, since 0.3.2).
 - **Custom** (`type=:custom`): arbitrary pairing matrix via 2-arg function `Δ(i,j)`,
   compressed with TCI and checked against `Δ` on a sample of entries (`check=true`,
   the self-check of `hopping2MPO`; a build that passes is kept as it is).
@@ -555,12 +558,12 @@ function add_superconductivity!(H::TBHamiltonian, Δ;
             error("For type=:pwave, Δ must be a Number.  " *
                   "For spatially varying spinless pairing use type=:custom with a 2-arg Function Δ(i,j).")
         _warn_linear_index_2d(H, "add_superconductivity! (p-wave pairing)")
-        # H_pair = Δ·(Kf − Kb): antisymmetric NN pairing matrix.
+        # ⟨n|H_pair|n+1⟩ = Δ, ⟨n+1|H_pair|n⟩ = −Δ: the antisymmetric NN pairing matrix.
         # The τ- ⊗ H_pair† term handles the hole-particle sector automatically.
         pairingNNN(H.L, pos_s, Δ * MPO(pos_s, "Id"), 1)
     elseif type === :swave
         Δ isa Number   ? Δ * MPO(pos_s, "Id")            :
-        Δ isa Function ? get_diagonal_mpo(H.L, pos_s, Δ) :
+        Δ isa Function ? _diagonal_mpo_by_value(H.L, pos_s, Δ) :
         error("For type=:swave, Δ must be a Number or a 1-arg Function.")
     elseif type === :custom
         Δ isa Function ||
@@ -600,7 +603,7 @@ function add_superconductivity!(H::TBHamiltonian, Δ;
     _invalidate_cache!(H)
     # KPM scale of the BdG Hamiltonian (center 0): the normal blocks H and −H* lie within
     # ±(|center| + scale) of H, the pairing adds at most its norm ‖Δ̂‖ (|Δ| on site,
-    # 2|Δ| for the p-wave Δ K_f − Δ* K_b), padded by 10 %. Only when that bound is
+    # 2|Δ| for the p-wave Δ (K_f − K_b)), padded by 10 %. Only when that bound is
     # known: a scale set on H (not the DMRG sentinel 0) and a number Δ; otherwise the
     # scale stays 0 and is estimated by DMRG on first use. (Up to v0.1.1 an update
     # scale + 1.1|Δ| stood before _invalidate_cache!, which reset it to 0.)

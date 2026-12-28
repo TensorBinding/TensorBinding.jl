@@ -46,7 +46,7 @@ end
 
 """
     scf_magnetic_hubbard_gpu(H0, U; initial_up=nothing, initial_dn=nothing,
-                             background=0.5, Nel_up=H0.N ÷ 2, Nel_dn=H0.N ÷ 2,
+                             background=0.5, Nel_up=<half filling>, Nel_dn=<half filling>,
                              fermi=0.0, scale=(H0.scale == 0.0 ? nothing : H0.scale),
                              purification_scale_padding=1.05, max_scf_iter=30,
                              scf_tol=1e-6, mix=0.4, maxdim=100, cutoff=1e-8,
@@ -70,8 +70,8 @@ H_dn = H0_dn + U·diag(n_up   − background)
 
 There is no `density_method` keyword: the densities always come from McWeeny
 purification (grand-canonical at `fermi`); for particle-number-fixed SP2 use the
-CPU `scf_magnetic_hubbard`. `Nel_up`/`Nel_dn` only enter the `particle_error`
-recorded in `history`. A concrete purification `scale` is required so the GPU
+CPU `scf_magnetic_hubbard`. `Nel_up`/`Nel_dn` (default: half the states of each spin
+channel) only enter the `particle_error` recorded in `history`. A concrete purification `scale` is required so the GPU
 initial guess can be formed without estimating spectral bounds on CPU during
 the loop; it is multiplied by `purification_scale_padding`. A non-Hermitian `H0`
 (‖H0 − H0†‖/‖H0‖ above 1e-6) warns, once per session, as the CPU purifications do.
@@ -100,8 +100,8 @@ function scf_magnetic_hubbard_gpu(H0::TBHamiltonian, U::Union{Number, MPO};
                                   initial_up::Union{Nothing,MPS}=nothing,
                                   initial_dn::Union{Nothing,MPS}=nothing,
                                   background::Real = 0.5,
-                                  Nel_up::Int = H0.N ÷ 2,
-                                  Nel_dn::Int = H0.N ÷ 2,
+                                  Nel_up::Int = _half_filling_per_spin(H0),
+                                  Nel_dn::Int = _half_filling_per_spin(H0),
                                   fermi::Real = 0.0,
                                   scale::Union{Nothing,Real} = H0.scale == 0.0 ? nothing : H0.scale,
                                   purification_scale_padding::Real = 1.05,

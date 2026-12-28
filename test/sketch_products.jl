@@ -167,18 +167,9 @@ using TensorBinding: _sketch_sum, _sketch_mpo_sum, _sketch_apply, _sketch_produc
     end
 end
 
-# The sketches of the left blocks are held until the backward pass (0.3.1): a warning, once,
-# when they would take more than half of the free memory; a small product is quiet.
-struct _SketchFakeCore
-    dims::NTuple{3,Int}
-end
-Base.size(c::_SketchFakeCore, k::Int) = c.dims[k]
+# A pass that would take more than half of the free memory warns, once; a small one is quiet.
 @testset "sketched products: memory warning" begin
-    big = 2^20 * 32                      # the bond of the exact product at each cut
-    cols = cld(Int(Sys.free_memory() ÷ 16), big)   # enough test vectors to hold it all
-    terms = [(1.0, nothing, [_SketchFakeCore((1, 2, big)) for _ in 1:3])]
-    @test_logs (:warn, r"sketches of its left blocks") TensorBinding._warn_sketch_memory(
-        terms, 3, cols, ComplexF64)
-    small = [(1.0, nothing, [_SketchFakeCore((1, 2, 8)) for _ in 1:3])]
-    @test_logs TensorBinding._warn_sketch_memory(small, 3, 24, ComplexF64)
+    @test_logs (:warn, r"more than half of the free memory") TensorBinding._warn_sketch_memory(
+        Float64(Sys.total_memory()))
+    @test_logs TensorBinding._warn_sketch_memory(2.0^10)
 end

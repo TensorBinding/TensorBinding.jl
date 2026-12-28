@@ -101,19 +101,21 @@ function _require_square_lattice(H::TBHamiltonian, api::AbstractString)
 end
 
 # The diagonal of f in the binary order of the position sites (the cell-label forms of
-# add_onsite!: a number, f(n), f(ix, iy) with Lx, a vector).
+# add_onsite!: a number, f(n), f(ix, iy) with Lx, a vector). With `allow_complex` a number or a
+# function may have complex values (_diagonal_mpo_by_value); without, they throw an InexactError
+# (a Zeeman field or a coupling must be real).
 function _label_diagonal_mpo(H::TBHamiltonian, f; Lx = nothing, check::Bool = false,
-                             type = Float64)
+                             allow_complex::Bool = false)
     pos = position_sites(H)
     L = H.L
-    f isa Number && return get_diagonal_mpo(L, pos, x -> f; type)
+    build = allow_complex ? _diagonal_mpo_by_value : get_diagonal_mpo
+    f isa Number && return build(L, pos, x -> f)
     f isa AbstractVector && return get_diagonal_mpo(L, pos, f)
     if applicable(f, 0, 0)
         Nx = 2^something(Lx, H.Lx)
-        return get_diagonal_mpo(L, pos, i -> (n = round(Int, i) - 1; f(n % Nx, n ÷ Nx));
-                                check, type)
+        return build(L, pos, i -> (n = round(Int, i) - 1; f(n % Nx, n ÷ Nx)); check)
     elseif applicable(f, 0)
-        return get_diagonal_mpo(L, pos, i -> f(round(Int, i) - 1); check, type)
+        return build(L, pos, i -> f(round(Int, i) - 1); check)
     end
     error("unsupported f signature: a Number, f(n), f(ix, iy) or a vector f[n+1]")
 end
@@ -136,7 +138,7 @@ function _layout_add_onsite!(H::TBHamiltonian, f; layer = nothing, sublat = noth
     real_only(v) = isreal(v) ? real(v) : error(_BDG_COMPLEX_ONSITE_MSG)
     fb = !(has_aux(H, :nambu) && f isa Function) ? f :
          applicable(f, 0, 0) ? ((ix, iy) -> real_only(f(ix, iy))) : (n -> real_only(f(n)))
-    D = _label_diagonal_mpo(H, fb; Lx, check)
+    D = _label_diagonal_mpo(H, fb; Lx, check, allow_complex = true)
     has_aux(H, :nambu) && !_mpo_is_real(D) && error(_BDG_COMPLEX_ONSITE_MSG)
     pairs = Pair{Symbol, Any}[]
     if !isnothing(sublat)
@@ -316,7 +318,7 @@ function _layout_add_superconductivity!(H::TBHamiltonian, Δ; type::Symbol = :sw
         aux_embed(_pwave_2d_pairing(H, Δ, pairing; boundary = bnd, cutoff = cut), H)
     elseif type === :swave
         D = Δ isa Number ? Δ * MPO(position_sites(H), "Id") :
-            Δ isa Function ? _label_diagonal_mpo(H, n -> Δ(n + 1)) :
+            Δ isa Function ? _label_diagonal_mpo(H, n -> Δ(n + 1); allow_complex = true) :
             error("For type=:swave, Δ must be a Number or a 1-arg Function.")
         aux_embed(_to_chain_positions(D, H), H, :spin => ComplexF64[0 1; -1 0])
     elseif type === :custom

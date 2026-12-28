@@ -1,5 +1,5 @@
 #!/usr/bin/env julia
-# APSOS_exciton_ldos_gpu.jl
+# manuscript_exciton_ldos_gpu.jl
 #
 # GPU-accelerated spatial exciton LDOS A(X,ω) = ⟨X,X|δ(ω−H)|X,X⟩ via MPS Chebyshev
 # KPM with the HODC (Higher-Order Delta Chebyshev) reconstruction kernel.
@@ -17,7 +17,7 @@
 #   positions_<tag>.csv     — (num_x × 1) sampled exciton positions X (1-indexed)
 #
 # Usage:
-#   julia --project=@. APSOS_exciton_ldos_gpu.jl \
+#   julia --project=@. manuscript_exciton_ldos_gpu.jl \
 #     L t U V0 scale Ncheb maxdim Nomega Emin Emax num_x eta m_order cutoff domainwall OUTDIR \
 #     num_avg x_start x_end eta_shift
 #
@@ -32,7 +32,7 @@ using CUDA   # must be first — enables the NDTensors GPU backend
 using Dates, LinearAlgebra, DelimitedFiles
 using ITensors, ITensorMPS
 
-include(joinpath(@__DIR__, "../../../src/TensorBinding.jl"))
+include(joinpath(@__DIR__, "../../../../src/TensorBinding.jl"))
 using .TensorBinding
 # The published results were computed in the binary site order of v0.2: keep it, whatever
 # the package default (from 0.3.0 the builders use the layout that minimises the bonds).
@@ -80,7 +80,7 @@ end
 
 eta_eff = effective_hodc_eta(Ncheb, eta, eta_shift)
 
-println("[$(now())] APSOS_exciton_ldos_gpu starting")
+println("[$(now())] manuscript_exciton_ldos_gpu starting")
 println("[info] GPU device: $(CUDA.name(CUDA.device()))")
 println("[info] L=$L  t=$t  U=$U  V0=$V0  scale=$scale  domainwall=$domainwall")
 println("[info] Ncheb=$Ncheb  maxdim=$maxdim  Nomega=$Nomega  E=[$Emin, $Emax]")

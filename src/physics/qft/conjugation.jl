@@ -179,9 +179,12 @@ function conjugate_by_qft_exciton(H::TBHamiltonian, W; tol=1e-9, maxdim::Int=100
                         "(2L interleaved electron/hole qubits); got $L2.")
     R = L2 ÷ 2
 
-    # Single-particle QFT cores, as in conjugate_by_qft (momentum convention +k).
-    FTp = MPO(TCI.reverse(QuanticsTCI.quanticsfouriermpo(R; sign=+1.0, normalize=true)))  # applied first
-    FTm = MPO(TCI.reverse(QuanticsTCI.quanticsfouriermpo(R; sign=-1.0, normalize=true)))  # from the left
+    # Single-particle QFT cores, as in conjugate_by_qft (momentum convention +k), on indices of
+    # their own; for one bit the 2-point transform of _axis_qft_mpo.
+    core(sign) = R == 1 ? _axis_qft_mpo(1, sign, [Index(2, "QFT")]) :
+                 MPO(TCI.reverse(QuanticsTCI.quanticsfouriermpo(R; sign, normalize=true)))
+    FTp = core(+1.0)  # applied first
+    FTm = core(-1.0)  # from the left
 
     # Interleave the same core onto both registers (even sites via n=0, odd via
     # n=1), multiply the two halves into the full two-particle transform / inverse

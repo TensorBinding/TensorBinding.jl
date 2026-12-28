@@ -222,6 +222,27 @@ function _norm2_Ax(A::MPO, x::MPS)
     return real(scalar(E))
 end
 
+# An order-0 tensor as a dense one. Two contracted deltas (the identity sites of
+# interleave_mpo, where no link crosses the bond) leave a scalar in NDTensors' Diag storage,
+# and reading it with `[]`, as `scalar` and the next contraction do, overflows the stack on
+# Julia 1.14 (NDTensors 0.4.35): it is read by its linear index instead.
+function _dense_scalar(T::ITensor)
+    order(T) == 0 || return T
+    st = NDTensors.storage(ITensors.tensor(T))
+    return st isa NDTensors.Diag ? ITensor(st[1]) : T
+end
+
+# ‖A‖_F² of an MPO, contracted as ITensorMPS's inner(A, A), with every scalar on the way
+# made dense.
+function _norm2_mpo(A::MPO)
+    Ad = sim(linkinds, dag(A))
+    E  = _dense_scalar(Ad[1] * A[1])
+    for j in 2:length(A)
+        E = _dense_scalar(_dense_scalar(E * Ad[j]) * A[j])
+    end
+    return real(scalar(E))
+end
+
 # ‖(a0 + a1·A)x − b‖ read off the orthogonality centre of the direct sum
 # a0·x ⊕ a1·Ax ⊕ (−b), with Ax the untruncated product: accurate to ~eps of the largest
 # term, where the inner products cancel to ~√eps of it. `nothing` when the sum cannot be
@@ -276,7 +297,7 @@ function _linsolve_residual(A::MPO, b::MPS, x::MPS, a0::Number, a1::Number;
     r2  = abs2(a1) * _norm2_Ax(A, x) + nb2 - 2real(a1 * bAx)
     iszero(a0) || (r2 += abs2(a0) * nx2 + 2real(conj(a0) * a1 * inner(x', A, x)) -
                          2real(conj(a0) * inner(x, b)))
-    σ   = max(sqrt(real(inner(A, A)) / _site_space_dim(siteinds(x))),
+    σ   = max(sqrt(_norm2_mpo(A) / _site_space_dim(siteinds(x))),
               _opnorm_estimate(A, siteinds(x)))
     S   = (abs(a0) + abs(a1) * σ)^2 * nx2 + nb2
     f2  = max(_RESIDUAL_FLOOR_FACTOR * eps(Float64) * S, -r2)    # r2 < −f²: f² was too small
@@ -958,7 +979,11 @@ site space, and `1e-8` for the sketch, whose truncation is relative to the norm 
 it forms. The zip-up step truncates relative to the norm of H·Φₙ, which spreads over the
 register: at a fixed `1e-8` (the default up to 0.3.0) it lost the carry hop of a chain from
 about 2^26 sites (b off by 0.19 at 2^26, 0.41 from 2^28 to 2^40 from |x⟩⟨x| at the carry, so
-G 41–99 % off), which a cutoff of at most about 0.4/D keeps.
+G 41–99 % off), which a cutoff of at most about 0.4/D keeps. It keeps elements of
+the size of the largest ones: a much weaker bond at a carry, or what sets the ends of a chain apart
+from its bulk in an extended seed, needs a smaller one. Below a cutoff of `1e-11` the sums of the
+zip-up step, and those of `haydock_resolve_mpo`, are exact before they are truncated (0.3.2):
+ITensorMPS's own sum has a channel of relative weight w about 1e-16/w off.
 """
 function haydock_cf(H_mpo::MPO, seed::MPO, N_steps::Int;
                     maxdim::Int     = 200,
@@ -995,12 +1020,8 @@ function haydock_cf(H_mpo::MPO, seed::MPO, N_steps::Int;
             HPhi = apply(H_mpo, Phi_curr; maxdim=maxdim, cutoff=cutoff)
             a[n] = real(_hs_inner(Phi_curr, HPhi))
 
-            r = +(HPhi, (-a[n]) * Phi_curr; maxdim=maxdim)
-            ITensorMPS.truncate!(r; cutoff=cutoff)
-            if n > 1
-                r = +(r, (-b[n]) * Phi_prev; maxdim=maxdim)
-                ITensorMPS.truncate!(r; cutoff=cutoff)
-            end
+            r = _solver_sum(HPhi, (-a[n]) * Phi_curr; maxdim, cutoff)
+            n > 1 && (r = _solver_sum(r, (-b[n]) * Phi_prev; maxdim, cutoff))
         end
 
         b_next = sqrt(max(0.0, real(_hs_inner(r, r))))
@@ -1043,7 +1064,7 @@ end
 
 
 """
-    haydock_resolve_mpo(a, b, basis, z; maxdim=200, cutoff=1e-8) -> MPO
+    haydock_resolve_mpo(a, b, basis, z; maxdim=200, cutoff=nothing) -> MPO
 
 Reconstruct (z−H)⁻¹|seed⟩ as an MPO by solving the N×N Lanczos tridiagonal
 system and forming a linear combination of the Krylov basis MPOs:
@@ -1051,12 +1072,16 @@ system and forming a linear combination of the Krylov basis MPOs:
     (z·I − T) c = b[1]·e₁,   Π₀(z) = Σₙ c[n]·basis[n]
 
 where T has diagonal `a` and off-diagonal `b[2:]`, and b[1] = norm0.
+
+The sum is truncated after each term, at `maxdim` and `cutoff`: `min(1e-8, 0.1/D)` by default (0.3.2;
+`1e-8` up to 0.3.1), the rule of `haydock_cf`, D the dimension of the site space.
 """
 function haydock_resolve_mpo(a::AbstractVector, b::AbstractVector,
                               basis::Vector{<:MPO}, z::Number;
                               maxdim::Int  = 200,
-                              cutoff::Real = 1e-8)
+                              cutoff::Union{Nothing,Real} = nothing)
     N  = length(a)
+    cut = something(cutoff, min(1e-8, 0.1 / _site_space_dim(_mpo_ket_sites(basis[1]))))
     zc = ComplexF64(z)
     d  = [zc - a[n] for n in 1:N]
     ev = N > 1 ? ComplexF64[-b[n] for n in 2:N] : ComplexF64[]
@@ -1067,8 +1092,7 @@ function haydock_resolve_mpo(a::AbstractVector, b::AbstractVector,
 
     result = c[1] * basis[1]
     for n in 2:N
-        result = +(result, c[n] * basis[n]; maxdim=maxdim)
-        ITensorMPS.truncate!(result; cutoff=cutoff)
+        result = _solver_sum(result, c[n] * basis[n]; maxdim, cutoff = cut)
     end
     return result
 end

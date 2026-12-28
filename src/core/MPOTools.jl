@@ -381,6 +381,20 @@ function _sum_terms(terms::MPO...; cutoff::Real, maxdim = nothing)
     return W
 end
 
+# A + B, truncated, for the solvers that sum with ITensorMPS's default `+` (the
+# density-matrix sum). It diagonalises squared bond matrices, so whatever its cutoff a channel of
+# relative weight w comes out about eps/w off: in the Haydock recursion of a chain's bubble (D²
+# states) the bond across the middle was 0.4% off at D = 2^20, 4% at 2^21 and gone from 2^24. Below
+# a cutoff of 1e-11 the sum is therefore exact and truncated once, which keeps it to D = 2^30 at
+# least. At larger cutoffs the calls are those of 0.3.1.
+const _EXACT_SUM_CUTOFF = 1e-11
+function _solver_sum(A::MPO, B::MPO; cutoff::Real, maxdim::Int)
+    cutoff < _EXACT_SUM_CUTOFF && return _sum_terms(A, B; cutoff, maxdim)
+    r = +(A, B; maxdim)
+    ITensorMPS.truncate!(r; cutoff)
+    return r
+end
+
 # The same for profiles (MPS on the same sites), e.g. the SCF loops' Hartree coefficients and
 # mixing (0.3). ITensorMPS's default MPS `+` (alg = "densitymatrix") weighs its cutoff against
 # the inputs, not their sum: ρ − 0.5 with ρ = 0.5 + 0.1 at one site lost the 0.1 from

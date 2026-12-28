@@ -102,53 +102,58 @@ function _purification_product(product, fname::AbstractString, tensors...;
     return method === :kpm ? :zipup : _resolve_product(:purification, nothing, tensors...)
 end
 
-# The memory limit of the default sketch (0.3.1), in bytes. The sketched product holds a sketch
-# of every left block until its backward pass (core/Sketch.jl, _warn_sketch_memory): in the
-# McWeeny update about 3χ³ numbers per bond at χ (factors of bond χ and 2χ, 1.5χ columns at a
-# binding `maxdim`), plus the transients of one step, against the 8χ³ of the zip-up's largest
-# intermediate: 188 GB per pass at χ = 500 on 24 sites in ComplexF64 (92 GB of them held
-# sketches), where that intermediate is 16 GB. Under the default (`product = nothing`) a
-# sketched product whose next pass would need more than the limit (_sketch_pass_bytes, counted
-# where _sketch_compress sizes the pass: from the bonds of the two factors, `maxdim` and the
-# sketch size, so that the choice follows from the run, not from the machine) is computed by
+# The memory limit of the default sketch (0.3.1), in bytes. A sketched product that holds the
+# sketches of every left block needs about 3χ³ numbers per bond in the McWeeny update at χ
+# (factors of bond χ and 2χ, 1.5χ columns at a binding `maxdim`), plus the transients of one
+# step, against the 8χ³ of the zip-up's largest intermediate: 188 GB per pass at χ = 500 on 24
+# sites in ComplexF64, where that intermediate is 16 GB. Within a budget it recomputes part of
+# them and works in blocks (0.3.2; core/Sketch.jl, _sketch_plan), down to 42 GB there. Under the
+# default (`product = nothing`) every pass stays within the limit, and a product that no pass
+# worth running fits (_sketch_compress; counted from the bonds of the two factors, `maxdim` and
+# the sketch size, so that the choice follows from the run, not from the machine) is computed by
 # the zip-up instead (`_loop_product`), with a note once per session (and one for the floored
 # cutoff); the loop stays the true-metric one (exact sums, the residual from the exact
-# difference), only that product changes. 4 GiB: in the McWeeny update on two-level sites at a binding `maxdim` from χ ≈ 185 /
-# 167 / 155 on 2^20 / 2^30 / 2^40 states with real tensors, χ ≈ 146 / 132 / 122 with complex
-# ones; with `maxdim` well above the bond the first pass is sized from twice the bond of the
-# second factor (6χ columns), and the limit comes at χ ≈ 116 / 105 / 97 (real) and 92 / 83 / 77
-# (complex). Sites of more states reach it at a smaller χ, the P·P square at a larger one. A
-# `product = :sketch` you pass sketches every product. The vector recursions have no such limit:
-# the product they would fall back to, the density-matrix apply, holds environments of χ_x²χ_W²
-# numbers per bond, more than their sketches (χ_x·χ_W·1.5χ_x). A Ref, for tests, as
-# `_DEFAULT_LAYOUT` is for layouts.
+# difference), only that product changes. 4 GiB: in the McWeeny update on two-level sites the
+# zip-up comes from χ ≈ 310 / 280 / 270 on 2^20 / 2^30 / 2^40 states with real tensors, χ ≈ 245
+# / 220 / 210 with complex ones (185 / 167 / 155 and 146 / 132 / 122 in 0.3.1, where the passes
+# now start to recompute). With `maxdim` well above the bond the first pass is sized from twice
+# the bond of the second factor (6χ columns), recomputes from χ ≈ 116 / 105 / 97 (real) and 92 /
+# 83 / 77 (complex), and gets narrower where that no longer fits. Sites of more states reach the
+# limit at a smaller χ, the P·P square at a larger one. A `product = :sketch` you pass sketches
+# every product. The vector recursions have no such limit: the product they would fall back to,
+# the density-matrix apply, holds environments of χ_x²χ_W² numbers per bond, more than their
+# sketches (χ_x·χ_W·1.5χ_x). A Ref, for tests, as `_DEFAULT_LAYOUT` is for layouts.
 const _SKETCH_DEFAULT_LIMIT = Ref(2.0^32)
 
 # A·B in a true-metric purification loop: `_mpo_product(A, B; alg = product, …)`, except that
-# with `limit` (bytes; the default sketch) a sketched product whose next pass would need more is
-# the zip-up, assembled slice by slice (`_lean_product`, the product of `product = :lean`), at
+# with `limit` (bytes; the default sketch) a sketched product that does not fit in it is the
+# zip-up, assembled slice by slice (`_lean_product`, the product of `product = :lean`), at
 # the loop's cutoff but not below 1e-11 (at 1e-12 and below its eigen step stops resolving the
 # weights, and ITensors' zip-up switches to an SVD, which needs more memory; the default cutoff
 # is below 1e-11 from about 2^24 states, and a note of its own says so), then truncated once at the
-# loop's cutoff and `maxdim`, as the 0.3.0 loop truncated each product. Returns the product and
-# whether it fell back; the flags `info` of a product that fell back are cleared.
+# loop's cutoff and `maxdim`, as the 0.3.0 loop truncated each product. Returns the product,
+# whether it fell back, and whether the limit changed it at all (a zip-up, or a sketch narrower
+# than without the limit); the flags `info` of a product that fell back are cleared.
 function _loop_product(A::MPO, B::MPO; product::Symbol, limit, cutoff::Real, maxdim, seed,
                        info, name::AbstractString)
     (limit === nothing || product !== :sketch) &&
-        return _mpo_product(A, B; alg = product, cutoff, maxdim, seed, info), false
+        return _mpo_product(A, B; alg = product, cutoff, maxdim, seed, info), false, false
     _check_sketch_host(A, B)
-    P = _sketch_product(A, B; cutoff, maxdim, seed, info, limit)
-    P isa _OverLimit || return P, false
+    flags = info === nothing ? Ref{Any}(nothing) : info
+    P = _sketch_product(A, B; cutoff, maxdim, seed, info = flags, limit)
+    P isa _OverLimit || return P, false, flags[].narrowed
     lo = max(cutoff, 1e-11)
-    msg = "$name purification: the default product, the sketch, would need about " *
-          "$(round(P.bytes / 2^30; digits = 1)) GiB for this product, above the default's " *
-          "limit of $(round(limit / 2^30; digits = 1)) GiB, so such products are computed by the " *
+    gib(b) = "$(round(b / 2^30; sigdigits = 3)) GiB"
+    msg = "$name purification: the default product, the sketch, needs at least " *
+          "$(gib(P.bytes)) for this product, above the default's " *
+          "limit of $(gib(limit)), so such products are computed by the " *
           "zip-up (assembled as for product = :lean" *
           (lo > cutoff ? ", at cutoff 1e-11 rather than the loop's " *
                          "$(round(cutoff; sigdigits = 2))" : "") *
           ", then truncated at the loop's cutoff), which needs less memory but truncates " *
           "outside the true metric: the boundary content of the projector is less reliable. " *
-          "product = :sketch sketches every product, with that memory."
+          "product = :sketch sketches every product, without that limit (about $(gib(P.free)) " *
+          "for this one)."
     # once per session for each wording, so that the floored cutoff is announced the first time
     # it applies
     if lo > cutoff
@@ -159,12 +164,12 @@ function _loop_product(A::MPO, B::MPO; product::Symbol, limit, cutoff::Real, max
     info === nothing || (info[] = nothing)
     Z = _lean_product(A, B; cutoff = lo, maxdim)
     ITensorMPS.truncate!(Z; cutoff, maxdim)
-    return Z, true
+    return Z, true, true
 end
 
-# The projectors of default loops in which the limit above made some products zip-ups, keyed
-# by the MPO and held weakly: the density cache records them as `:sketch_limited`, which a
-# default request reuses and a `product = :sketch` one does not (_cached_density).
+# The projectors of default loops in which the limit above made some products zip-ups or
+# narrower sketches, keyed by the MPO and held weakly: the density cache records them as
+# `:sketch_limited`, which a default request reuses and a `product = :sketch` one does not (_cached_density).
 const _SKETCH_LIMITED = WeakKeyDict{MPO,Bool}()
 
 _mark_limited(ρ::MPO, limited::Bool) = (limited && (_SKETCH_LIMITED[ρ] = true); ρ)
@@ -218,22 +223,29 @@ const _MCWEENY_PATIENCE = 3
 # of `best` is at `maxdim` (a direct sign that the bond limits the projector) or the residual
 # is above 30√cutoff, once per session; and every time when the residual is above 1e-2 or
 # not finite (the projector is then wrong, not merely truncated). Quiet is not correct: a run
-# at the floor can still have lost the boundary of the system (see `mcweeny_purify`). With
+# at the floor can still have lost the boundary of the system (see `mcweeny_purify`). A run that
+# ended at `maxiters` may simply need more of them, and the cause says so (0.3.2). With
 # `fell` (some products of the loop were zip-ups under the default's memory limit,
 # _loop_product) the cause adds them, and does not suggest `product = :densitymatrix`, which
 # needs far more memory at such bonds.
 function _warn_not_purified(name::AbstractString, tol, cutoff, maxdim, best::MPO, best_err,
-                            best_iter, reason; fell::Bool = false)
+                            best_iter, reason; fell::Bool = false,
+                            which::AbstractString = "the iterate with the smallest ‖ρ²−ρ‖",
+                            offset::Union{Nothing,Real} = nothing)     # Tr ρ − Nel, of SP2
     best_err < tol && return nothing
     severe  = !isfinite(best_err) || best_err > 1e-2
     limited = maxlinkdim(best) >= maxdim
     (severe || limited || best_err > 30 * sqrt(cutoff)) || return nothing
     what = best_iter == 0 ?
         "no iterate had a finite residual, and the input is returned" :
-        "the iterate with the smallest ‖ρ²−ρ‖ is returned (iteration $best_iter, " *
-        "‖ρ²−ρ‖/‖ρ‖ = $best_err)"
+        "$which is returned (iteration $best_iter, " *
+        "‖ρ²−ρ‖/‖ρ‖ = $best_err" *
+        (offset === nothing ? ")" : ", Tr ρ − Nel = $(round(offset; sigdigits = 2)))")
     cause = limited ?
         "its bond is at maxdim = $maxdim, which limits the projector (raise maxdim)" :
+        startswith(reason, "maxiters") ?
+        "raise maxiters, unless the residual has stopped falling: at a floor set by the " *
+        "truncation (cutoff, maxdim, the MPO product) or by states at the Fermi level" :
         fell ?
         "the residual stalls at a floor set by the truncation (cutoff, maxdim) or by states " *
         "at the Fermi level" :
@@ -242,7 +254,7 @@ function _warn_not_purified(name::AbstractString, tol, cutoff, maxdim, best::MPO
         "the Fermi level"
     fell && (cause *= "; some products were computed by the zip-up, at a cutoff of at least " *
                       "1e-11, because their sketch would need more than the default's memory " *
-                      "limit (product = :sketch sketches every product, with that memory)")
+                      "limit (product = :sketch sketches every product, without that limit)")
     msg = "$name purification stopped without reaching tol = $tol ($reason): $what; $cause."
     if severe
         @warn msg _id=Symbol(name, :_not_purified_severe)
@@ -346,7 +358,7 @@ const _DENSITY_KEY = WeakKeyDict{MPO,Tuple}()
 #   zip-up or lean one, which the default (`:sketch`) would not have returned: a marker after
 #   an RPA bubble purifies again rather than take the bubble's projector. Where the default
 #   falls back to the zip-up (QN blocks, device arrays), it reuses any, as up to 0.3.0. A
-#   default loop whose memory limit made some products zip-ups is recorded as `:sketch_limited`
+#   default loop whose memory limit changed some products is recorded as `:sketch_limited`
 #   (_SKETCH_LIMITED): the default reuses it, `product = :sketch` does not;
 # - for `:any` (internal: the RPA bubbles, which purify with the zip-up), any, so that a
 #   projector computed first with `get_density(H; product)` serves them.
@@ -472,8 +484,9 @@ bond is at `maxdim`, or the residual is above 30√`cutoff` (once per session), 
 - `verbose`  : print the residual every 15 iterations
 - `product`  : the MPO × MPO product (0.3). `nothing` (default, 0.3.1) is the purifications'
                default, `:sketch` (`:zipup` on QN blocks and on arrays on a device, which
-               the sketch does not take; `:zipup` up to 0.3.0), whose products that would
-               need more than 4 GiB are zip-ups inside the same loop (see **Products**).
+               the sketch does not take; `:zipup` up to 0.3.0), kept within 4 GiB per
+               pass: a product that would need more recomputes part of its sketch, then
+               narrows it, and is a zip-up if even that does not fit (see **Products**).
                `:sketch`, `:densitymatrix`, `:exact` or `:wide` truncate in the
                true metric (core/MPOTools.jl §8): exact sums, the residual from the exact
                difference and the size-aware cutoff above. `:zipup` is the 0.2 loop (see
@@ -539,21 +552,24 @@ environments hold up to 4χ⁴ numbers per bond in the update product, whose sec
 bond 2χ (~0.3 GB per bond at χ = 48 in ComplexF64, 1 GB at χ = 64; it warns above half the
 free memory): χ ≈ 50–64 in 2D. `:exact` holds the full product (bond χ²): small systems only.
 At χ in the hundreds `:sketch` is the true-metric product that fits (`:wide` at 4·`maxdim`
-costs ~16× the zip-up), but it holds a sketch of every left block until its backward pass,
-about 3χ³ numbers per bond in the update product against the 8χ³ of the zip-up's largest
-intermediate (0.3 GB more at χ = 96 on 14 sites; at χ = 500 on 24 sites in ComplexF64, 92 GB
-of sketches and 188 GB with the transients of a step, where that intermediate is 16 GB; it
-warns above half the free memory). The default therefore computes by the zip-up each product
-whose pass would need more than 4 GiB (0.3.1): in the update on two-level sites at a binding
-`maxdim` from χ ≈ 185 / 167 / 155 on 2^20 / 2^30 / 2^40 states (146 / 132 / 122 in complex
-numbers), and from χ ≈ 116 / 105 / 97 (92 / 83 / 77) with `maxdim` well above the bond, where
-the sketch is sized from twice the bond of the second factor. Such a product is assembled as
-for `:lean`, at the loop's cutoff but not below 1e-11 (the default cutoff is lower from about
-2^24 states), and truncated once at the loop's cutoff; the loop keeps its exact sums and its
-residual. The default decides from the bonds, `maxdim` and the sketch size, not from the free
-memory, and says so once per session; `product = :sketch` sketches every product. The zip-up
-runs at such χ (`:lean` where its intermediate does not
-fit in memory), with the stop at the residual minimum, but the boundary content of its
+costs ~16× the zip-up). The sketches of the left blocks take about 3χ³ numbers per bond in the
+update product, against the 8χ³ of the zip-up's largest intermediate: a pass that holds them
+all needs 188 GB at χ = 500 on 24 sites in ComplexF64 with the transients of a step, where that
+intermediate is 16 GB. Since 0.3.2 a pass that would need more than 8 GiB recomputes part of its
+sketches and works in blocks of vectors, which leaves the result as it is to rounding: 42 GB
+there, for up to two thirds more arithmetic (it warns above half the free memory). The default
+keeps every pass within 4 GiB in this way. Where that is not enough and `maxdim` is well above
+the bond, whose first sketch is sized for twice the bond of the second factor, it takes the
+widest sketch that fits (in the update on two-level sites from χ ≈ 190 / 170 / 160 on 2^20 /
+2^30 / 2^40 states, 150 / 135 / 125 in complex numbers), and a product that still does not fit
+is computed by the zip-up: from χ ≈ 310 / 280 / 270 (245 / 220 / 210), or below where the
+narrower sketch turns out not to cover the bond. Such a product is assembled as for `:lean`, at the loop's
+cutoff but not below 1e-11 (the default cutoff is lower from about 2^24 states), and truncated
+once at the loop's cutoff; the loop keeps its exact sums and its residual. The default decides
+from the bonds, `maxdim` and the sketch size, not from the free memory, and announces a zip-up
+once per session; `product = :sketch` sketches every product. The zip-up runs at such χ
+(`:lean` where its intermediate does not fit in memory), with the stop at the residual
+minimum, but the boundary content of its
 projector (edges, domain walls) is not reliable. For a local Chern marker evaluate the
 columns of P (`chern_marker(…; evaluation = :columns)`, or `sequential = true`) rather than
 operator products.
@@ -600,7 +616,7 @@ With a true-metric `product` an iteration is instead `ρ² = _mpo_product(ρ, ρ
 `ρ ← _mpo_product(ρ, M)`, each product truncated once at (`cutoff`, `maxdim`) in the true
 metric (`trunc` is then not used), with scalars of the element type of `ρ`. With
 `sketch_limit` (bytes; `mcweeny_purify` passes `_SKETCH_DEFAULT_LIMIT[]` for the default
-`:sketch`) a sketched product whose next pass would need more is a zip-up (`_loop_product`),
+`:sketch`) a sketched product that does not fit in it is a zip-up (`_loop_product`),
 and the iterate returned is recorded in `_SKETCH_LIMITED`.
 
 **Stop rule (0.3).** For a spectrum in [0, 1] the map x ↦ 3x² − 2x³ takes g = x(1 − x) to
@@ -624,14 +640,14 @@ function _mcweeny_iterate(ρ::MPO; maxiters::Int, maxdim::Int, cutoff::Real, tol
     trunc_kwargs = _trunc_kwargs(trunc, maxdim, cutoff)
     true_metric  = !_zipup_loop(product)
     sk = product === :sketch ? Ref{Any}(nothing) : nothing   # flags of the last product
-    limited = false                                          # a product over sketch_limit
+    fell, limited = false, false       # sketch_limit made a product a zip-up; changed one
     best, best_res, best_err, best_iter, stale = ρ, Inf, Inf, 0, 0
     reason = "maxiters = $maxiters reached"
     for iter in 1:(maxiters + 1)
         if true_metric
-            ρ2, fell = _loop_product(ρ, ρ; product, limit = sketch_limit, cutoff, maxdim,
+            ρ2, z, c = _loop_product(ρ, ρ; product, limit = sketch_limit, cutoff, maxdim,
                                      seed = 2iter, info = sk, name = "McWeeny")
-            limited |= fell
+            fell |= z; limited |= c
             err, res = _idempotency_distances(ρ, ρ2)
         else
             ρ2  = _mpo_sq(ρ; maxdim, cutoff, trunc, product)
@@ -657,9 +673,9 @@ function _mcweeny_iterate(ρ::MPO; maxiters::Int, maxdim::Int, cutoff::Real, tol
             T = eltype(ρ[1])
             ρ_inte = _dsum(T(3) * ρ, T(-2) * ρ2)
             ITensorMPS.truncate!(ρ_inte; cutoff, maxdim = 2maxdim)
-            ρ, fell = _loop_product(ρ, ρ_inte; product, limit = sketch_limit, cutoff, maxdim,
+            ρ, z, c = _loop_product(ρ, ρ_inte; product, limit = sketch_limit, cutoff, maxdim,
                                     seed = 2iter + 1, info = sk, name = "McWeeny")
-            limited |= fell
+            fell |= z; limited |= c
         else
             ρ_inte = +(3.0 * ρ , -2.0 * ρ2; cutoff)
             ρ  = _zipup_apply(ρ, ρ_inte; maxdim, cutoff, product)
@@ -668,8 +684,7 @@ function _mcweeny_iterate(ρ::MPO; maxiters::Int, maxdim::Int, cutoff::Real, tol
         after_step === nothing || after_step()
     end
     _warn_sketch_blind("McWeeny", sk, maxdim)
-    _warn_not_purified("McWeeny", tol, cutoff, maxdim, best, best_err, best_iter, reason;
-                       fell = limited)
+    _warn_not_purified("McWeeny", tol, cutoff, maxdim, best, best_err, best_iter, reason; fell)
     return _mark_limited(best, limited)
 end
 
@@ -694,8 +709,19 @@ Convergence is quadratic.
 The iteration stops when the residual ‖ρ²−ρ‖/‖ρ‖ is below `tol`, after `maxiters`
 iterations, or once Tr(ρ²) > Tr(ρ): the spectrum has then left `[0, 1]`, which
 only truncation (or an invalid `ρ0`) can do, and the map would amplify it (see
-`_sp2_iterate`); the iterate with the smallest residual is returned in that case,
-or an error thrown when that residual is still 0.1 or more.
+`_sp2_iterate`). Short of `tol` the iterate with the smallest bound on its distance to the
+projector onto `Nel` states, from its residual and traces, is returned (0.3.2; up to 0.3.1 the
+last one after `maxiters`), with a warning when it is far from a projector, as in
+`mcweeny_purify`; in the case Tr(ρ²) > Tr(ρ) an error is thrown when no residual was below 0.1.
+
+SP2 needs a gap above the `Nel`-th level. On an **open shell**, a degenerate level that `Nel`
+fills in part (a ring at half filling, a doublet with one electron), there is no projector to
+converge to. The loop keeps the level at one fractional filling, usually until `maxiters`, and
+the warning above follows with Tr ρ about one off `Nel`; with many iterations rounding can split
+the level into an arbitrary state, which can fail to be Hermitian. An idempotent result warns
+(0.3.2) when ‖ρ − ρ†‖ is above 1e-2 ‖ρ‖ (and 10 times the residual), or Tr ρ off by more than
+0.5 and 30 √cutoff `Nel`. That shows an open shell on small systems; on large ones it can pass
+unnoticed. Choose an `Nel` that fills the level, or lift the degeneracy.
 
 The spectrum of `ρ0` must lie in `[0, 1]`; normalise with
 `ρ0 = (Id - H/scale) / 2` if starting from scratch.
@@ -703,8 +729,9 @@ The spectrum of `ρ0` must lie in `[0, 1]`; normalise with
 # Arguments
 - `ρ0`    : initial density matrix MPO with spectrum ⊆ [0,1]
 - `Nel`   : target electron number (Tr of the converged projector)
-- remaining kwargs: same as `mcweeny_purify` (`cutoff`, `product`: see there); the stop
-  at the residual minimum of `mcweeny_purify` is not SP2's, which has the stop above
+- remaining kwargs: same as `mcweeny_purify` (`cutoff`, `product`: see there). SP2 does not
+  stop early when its residual stops falling, as `mcweeny_purify` does: it is not monotone
+  in SP2
 """
 function sp2_purify(ρ0::MPO, Nel::Real;
                     maxiters::Int   = 40,
@@ -747,16 +774,23 @@ outweigh what is left of the genuine non-idempotency Σ x(1 − x), Tr ρ² > Tr
 map then amplifies them: an eigenvalue 1 + δ becomes 1 + 2δ under ρ², and, since it
 also raises Tr ρ², the rule Tr ρ² ≥ `Nel` keeps choosing ρ² (likewise −δ under
 2ρ − ρ²), so the residual doubles every iteration until the MPO overflows to NaN.
-At that point the loop returns the iterate with the smallest residual seen so far,
-or, when that residual is still 0.1 or more, throws an error: then no iterate came
+At that point the loop returns the best iterate seen so far (below), or, when no
+residual ‖ρ² − ρ‖/‖ρ‖ was below 0.1, throws an error: then no iterate came
 near a projector, and the spectrum left [0, 1] because the input is not a valid
 guess (a non-Hermitian Hamiltonian, or a scale below its spectral radius), where
 SP2 used to overflow to NaN or return whatever the last iteration gave.
-The stop cannot fire in exact arithmetic, and a run in which it does not fire returns
-what it returned up to v0.1.1. It replaces the runaway (to NaN, or to a
+The stop cannot fire in exact arithmetic. It replaces the runaway (to NaN, or to a
 matrix far from a projector at `maxiters`) of SP2 runs whose truncation floor lies
 above `tol`: with the default cutoff 1e-8 the floor was 1e-5 to 1e-3 on the small
 chains tested, against the default tol = 1e-5.
+
+**The best iterate (0.3.2).** After `maxiters` updates the last iterate is evaluated too, and the
+one with the smallest `_sp2_distance_bound` is returned (up to 0.3.1 the last one, unevaluated).
+The residual alone does not order the iterates of SP2: early ones can be close to a projector
+onto another number of states (on a 64-site chain with 60 electrons, gap 0.02, the smallest
+‖ρ² − ρ‖ picked iterates up to 4.5× further from the projector than the last one). There is no
+stop on a residual that has ceased to fall either: an update can raise x(1 − x) (ρ² does above
+x = 0.62). The matrix returned is checked by `_warn_sp2_result`.
 """
 function _sp2_iterate(ρ::MPO, Nel::Real; maxiters::Int, maxdim::Int, cutoff::Real,
                       tol::Real, trunc::Tuple = (:maxdim, :cutoff),
@@ -766,29 +800,40 @@ function _sp2_iterate(ρ::MPO, Nel::Real; maxiters::Int, maxdim::Int, cutoff::Re
     add_kwargs   = _trunc_kwargs(add_trunc, maxdim, cutoff)
     true_metric  = !_zipup_loop(product)
     sk = product === :sketch ? Ref{Any}(nothing) : nothing   # flags of the last product
-    limited = false                                          # a product over sketch_limit
-    best, best_err = ρ, Inf
-    for iter in 1:maxiters
+    fell, limited = false, false       # sketch_limit made a product a zip-up; changed one
+    best, best_bound, best_err, best_iter, best_offset = ρ, Inf, Inf, 0, nothing
+    low_err = Inf                                            # the smallest ‖ρ²−ρ‖/‖ρ‖ so far
+    reason = "maxiters = $maxiters reached"
+    for iter in 1:(maxiters + 1)
         if true_metric
-            ρ2, fell = _loop_product(ρ, ρ; product, limit = sketch_limit, cutoff, maxdim,
+            ρ2, z, c = _loop_product(ρ, ρ; product, limit = sketch_limit, cutoff, maxdim,
                                      seed = iter, info = sk, name = "SP2")
-            limited |= fell
-            err = first(_idempotency_distances(ρ, ρ2))
+            fell |= z; limited |= c
+            err, res = _idempotency_distances(ρ, ρ2)
         else
             ρ2  = _mpo_sq(ρ; maxdim, cutoff, trunc, product)
-            err = _idempotency_error(ρ, ρ2)
+            err, res = _idempotency_residuals(ρ, ρ2)
         end
-        progress === nothing || progress(iter, err, ρ)
-        err < tol && break
-        err < best_err && ((best, best_err) = (ρ, err))
-        tr_ρ2 = real(tr(ρ2))
+        iter <= maxiters && progress !== nothing && progress(iter, err, ρ)
+        tr_ρ, tr_ρ2 = real(tr(ρ)), real(tr(ρ2))
+        bound = _sp2_distance_bound(res, tr_ρ, tr_ρ2, Nel)
+        if err < tol || bound < best_bound
+            # relative to ‖ρ‖, or absolute where ‖ρ‖ < 1 (no occupied state: err stays near 1)
+            best, best_bound, best_err, best_iter = ρ, bound, min(err, res), iter
+            best_offset = tr_ρ - Nel
+        end
+        (err < tol || iter > maxiters) && break
+        err < low_err && (low_err = err)
         # Spectrum outside [0, 1]: the noise floor is reached (see above), unless no
         # iterate came near a projector.
-        if tr_ρ2 > real(tr(ρ))
-            best_err < 0.1 &&
-                (_warn_sketch_blind("SP2", sk, maxdim); return _mark_limited(best, limited))
+        if tr_ρ2 > tr_ρ
+            if low_err < 0.1
+                reason = "Tr ρ² > Tr ρ at iteration $iter: the truncation pushed the " *
+                         "spectrum out of [0, 1]"
+                break
+            end
             error("SP2 purification failed: the spectrum left [0, 1] (Tr ρ² > Tr ρ) at " *
-                  "iteration $iter with the smallest residual ‖ρ²−ρ‖/‖ρ‖ still $best_err. " *
+                  "iteration $iter with the smallest residual ‖ρ²−ρ‖/‖ρ‖ still $low_err. " *
                   "Check that the Hamiltonian is Hermitian and that its scale bounds the " *
                   "spectrum (ρ0 needs its spectrum in [0, 1]).")
         end
@@ -808,7 +853,54 @@ function _sp2_iterate(ρ::MPO, Nel::Real; maxiters::Int, maxdim::Int, cutoff::Re
         after_step === nothing || after_step()
     end
     _warn_sketch_blind("SP2", sk, maxdim)
-    return _mark_limited(ρ, limited)
+    # an idempotent result can still be another matrix than the projector: one warning, not two
+    (best_err <= 1e-2 && _warn_sp2_result(best, best_err, Nel, cutoff)) ||
+        _warn_not_purified("SP2", tol, cutoff, maxdim, best, best_err, best_iter, reason; fell,
+                           offset = best_offset,
+                           which = "the iterate with the smallest bound on its distance to the " *
+                                   "projector onto Nel states")
+    return _mark_limited(best, limited)
+end
+
+# A bound on ‖ρ − P‖_F, P the projector onto the Nel lowest states, for an iterate ρ of SP2 from a
+# spectrum in [0, 1] (0.3.2), out of what the loop has computed: res = ‖ρ² − ρ‖, Tr ρ and Tr ρ².
+# ρ shares its eigenvectors with P. With y = min(x, 1 − x) for each eigenvalue x,
+#   res² = Σ y²(1 − y)² ≥ Σ y²/4,
+# and a state adds y² to ‖ρ − P‖² if x is on its side of 1/2 (above when occupied), (1 − y)² ≤ 1
+# if not. Both maps, x² and 2x − x², keep the order of the eigenvalues, so the states on the wrong
+# side are all occupied or all empty, and their number is w = |#(x > 1/2) − Nel|. As
+#   #(x > 1/2) = Tr ρ + Σ_{x>1/2} y − Σ_{x≤1/2} y  and  Σ y ≤ 2 Σ y(1 − y) = 2 Tr(ρ − ρ²),
+# w ≤ |Tr ρ − Nel| + 2 Tr(ρ − ρ²), and w = 0 if that is below 1. So ‖ρ − P‖² ≤ 4 res² + w.
+# w < 1 needs an integer Nel. Truncation breaks the premises at its floor, where the bound still
+# orders the iterates. On an open shell (the level at x·I, no projector to reach) it prefers the
+# iterate with that level fullest, Tr ρ ≈ Nel + 0.8 for a doublet, which warns.
+function _sp2_distance_bound(res::Real, tr_ρ::Real, tr_ρ2::Real, Nel::Real)
+    w = abs(tr_ρ - Nel) + 2abs(tr_ρ - tr_ρ2)
+    return sqrt(4res^2 + (w < 1 ? zero(w) : w))
+end
+
+# Whether an idempotent result of SP2 is the projector onto `Nel` states (0.3.2). On an open
+# shell (`Nel` inside a degenerate level) the loop has none to converge to. The block of the level
+# is x·I in exact arithmetic, and the rule Tr ρ² ≥ Nel moves x up and down without end (such a run
+# ends at `maxiters`, far from idempotent: _warn_not_purified). After many iterations rounding can
+# make the block non-normal and part its eigenvalues to 0 and 1. The matrix is then idempotent with
+# trace Nel, so neither residual nor trace shows it, but it is not Hermitian. The thresholds lie
+# above what the truncation does to a gapped H: the skew of a sketched product at a binding
+# `maxdim` is up to about twice the residual `err` = ‖ρ²−ρ‖/‖ρ‖. Relative to ‖ρ‖ and Nel, they see
+# one level on small systems only.
+function _warn_sp2_result(ρ::MPO, err::Real, Nel::Real, cutoff::Real)
+    defect = _hermiticity_defect(ρ)
+    offset = real(tr(ρ)) - Nel
+    floor = 30 * sqrt(cutoff)
+    skew = defect > max(1e-2, floor, 10err)
+    off  = abs(offset) > max(0.5, floor * abs(Nel))
+    (skew || off) || return false
+    @warn "SP2 purification: the matrix returned is not the projector onto Nel = $Nel states: " *
+          "‖ρ−ρ†‖/‖ρ‖ = $(round(defect; sigdigits = 2)), " *
+          "Tr ρ − Nel = $(round(offset; sigdigits = 2)). SP2 needs a gap above the Nel-th level; the " *
+          "usual cause is an open shell, a degenerate level that Nel fills in part. Choose an " *
+          "Nel that fills the level, or lift the degeneracy." _id=:sp2_not_the_projector
+    return true
 end
 
 
@@ -829,7 +921,11 @@ the required input range for both `mcweeny_purify` and `sp2_purify`.
 
 The `TBHamiltonian` overload calls `_ensure_scale!` automatically and
 accounts for a non-zero spectral center; `ϵF` shifts the level of the guess,
-ρ₀ = (I − (H − (center + ϵF)·I)/scale) / 2.
+ρ₀ = (I − (H − (center + ϵF)·I)/scale) / 2. For |ϵF| > 0.7·scale it is
+ρ₀ = I/2 − 3/(4(scale + |ϵF|))·(H − (center + ϵF)·I), whose eigenvalues stay in [−1/4, 5/4],
+where McWeeny sends each to its own side of the Fermi level (0.3.2; up to 0.3.1 the states at
+the far band edge could end on the wrong side from |ϵF| ≈ 0.73·scale on). Both forms take
+the spectrum of H inside center ± scale.
 
 The sum is exact, as a term sum (a direct sum, then one `truncate!` at the term-sum rule
 of the site space, `maxdim` as a cap; core/MPOTools.jl §7), so ρ₀ holds H as built.
@@ -869,10 +965,25 @@ end
 # T of H) with `maxdim` as a cap: the guess of the methods above, also formed from GPU MPOs
 # by _purification_initial_guess_gpu (gpu/purification.jl). `cutoff` is accepted and not
 # used (0.3; up to 0.2 the sum and the truncation ran at it).
+#
+# McWeeny takes an eigenvalue x of ρ₀ to the side of 1/2 it starts on while |x − 1/2| < √3/2;
+# beyond that it comes out on the wrong side, still idempotent. On a window that just holds
+# the spectrum |x − 1/2| ≤ (scale + |ϵF|)/(2 scale), which passes √3/2 at |ϵF| = (√3 − 1) scale
+# ≈ 0.73 scale: from 0.7 scale on, the slope −λ of the guess is reduced to
+# λ = 3/(4 (scale + |ϵF|)), so that |x − 1/2| ≤ 3/4 at any ϵF, inside the window or not
+# (0.3.2). The converged P does not depend on λ. All of this takes the spectrum inside
+# center ± scale: a window it has outgrown (a mean-field H at a fixed `scale`) reaches the
+# wrong side at a smaller |ϵF|.
 function _linear_density_guess(H_mpo::MPO, Id::MPO; ϵF::Real, center::Real, scale::Real,
                                maxdim::Int, cutoff = nothing)
-    coeff_I  = 0.5 + (ϵF + center) / (2 * scale)
-    coeff_H  = -0.5 / scale
+    if abs(ϵF) <= 0.7 * abs(scale)
+        coeff_I = 0.5 + (ϵF + center) / (2 * scale)
+        coeff_H = -0.5 / scale
+    else
+        λ       = 0.75 / (abs(scale) + abs(ϵF))
+        coeff_I = 0.5 + λ * (ϵF + center)
+        coeff_H = -λ
+    end
     D        = _site_space_dim(_mpo_ket_sites(H_mpo))
     return _sum_terms(coeff_I * Id, coeff_H * H_mpo;
                       cutoff = _kpm_shift_cutoff(D, eltype(H_mpo[1])), maxdim)
@@ -888,9 +999,10 @@ caches the result in `H._density_cache` (recorded with `ϵF`, which `get_density
 checks), and returns the purified density matrix. `cutoff` and `product`: see
 `mcweeny_purify(ρ0)`.
 
-`ϵF` shifts the Fermi level of the initial guess ρ₀ = (I − (H − (center + ϵF)·I)/scale) / 2
-(see `purification_initial_guess`), allowing purification to target a band other
-than half-filling. Default `0.0`.
+`ϵF` is the Fermi level measured from `H.center` (not an absolute energy, unlike the `ϵF` of the
+KPM density): it shifts the level of the initial guess, ρ₀ = (I − (H − (center + ϵF)·I)/scale) / 2
+up to |ϵF| = 0.7·scale and a line of smaller slope beyond (see `purification_initial_guess`),
+allowing purification to target a band other than half-filling. Default `0.0`.
 """
 function mcweeny_purify(H::TBHamiltonian;
                         ϵF::Real        = 0.0,
@@ -961,8 +1073,8 @@ and the default (`product = nothing`) takes one purified with a true-metric prod
 leave (0.3.1; up to 0.3.0 the default, `:zipup` and `:lean` took any, and the default still
 does where it falls back to `:zipup`, on QN blocks and on arrays on a device). The RPA
 bubbles take any. The `:kpm` density is reused at its key whatever the product. A
-default projector whose loop computed some products by the zip-up (the memory limit of the
-default sketch, see `mcweeny_purify`) serves the default, not `product = :sketch`. Any other
+default projector whose loop computed some products by the zip-up or with a narrowed sketch (the
+memory limit of the default, see `mcweeny_purify`) serves the default, not `product = :sketch`. Any other
 is recomputed (and replaced). Set
 `H._density_cache = nothing` to force a fresh computation. An unknown `method` is an
 error even when a density matrix is cached (up to v0.1.1 the cache answered every
@@ -974,8 +1086,10 @@ method, Fermi level, `Nel` and order).
 - `:kpm`               — KPM Chebyshev expansion of the Fermi step function
 
 **Keyword arguments**
-- `ϵF`      : Fermi energy in physical units (`:kpm` and `:mcweeny`; `:sp2` fixes
-  the filling through `Nel` instead). Default `0.0`.
+- `ϵF`      : Fermi energy in the units of `H`, `0.0` by default. For `:kpm` it is the energy
+  itself. For `:mcweeny` it is measured from the centre of the KPM window: the level is
+  `H.center + ϵF`, so for an energy `E` pass `E − H.center` (the two agree when
+  `H.center = 0`). `:sp2` fixes the filling through `Nel` instead.
 - `Ncheb`   : Chebyshev order (`:kpm` only). Default `150`.
   Reuses `H._tn_cache` if already built at order ≥ `Ncheb`; otherwise calls
   `KPM_Tn` to build and cache it.

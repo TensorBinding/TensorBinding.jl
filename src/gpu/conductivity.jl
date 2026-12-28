@@ -24,10 +24,8 @@
 function _build_qft_ops_gpu(H::TBHamiltonian)
     pos_s = _pos_sites(H)
     R     = length(pos_s)
-    FTirev_cpu = _embed_in_full_sites(H, fix_sites(
-        MPO(TCI.reverse(QuanticsTCI.quanticsfouriermpo(R; sign=-1.0, normalize=true))), pos_s))
-    FTrev_cpu  = _embed_in_full_sites(H, fix_sites(
-        MPO(TCI.reverse(QuanticsTCI.quanticsfouriermpo(R; sign=+1.0, normalize=true))), pos_s))
+    FTirev_cpu = _embed_in_full_sites(H, _axis_qft_mpo(R, -1.0, pos_s))
+    FTrev_cpu  = _embed_in_full_sites(H, _axis_qft_mpo(R, +1.0, pos_s))
     return _to_gpu(FTirev_cpu, ComplexF32), _to_gpu(FTrev_cpu, ComplexF32)
 end
 

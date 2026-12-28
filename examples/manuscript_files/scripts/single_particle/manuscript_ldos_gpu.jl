@@ -1,5 +1,5 @@
 #!/usr/bin/env julia
-# APSOS_ldos_gpu.jl
+# manuscript_ldos_gpu.jl
 #
 # GPU-accelerated spatial LDOS A(r,ω) on a 2D sampling grid.
 # Runs the full Chebyshev recurrence once on GPU and samples all positions
@@ -26,7 +26,7 @@
 #   auto    — average at large scale, resolve at full unit-cell resolution
 #
 # Usage:
-#   julia --project=@. APSOS_ldos_gpu.jl \
+#   julia --project=@. manuscript_ldos_gpu.jl \
 #     Lx Ly t t2 M phi Ncheb maxdim Nomega Emin Emax num_x num_y box_half cutoff \
 #     reduce sublattice OUTDIR gpu_type
 #
@@ -41,12 +41,12 @@ using CUDA   # must be first — enables the NDTensors GPU backend
 using Dates, LinearAlgebra, DelimitedFiles
 using ITensors, ITensorMPS
 
-include(joinpath(@__DIR__, "../../../src/TensorBinding.jl"))
+include(joinpath(@__DIR__, "../../../../src/TensorBinding.jl"))
 using .TensorBinding
 # The published results were computed in the binary site order of v0.2: keep it, whatever
 # the package default (from 0.3.0 the builders use the layout that minimises the bonds).
 TensorBinding._DEFAULT_LAYOUT[] = :binary
-include(joinpath(@__DIR__, "APSOS_Haldane.jl"))
+include(joinpath(@__DIR__, "manuscript_Haldane.jl"))
 
 function parse_gpu_complex_type(s)
     key = lowercase(String(s))
@@ -86,7 +86,7 @@ Ny = 2^Ly
 omegalist = range(Emin, Emax; length=Nomega)
 mkpath(OUTDIR)
 
-println("[$(now())] APSOS_ldos_gpu starting")
+println("[$(now())] manuscript_ldos_gpu starting")
 println("[info] GPU device: $(CUDA.name(CUDA.device()))")
 println("[info] Lx=$Lx Ly=$Ly  t=$t t2=$t2 M=$M phi=$phi")
 println("[info] Ncheb=$Ncheb  maxdim=$maxdim  Nomega=$Nomega  E=[$Emin, $Emax]  cutoff=$cutoff")

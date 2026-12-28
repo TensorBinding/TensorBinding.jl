@@ -5,6 +5,225 @@ reading of semantic versioning: before 1.0, a change in the minor number (0.1 �
 is breaking, and a change in the last number (0.1.0 → 0.1.1) adds features or fixes
 bugs without breaking the API.
 
+## [0.3.2] — unreleased
+
+### Changed
+
+- QuanticsGrids 0.8 is allowed next to 0.7, and the standard libraries LinearAlgebra and Random have
+  a lower bound of 1.10, that of Julia.
+
+### Changed results
+
+- **The default `l` of `chern_marker`, `valley_chern_marker` and `chern_marker_gpu` is `H.Lx`.**
+  It was `H.L ÷ 2`, the row length of a square lattice only. On a rectangular one the area of
+  the unit cell was read off cells that are not one row apart, and every local marker came out
+  scaled: half its value on 4 × 16 cells. Square lattices, and calls that pass `l`, give the
+  same numbers; `l = H.L ÷ 2` restores the old ones. Your own `xfunc(i, L_chain)` and
+  `yfunc(i, L_chain)` now receive 2^`H.Lx` as `L_chain`. `"haldane"` and `"custom"`
+  Hamiltonians do not record `H.Lx`, and `get_C_op_MPO_from_P` has no Hamiltonian to ask: there
+  the default stays `L ÷ 2`, so pass `l` on a rectangular lattice. No golden case moves. Test
+  `test/bugfix_marker_rectangular.jl`.
+- **Large purifications stay sketched up to about 1.7× the bond.** A sketched product held the
+  sketches of all its left blocks, which at χ = 500 on 24 sites in ComplexF64 takes 188 GB with
+  the largest step. Where a pass would need more than its memory budget it now recomputes part of
+  the sketches and works in blocks of test vectors: 42 GB there by the same count (49 GB measured),
+  for up to two thirds more arithmetic and the same result to rounding.
+  - **The default of the purifications** (also in the SCF loops, the densities, `sign_mpo` and
+    the markers) keeps its limit of 4 GiB per pass, but a product goes to the zip-up only when
+    even such a pass does not fit: in the McWeeny update from χ ≈ 310 / 280 / 270 on 2^20 /
+    2^30 / 2^40 states (245 / 220 / 210 in complex numbers), against 185 / 167 / 155 (146 / 132
+    / 122) in 0.3.1. With `maxdim` well above the bond the first sketch was sized for more than
+    it needed and reached the limit from χ ≈ 116 / 105 / 97 (92 / 83 / 77); it is now narrowed
+    to what fits. Products between the old bounds and the new ones were zip-ups and are now
+    sketches: closer to the exact projector at the boundary, and slower (a recomputing pass took
+    2.2–2.6× the time of that zip-up at χ = 64–96, and a narrowed sketch that does not cover the
+    bond is run in vain before the zip-up). A projector whose loop had zip-ups or narrowed
+    sketches is not reused for a `product = :sketch` request. `product = :zipup` is the 0.2 loop.
+  - **`product = :sketch` and the vector recursions** have no limit. A pass that would need more
+    than 8 GiB recomputes, with results that agree to rounding. With memory to spare,
+    `TensorBinding._SKETCH_PASS_BUDGET[] = 2.0^36` (bytes) raises that budget and saves the time.
+  - A pass within its budget gives the same numbers bit for bit, and no golden case moves. The
+    choice follows from the bonds, `maxdim` and the sketch size, not from the free memory. The
+    warning above half of the free memory now counts the whole pass. Tests
+    `test/sketch_memory.jl` and `test/bugfix_sketch_default_limit.jl`.
+- **The Chern markers on the brick-wall honeycomb are 2/3 of what they were.** On `"haldane"`,
+  whose sites sit at `honeycomb_positions` without a sublattice factor, `chern_marker` divided by
+  the area of the parallelogram two bonds span, √3/2, instead of the area of a site, 3√3/4: in the
+  bulk of a Chern insulator, averaged over the two sites of a cell, it gave ±3/2 instead of ±1. The
+  area now comes from 2 × 2 sites wherever the positions repeat with that period (four cells or
+  more along x and y). This holds for `chern_marker`, `chern_marker_gpu` and `get_C_op_MPO_from_P`
+  with any such coordinates, `"chernhex"` with those of `honeycomb_positions` among them. Evenly
+  spaced coordinates, as those of the honeycomb with a sublattice factor (`"honeycomb"`) or
+  `"chernhex"` on a square grid, give the same numbers. No golden case moves. Test
+  `test/bugfix_marker_brick.jl`.
+
+- **`sp2_purify` returns the iterate with the smallest error bound when it runs out of iterations,
+  and warns when that is far from a projector.** After `maxiters` it returned the last iterate,
+  unevaluated and without a warning. It now evaluates that one too (one more product) and returns
+  the iterate with the smallest bound on its distance to the projector onto `Nel` states, from its
+  residual ‖ρ² − ρ‖ and its traces, with the warning of `mcweeny_purify`. Where the loop stops on Tr
+  ρ² > Tr ρ the same choice applies (it was the smallest ‖ρ² − ρ‖/‖ρ‖). A run that reaches `tol`
+  returns the same numbers; one with `product = :zipup` that ends at `maxiters`, circling its
+  truncation floor, moves by about that floor. The same holds for `density_method = :sp2`, the
+  default of the SCF loops, and for the markers, `chern_marker_gpu` included. On an open shell, a
+  degenerate level that `Nel` fills in part (a ring at half filling), SP2 has no projector to
+  converge to: such runs now warn on small systems, where one level counts. The golden cases that
+  stop SP2 early are regenerated in both layouts: `scf/get_scf/` `cdw_converges_first_iteration`,
+  `cdw_dense_qtci_purification`, `cdw_distance_scalar`, `cdw_distance_terms`,
+  `cdw_initial_density_and_hartree`, `cdw_local_sp2`, `cdw_stored_interaction`,
+  `magnetic_initial_and_Nel`, `pwave_eta_initial_dn` and
+  `scf/scf_swave_superconducting/pairing_only_sp2` (at 15 iterations), and the four RPA cases
+  `*_fwd_sp2_maxdim_maxiters` (at 3). Test `test/bugfix_sp2_maxiters.jl`. Far from convergence the
+  bound is loose, and the iterate can be further from the projector than the last one (on a 32-site
+  chain with 30 electrons, stopped at 12 iterations, 1.8 times): the warning gives Tr ρ − `Nel`, and
+  more iterations are the cure.
+- The warning of a purification that ends at `maxiters` says to raise `maxiters`.
+- **Three fixed `1e-8` cutoffs that lost single elements on large systems now follow the size.** The
+  weight of one bond or one end site in an operator on `D` states is about `1/D` of its squared
+  norm. Small systems move by the truncation error at most, and a `cutoff` you pass is used as
+  before.
+  - `fock_mpo_from_density` and `fock_exchange_builder`: `min(1e-8, 1e-4/D)`, the rule of the
+    density matrices. At `1e-8` the exchange at the ends of a gapped chain was that of the bulk from
+    2^24 sites (0.14 for 0.26), and that of its middle bond missing from 2^28.
+  - `get_bubble_mpo_haydock`: `min(1e-8, 0.1/D²)` for the seed, the recursion and the resolvent,
+    which live on the `D²` states of two particles, and the rule above for the density matrices. At
+    `1e-8` the bubble of a gapped chain of 2^14 sites had lost its elements across the middle. They
+    are now right to 1e-4 up to 2^26 sites at `maxdim = 60`; 2^30 sites need `maxdim = 100` (5% off
+    at 60). Much weaker elements there, and the ends of the chain, still need a smaller cutoff. The
+    bond dimension reaches `maxdim` sooner: 20 steps on 2^20 sites at `maxdim = 60` took twice the
+    time, on 2^14 at `maxdim = 100` the same.
+  - `haydock_resolve_mpo`: `min(1e-8, 0.1/D)`, the rule of `haydock_cf`. Below a cutoff of `1e-11`
+    both now form their sums exactly before they truncate them: ITensorMPS's `+` put the middle bond
+    of the bubble 0.4% off at 2^20 sites and lost it from 2^24, whatever the cutoff.
+  - The non-Hermitian KPM: with `cutoff = nothing`, the new default, `nh_spectrum_grid` and the GPU
+    grids keep `1e-8` for the Chebyshev recursion and build the block Hamiltonian at the default of
+    `hermitized_hamiltonian`, `max(1e-12 r/D, 1e-26)`; so does `nh_kpm_scale`, and with it
+    `nh_spectral_function` and `nh_kpm_partials` when they estimate the scale. At `1e-8` a probe at
+    the middle of a chain was off by 46% from 2^26 sites (z = 1 + 0.5i; by 25% from 2^24 at z = 4).
+  No golden case moves. Test `test/bugfix_fixed_cutoffs.jl`.
+- **`get_bubble_mpo`, and with it the RPA functions, truncates by the size of the system.** Its
+  default `cutoff` was `1e-8` for operators that live on the `D²` states of two particles, where one
+  element of a chain weighs about `1/D²` of the squared norm. On a gapped chain the elements of the
+  bubble across the middle bond were 26% off at 2^12 sites and missing from 2^14. With `cutoff =
+  nothing`, the new default of `get_bubble_mpo`, `get_rpa_susceptibility` and
+  `get_rpa_susceptibility_wynn`, the Green function, the numerator and their product use `min(1e-8,
+  1e-4/D²)` and the density matrices `min(1e-8, 1e-4/D)`, and below a cutoff of `1e-11` the sums are
+  formed exactly before they are truncated. That bond is now right to better than 1e-4 at 2^14 sites
+  and 1e-5 from 2^20 to 2^30. Up to 2^6 states nothing changes, above that the results move by the
+  truncation error. The bonds fill `maxdim` sooner: 20 Chebyshev terms at `maxdim = 60` took 1.3
+  times as long at 2^8 sites, 2.3 times at 2^14 and 3.6 times at 2^20. A `cutoff` you pass is used
+  throughout, as before (`cutoff = 1e-8` is the old default; one below `1e-11` now gets the exact
+  sums). `krylov_cutoff`, `rpa_cutoff` and `cutoff_apply` keep their `1e-8`. No golden case moves.
+  Test `test/bugfix_bubble_cutoff.jl`.
+- **The magnetic SCF loops fill half the states by default, not half the unit cells.** `Nel_up` and
+  `Nel_dn` of `scf_magnetic_hubbard`, which `get_scf(H, U, :magnetic)` calls, were `H.N ÷ 2`, and
+  `H.N` counts cells: with the default SP2 a honeycomb was filled to a quarter, although the loop
+  subtracts a background of one half. They are now half the states of a spin channel, sublattices
+  and layers included. A ferrimagnet, as on a Lieb or dice lattice, still needs both set. Lattices
+  with one site per cell give the same numbers, and so do calls that pass both. On the others the
+  loop ran only with your own `initial_up` and `initial_dn` (see *Fixed*).
+  `scf_magnetic_hubbard_gpu` purifies at `fermi`: there only the recorded `particle_error` changes.
+  No golden case moves. Test `test/bugfix_staggered_start.jl`.
+- **So do `scf_meanfield` and `get_scf(H, U, :cdw)`.** Their `Nel` was `H0.N ÷ 2` as well, half the
+  unit cells: with the default SP2 a quarter filling on a honeycomb, a bilayer or a chain with spin.
+  It is now half the states of `H0`, the default of `get_density` and `sp2_purify` since 0.2.0. The
+  default start spreads `Nel` over the states (it was `Nel` per unit cell), so a call on such a
+  lattice that passes `Nel` without `initial_density` also starts elsewhere; `Nel = H.N ÷ 2` gives
+  the old filling, from a start with that many electrons (0.25 per site on a honeycomb, where it was
+  0.5). Lattices with one state per cell give the same numbers, and with `:mcweeny` or `:kpm`, which
+  fill up to `fermi`, the default changes `particle_error` only. An open honeycomb flake is nearly
+  gapless at half filling (zigzag edge states: 3e-4 of the hop on 8 × 8 cells), and SP2 can stop
+  short there, with its warning. No golden case moves. Test `test/bugfix_cdw_filling.jl`.
+- **A complex p-wave pairing in the binary order is antisymmetric.** `pairingNNN`, and with it
+  `add_superconductivity!(H, Δ; type = :pwave)` on a chain, put Δ on the bonds n → n + 1 and −Δ*
+  on n + 1 → n, where fermions need −Δ: the BdG spectrum depended on the phase of a uniform Δ, a
+  gauge choice. The 2D pairings of the anti-mirror layout and the p-wave SCF loop were right. A real
+  Δ gives the same numbers. The golden case `supercond/bdg_hamiltonian` (Δ = 0.3 + 0.1i) is
+  regenerated in both layouts. Test `test/bugfix_complex_profiles.jl`.
+
+### Fixed
+
+- **An `l` above the row length scaled the local Chern markers silently.** The cell area was read
+  over two or more rows, as with the default `l` on a rectangular `"haldane"`, which does not
+  record its row length: on 4 × 16 sites every marker came out at half its value with the right
+  `l`. The marker functions now warn, once per session, and compute the result as before; an `l`
+  below the row length was an error already. Test `test/bugfix_marker_rectangular.jl`.
+- **`get_green_krylov` and the RPA bubbles and columns that use it stopped with a
+  `StackOverflowError` on Julia 1.14** (tested on 1.14.0-rc1). The residual check took the
+  norm of the interleaved operator with `inner(A, A)`, which reads scalars left by two
+  contracted deltas, and that recurses without end in NDTensors 0.4.35 on 1.14. The norm is now
+  formed without such a read; the numbers are the same. Test `test/linsolve_residual.jl`.
+- **McWeeny purification at a Fermi level near a band edge returned a wrong projector, with no
+  warning.** The linear starting matrix put the states at the far band edge outside the range
+  from which McWeeny sends an eigenvalue to its own side, (1 ± √3)/2, once
+  |ϵF| > (√3 − 1)·`scale` ≈ 0.73·`scale` on a window that just holds the spectrum; the loop then
+  converged to an idempotent matrix of the wrong filling (on a 64-site chain with `scale = 2.2`,
+  trace 52 instead of 58 at ϵF = 1.9) and `get_dos_drho` gave a negative density of states there.
+  From |ϵF| = 0.7·`scale` on, the starting matrix now has a smaller slope, which keeps every
+  state in range at any ϵF, also outside the window, as long as the spectrum lies inside
+  `center` ± `scale` (an SCF loop at a fixed `scale` needs one that holds its mean field too).
+  This applies to `mcweeny_purify`, `get_density`, `get_dos_drho`, `get_ldos_drho`, the SCF
+  loops, the RPA bubbles, the markers and the GPU twins. Calls with |ϵF| ≤ 0.7·`scale` give the
+  same numbers, those above it that were right agree to the truncation, and no golden case moves.
+  Test `test/bugfix_purification_band_edge.jl`.
+- **`chern_marker_gpu(H; method = :sp2, fermi)` could fail.** It started SP2 from the matrix
+  shifted to `fermi`, whose spectrum leaves the interval [0, 1] that SP2 needs, and stopped with
+  "the spectrum left [0, 1]" (at `fermi` = ±0.8·`scale`, for one). SP2 fixes the filling through
+  `Nel`; it now starts from the unshifted matrix, as on the CPU. The default `fermi = 0` gives
+  the same numbers. Test `test/bugfix_gpu_marker_sp2.jl`.
+- **A Chern marker of a spinful, Nambu or layered Hamiltonian was wrong, with no warning, in the
+  binary order.** The assembly takes the site after the first L for the sublattice, so the
+  extra factor was read as a position bit: on two decoupled spin copies of a 4 × 4 Chern
+  insulator the markers had nothing to do with those of one copy. `chern_marker`,
+  `valley_chern_marker` and `chern_marker_gpu` now throw the `ArgumentError` they already threw
+  in the anti-mirror layout, `get_C_op_MPO_from_P` throws one for more than `L + 1` sites, and
+  `winding_marker`, which stopped inside a product, names the reason. Compute the marker of a
+  decoupled sector from its own Hamiltonian. (One such factor placed last, `position = :post`, on a
+  lattice without a sublattice factor took the sublattice's place, and the marker was the sum over
+  its two states. It is refused with the others; `get_C_op_MPO_from_P` still gives that sum.)
+  Test `test/bugfix_marker_aux_factors.jl`.
+- **`add_hopping!(H, t; boundary = :periodic)` on a 2D Hamiltonian in the binary order added an
+  open shell.** The keyword was dropped on the way to `add_hopping_2D!`, which has no periodic
+  hop in that order. The call now throws the `ArgumentError` of `add_hopping_2D!`, which names
+  the way out (`to_layout(H, :auto)`), and leaves `H` as it was. An unknown `boundary` is an
+  error there too. The default layout of the 2D builders, `:auto`, was right. Test
+  `test/bugfix_add_hopping_2d_boundary.jl`.
+- **`get_Hamiltonian("chain_1d", t)` with a complex `t` was not Hermitian.** It multiplied the
+  whole hopping operator by `t`, so `t = im` gave an anti-Hermitian matrix. A complex `t` is now
+  the hop to the right, `t|x+1⟩⟨x| + t*|x⟩⟨x+1|`, as in `add_hopping!` and the `"uniform"` preset,
+  also for the arms of `tjunction_hamiltonian` and `tjunction_lattice_hamiltonian`. Real hops
+  keep their numbers. Test `test/bugfix_chain_complex_t.jl`.
+- **`add_onsite!` and s-wave `add_superconductivity!` threw an `InexactError` for complex values.**
+  A complex number or a function with complex values (a gain or loss, a pairing phase that winds)
+  failed inside the construction; only a vector of complex numbers worked in `add_onsite!`. Both now
+  build such a profile, in both layouts. Real profiles are built as before, and a Zeeman field
+  given as a function with complex values is still an error. Test `test/bugfix_complex_profiles.jl`.
+- **Inputs too small for a formula failed with an unrelated error.** `conjugate_by_qft_exciton` and
+  the GPU conductivity on two sites (one bit) stopped inside the Fourier transform of QuanticsTCI;
+  they now use the two-point transform, as `conjugate_by_qft` does. `thouless_pump` and
+  `get_thouless_pump` with fewer than two time steps gave a `BoundsError`; they now throw an
+  `ArgumentError` that says so. Test `test/bugfix_small_inputs.jl`.
+- **The SCF loops used up the note on where a new factor sits.** In the anti-mirror layouts,
+  `add_spin!` says once per session that the spin factor is not where the binary order of 0.2 put
+  it. A loop started from a spinless Hamiltonian printed it for the copy it makes for itself, and a
+  later `add_spin!` of your own was silent. The loops' own copies no longer count. Test
+  `test/bugfix_scf_layout_note.jl`.
+- **Docstrings:** the Fermi level of a McWeeny purification (`mcweeny_purify`, `get_density`, the
+  markers' `fermi`) is measured from `H.center`, while that of the KPM density is an energy; the
+  sign of a p-wave pairing is ⟨n|H_pair|n+1⟩ = Δ (`add_superconductivity!`, `pairingNNN`); and
+  `refine_bound_state` needs a first `η` well below the distance to the next level.
+- **The scripts in `examples/manuscript_files/scripts/` find each other and the package again.**
+  They included each other, and their job files started them, under names they no longer have
+  (`APSOS_…` for `manuscript_…`), and twelve looked for the package one folder too low.
+- **The magnetic SCF loops could not start by themselves on a lattice with several sites per cell or
+  several layers.** `staggered_magnetic_initial` stopped with a `DimensionMismatch`, and with it
+  `scf_magnetic_hubbard`, `scf_magnetic_hubbard_gpu` and `get_scf(H, U, :magnetic)` without
+  `initial_up` and `initial_dn`. The start now has the first sublattice up and the others down in
+  every cell, the Néel state of a honeycomb, and in a stack each layer takes the sign for which the
+  interlayer hopping joins opposite spins. Lattices with one site per cell and one layer start as
+  before, in 2D from columns. A Hamiltonian with a Nambu factor is refused with an `ArgumentError`.
+  Test `test/bugfix_staggered_start.jl`.
+
 ## [0.3.1] — 2026-12-24
 
 This release keeps the 0.3 API. It adds the randomized compression of MPO products

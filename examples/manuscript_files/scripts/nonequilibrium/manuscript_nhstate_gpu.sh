@@ -12,7 +12,7 @@
 
 set -euo pipefail
 
-# -- Hamiltonian parameters: match APSOS_nhdos_gpu.sh / APSOS_nhdens_gpu.sh ---
+# -- Hamiltonian parameters: match manuscript_nhdos_gpu.sh / manuscript_nhdens_gpu.sh ---
 L=20
 t=1.0
 aah_V=0.5
@@ -63,7 +63,7 @@ mkdir -p "${SCRIPT_DIR}/${OUTDIR}"
 
 cd "${SCRIPT_DIR}"
 
-echo "[$(date)] Starting APSOS_nhstate_gpu on $(hostname)"
+echo "[$(date)] Starting manuscript_nhstate_gpu on $(hostname)"
 echo "[info] GPU: $(nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null || echo unknown)"
 echo "[info] AAH open chain: L=$L  t=$t  V=$aah_V  phi=$aah_phi  b=$aah_b"
 echo "[info] loss: gamma0=$gamma0  loss_b=$loss_b  period_sites=loss_b*N/6  loss_phase=$loss_phase  harmonics=$loss_harmonics"
@@ -72,7 +72,7 @@ echo "[info] maxdim=$maxdim  cutoff=$cutoff  normalize_each_step=$normalize_each
 echo "[info] reduce=$reduce  num_x=$num_x  num_avg=$num_avg  component=$component  pointavg=$pointavg"
 echo "[info] init_stride=$init_stride  sample_window=$sample_window  output dir=$OUTDIR"
 
-julia --project=@. APSOS_nhstate_gpu.jl \
+julia --project=@. manuscript_nhstate_gpu.jl \
     $L $t $gamma0 $loss_b $loss_phase \
     $nsteps $dt $sample_every \
     $maxdim $cutoff \

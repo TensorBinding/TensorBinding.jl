@@ -91,8 +91,7 @@ end
     if staggered
         Hb = square(); add_spin!(Hb)
     else
-        # staggered_magnetic_initial fails on a sublattice factor in the binary order too
-        # (issues note): explicit uniform starts here
+        # explicit uniform starts: the staggered one is in bugfix_staggered_start.jl
         Hb = get_Hamiltonian("honeycomb", 1.0; L = 4, Lx = 2)
         add_onsite!(Hb, 0.2; sublat = 1)
         add_spin!(Hb)

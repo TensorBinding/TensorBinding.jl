@@ -19,7 +19,7 @@
 
 """
     nh_kpm_scale(H, z_points; scale=nothing, padding=1.05, maxdim=200,
-                 cutoff=1e-8, convention=:z_minus_H, block_placement=:post,
+                 cutoff=nothing, convention=:z_minus_H, block_placement=:post,
                  dmrg_nsweeps=5, dmrg_maxdim=[10,20,40], dmrg_linkdim=4,
                  printinfo=false)
 
@@ -41,13 +41,15 @@ whose spectral radius is `||H||_2`. The scale then uses the triangle bound
 
 and returns `padding * (maximum(abs(z_points)) + ||H||_2)`. This is deliberately
 conservative and uses the same scale for every point, keeping values comparable
-across a grid. Passing a positive numeric `scale` bypasses the estimator.
+across a grid. Passing a positive numeric `scale` bypasses the estimator. `maxdim` and
+`cutoff` truncate the block Hamiltonian of the estimate; `cutoff = nothing` is the default of
+[`hermitized_hamiltonian`](@ref) (0.3.2; `1e-8` up to 0.3.1).
 """
 function nh_kpm_scale(H::TBHamiltonian, z_points;
                       scale::Union{Nothing,Real} = nothing,
                       padding::Real = 1.05,
                       maxdim::Int = 200,
-                      cutoff::Real = 1e-8,
+                      cutoff::Union{Nothing,Real} = nothing,
                       convention::Symbol = :z_minus_H,
                       block_placement::Symbol = :post,
                       dmrg_nsweeps::Int = 5,
@@ -95,7 +97,7 @@ function _nh_resolve_scale(NH::NonHermitianHamiltonian;
                            scale::Union{Nothing,Real} = nothing,
                            nh_scale_padding::Real = 1.05,
                            maxdim::Int = 200,
-                           cutoff::Real = 1e-8,
+                           cutoff::Union{Nothing,Real} = nothing,
                            convention::Symbol = :z_minus_H,
                            dmrg_nsweeps::Int = 5,
                            dmrg_maxdim = [10, 20, 40],
@@ -147,7 +149,7 @@ nh_block_source(NH::NonHermitianHamiltonian; row::Int = 2, col::Int = 1) =
     nh_kpm_partials(Hh, n; source, scale=nothing, maxdim=100, cutoff=1e-8)
         -> Vector{MPO}
     nh_kpm_partials(NH, n; source=nothing, source_row=2, source_col=1, scale=nothing,
-                    nh_scale_padding=1.05, maxdim=100, cutoff=1e-8, dmrg_nsweeps=5,
+                    nh_scale_padding=1.05, maxdim=100, cutoff=nothing, dmrg_nsweeps=5,
                     dmrg_maxdim=[10, 20, 40], dmrg_linkdim=4) -> Vector{MPO}
 
 Compute the auxiliary "partial" Chebyshev recursion used by the old
@@ -166,7 +168,8 @@ and stores `P_0, P_1, ..., P_{2n-1}`.
 The `NonHermitianHamiltonian` method builds `S` with `nh_block_source(NH;
 row=source_row, col=source_col)` unless `source` is given, and resolves the scale:
 a positive `scale` as given, otherwise (`nothing` or `0.0`) `NH.hermitized.scale`
-when it is set, else `nh_kpm_scale` at `NH.z`.
+when it is set, else `nh_kpm_scale` at `NH.z`. `cutoff` truncates the recursion (`nothing` is
+`1e-8`) and the block Hamiltonian of that estimate (`nothing` is its own default).
 """
 function nh_kpm_partials(Hh::TBHamiltonian, n::Int;
                          source::MPO,
@@ -226,10 +229,12 @@ function nh_kpm_partials(NH::NonHermitianHamiltonian, n::Int;
                          scale::Union{Nothing,Real} = nothing,
                          nh_scale_padding::Real = 1.05,
                          maxdim::Int = 100,
-                         cutoff::Real = 1e-8,
+                         cutoff::Union{Nothing,Real} = nothing,
                          dmrg_nsweeps::Int = 5,
                          dmrg_maxdim = [10, 20, 40],
                          dmrg_linkdim::Int = 4)
+    # the block (and its scale) at `cutoff` or its own size-aware default; the recursion at `cut`
+    cut = something(cutoff, 1e-8)
     S = isnothing(source) ? nh_block_source(NH; row=source_row, col=source_col) : source
     sc = _nh_resolve_scale(NH;
         scale=scale,
@@ -240,7 +245,7 @@ function nh_kpm_partials(NH::NonHermitianHamiltonian, n::Int;
         dmrg_maxdim=dmrg_maxdim,
         dmrg_linkdim=dmrg_linkdim)
     return nh_kpm_partials(NH.hermitized, n; source=S, scale=sc,
-                           maxdim=maxdim, cutoff=cutoff)
+                           maxdim=maxdim, cutoff=cut)
 end
 
 """
@@ -349,19 +354,19 @@ end
 
 """
     nh_spectral_function(NH, n; scale=nothing, nh_scale_padding=1.05, maxdim=100,
-                         cutoff=1e-8, dmrg_nsweeps=5, dmrg_maxdim=[10, 20, 40],
+                         cutoff=nothing, dmrg_nsweeps=5, dmrg_maxdim=[10, 20, 40],
                          dmrg_linkdim=4, source_row=2, source_col=1,
                          block_row=2, block_col=1) -> (A_mps, dos, partials)
 
 Convenience wrapper for the full non-Hermitian KPM spectral calculation at
 the reference point stored in `NH.z`. `n` is half the expansion: the NH recursion keeps
-the `2n` Chebyshev terms `P_0 … P_{2n-1}`.
+the `2n` Chebyshev terms `P_0 … P_{2n-1}`. The keywords are those of `nh_kpm_partials`.
 """
 function nh_spectral_function(NH::NonHermitianHamiltonian, n::Int;
                               scale::Union{Nothing,Real} = nothing,
                               nh_scale_padding::Real = 1.05,
                               maxdim::Int = 100,
-                              cutoff::Real = 1e-8,
+                              cutoff::Union{Nothing,Real} = nothing,
                               dmrg_nsweeps::Int = 5,
                               dmrg_maxdim = [10, 20, 40],
                               dmrg_linkdim::Int = 4,
@@ -493,7 +498,7 @@ end
 
 """
     _nh_scalar_online(NH, n; scale=nothing, nh_scale_padding=1.05, maxdim=100,
-                      cutoff=1e-8, dmrg_nsweeps=5, dmrg_maxdim=[10, 20, 40],
+                      cutoff=nothing, dmrg_nsweeps=5, dmrg_maxdim=[10, 20, 40],
                       dmrg_linkdim=4, source_row=2, source_col=1,
                       block_row=2, block_col=1) -> ComplexF64
 
@@ -509,7 +514,7 @@ function _nh_scalar_online(NH::NonHermitianHamiltonian, n::Int;
                             scale::Union{Nothing,Real} = nothing,
                             nh_scale_padding::Real = 1.05,
                             maxdim::Int  = 100,
-                            cutoff::Real = 1e-8,
+                            cutoff::Union{Nothing,Real} = nothing,
                             dmrg_nsweeps::Int = 5,
                             dmrg_maxdim = [10, 20, 40],
                             dmrg_linkdim::Int = 4,
@@ -517,6 +522,8 @@ function _nh_scalar_online(NH::NonHermitianHamiltonian, n::Int;
                             source_col::Int = 1,
                             block_row::Int  = 2,
                             block_col::Int  = 1)
+    # the block (and its scale) at `cutoff` or its own size-aware default; the recursion at `cut`
+    cut = something(cutoff, 1e-8)
     N  = 2 * n
     Hh = NH.hermitized
     sc = _nh_resolve_scale(NH;
@@ -545,11 +552,11 @@ function _nh_scalar_online(NH::NonHermitianHamiltonian, n::Int;
     # T_k from chebyshev_foreach (one-based k = n + 1); P_k follows each T_k.
     Tkm1 = nothing
     chebyshev_foreach(A_op, MPO(Hh.sites, "Id"), N; T1=A_op, maxdim=maxdim,
-                      cutoff=cutoff, two=2.0) do n, Tk
+                      cutoff=cut, two=2.0) do n, Tk
         k = n + 1
         if k >= 3
             Pk = _nh_partial_step(A_op, source, Tkm1, Pkm1, Pkm2;
-                                  maxdim=maxdim, cutoff=cutoff)
+                                  maxdim=maxdim, cutoff=cut)
             if iseven(k)
                 dos += (-1)^(k ÷ 2 - 1) * weights[k - 1] * _tr(Pk)
             end
@@ -564,7 +571,7 @@ end
 
 """
     _nh_diag_online(NH, n; scale=nothing, nh_scale_padding=1.05, maxdim=100,
-                    cutoff=1e-8, dmrg_nsweeps=5, dmrg_maxdim=[10, 20, 40],
+                    cutoff=nothing, dmrg_nsweeps=5, dmrg_maxdim=[10, 20, 40],
                     dmrg_linkdim=4, source_row=2, source_col=1,
                     block_row=2, block_col=1) -> (A_mps, dos)
 
@@ -580,7 +587,7 @@ function _nh_diag_online(NH::NonHermitianHamiltonian, n::Int;
                           scale::Union{Nothing,Real} = nothing,
                           nh_scale_padding::Real = 1.05,
                           maxdim::Int  = 100,
-                          cutoff::Real = 1e-8,
+                          cutoff::Union{Nothing,Real} = nothing,
                           dmrg_nsweeps::Int = 5,
                           dmrg_maxdim = [10, 20, 40],
                           dmrg_linkdim::Int = 4,
@@ -588,6 +595,8 @@ function _nh_diag_online(NH::NonHermitianHamiltonian, n::Int;
                           source_col::Int = 1,
                           block_row::Int  = 2,
                           block_col::Int  = 1)
+    # the block (and its scale) at `cutoff` or its own size-aware default; the recursion at `cut`
+    cut = something(cutoff, 1e-8)
     N  = 2 * n
     Hh = NH.hermitized
     sc = _nh_resolve_scale(NH;
@@ -614,11 +623,11 @@ function _nh_diag_online(NH::NonHermitianHamiltonian, n::Int;
     # T_k from chebyshev_foreach (one-based k = n + 1); P_k follows each T_k.
     Tkm1 = nothing
     chebyshev_foreach(A_op, MPO(Hh.sites, "Id"), N; T1=A_op, maxdim=maxdim,
-                      cutoff=cutoff, two=2.0) do n, Tk
+                      cutoff=cut, two=2.0) do n, Tk
         k = n + 1
         if k >= 3
             Pk = _nh_partial_step(A_op, source, Tkm1, Pkm1, Pkm2;
-                                  maxdim=maxdim, cutoff=cutoff)
+                                  maxdim=maxdim, cutoff=cut)
             if iseven(k)
                 A_mps = +(A_mps, ((-1)^(k ÷ 2 - 1) * weights[k - 1]) * _diag(Pk);
                           maxdim=maxdim)
@@ -711,7 +720,7 @@ end
 
 """
     _nh_stochastic_online(NH, n; scale=nothing, nh_scale_padding=1.05, n_random=10,
-                          maxdim=100, cutoff=1e-8, dmrg_nsweeps=5,
+                          maxdim=100, cutoff=nothing, dmrg_nsweeps=5,
                           dmrg_maxdim=[10, 20, 40], dmrg_linkdim=4, source_row=2,
                           source_col=1, block_row=2, block_col=1) -> Real
 
@@ -730,7 +739,7 @@ function _nh_stochastic_online(NH::NonHermitianHamiltonian, n::Int;
                                 nh_scale_padding::Real = 1.05,
                                 n_random::Int  = 10,
                                 maxdim::Int    = 100,
-                                cutoff::Real   = 1e-8,
+                                cutoff::Union{Nothing,Real} = nothing,
                                 dmrg_nsweeps::Int = 5,
                                 dmrg_maxdim = [10, 20, 40],
                                 dmrg_linkdim::Int = 4,
@@ -738,6 +747,8 @@ function _nh_stochastic_online(NH::NonHermitianHamiltonian, n::Int;
                                 source_col::Int = 1,
                                 block_row::Int  = 2,
                                 block_col::Int  = 1)
+    # the block (and its scale) at `cutoff` or its own size-aware default; the recursion at `cut`
+    cut = something(cutoff, 1e-8)
     N  = 2 * n
     Hh = NH.hermitized
     sc = _nh_resolve_scale(NH;
@@ -764,15 +775,15 @@ function _nh_stochastic_online(NH::NonHermitianHamiltonian, n::Int;
         # |t_k⟩ from chebyshev_foreach (one-based k = n + 1); |p_k⟩ follows each |t_k⟩.
         partial_vals = zeros(ComplexF64, N)
         tkm1 = pkm1 = pkm2 = nothing
-        chebyshev_foreach(A_op, ket_probe, N; maxdim=maxdim, cutoff=cutoff,
+        chebyshev_foreach(A_op, ket_probe, N; maxdim=maxdim, cutoff=cut,
                           two=2.0) do n, tk
             k = n + 1
             if k == 2
                 pkm2 = 0.0 * ket_probe
-                pkm1 = apply(S,    ket_probe; maxdim=maxdim, cutoff=cutoff)
+                pkm1 = apply(S,    ket_probe; maxdim=maxdim, cutoff=cut)
                 partial_vals[2] = inner(bra_probe, pkm1)
             elseif k >= 3
-                pk = _nh_partial_step(A_op, S, tkm1, pkm1, pkm2; maxdim=maxdim, cutoff=cutoff)
+                pk = _nh_partial_step(A_op, S, tkm1, pkm1, pkm2; maxdim=maxdim, cutoff=cut)
                 partial_vals[k] = inner(bra_probe, pk)
                 pkm2 = pkm1; pkm1 = pk
             end
@@ -798,7 +809,7 @@ end
     nh_spectrum_grid(H, xlims, nx, ylims, ny, n; scale=nothing,
                      nh_scale_padding=1.05, convention=:z_minus_H,
                      block_placement=:post, mode=:scalar, probe_site=0,
-                     n_random=10, maxdim=100, cutoff=1e-8, dmrg_nsweeps=5,
+                     n_random=10, maxdim=100, cutoff=nothing, dmrg_nsweeps=5,
                      dmrg_maxdim=[10, 20, 40], dmrg_linkdim=4, verbose=false)
 
 Evaluate the NH KPM spectral weight on a rectangular complex energy grid.
@@ -826,6 +837,12 @@ prints `Ncheb = 2n`). Set `verbose=true` to print one progress line per Re(z) co
 If `scale` is omitted or zero, a single conservative scale is estimated from
 `nh_kpm_scale` and reused over the whole grid.
 
+`cutoff` truncates the Chebyshev vectors and operators and the block Hamiltonian of each z.
+`nothing` (default) is `1e-8` for the first and the size-aware default of
+[`hermitized_hamiltonian`](@ref) for the second (0.3.2; up to 0.3.1 the block was built at `1e-8`
+too, which from 2^24–2^26 sites dropped single bonds, such as the one across the middle of a
+chain). A value you pass is used for both.
+
 **Normalisation.** `Z` is `(s²/π)·ρ(z)`, not the eigenvalue density ρ(z) per unit area:
 `s` is the NH scale, and ρ is smoothed over a radius of about `3.2·s/(2n)`, so a map
 integrates to about `N·s²/π` for `N` states (`:mps`: the density of one site, about `s²/π`).
@@ -843,11 +860,13 @@ function nh_spectrum_grid(H::TBHamiltonian, xlims, nx::Int, ylims, ny::Int, n::I
                           probe_site::Int         = 0,
                           n_random::Int           = 10,
                           maxdim::Int             = 100,
-                          cutoff::Real            = 1e-8,
+                          cutoff::Union{Nothing,Real} = nothing,
                           dmrg_nsweeps::Int       = 5,
                           dmrg_maxdim             = [10, 20, 40],
                           dmrg_linkdim::Int       = 4,
                           verbose::Bool           = false)
+    # the block (and its scale) at `cutoff` or its own size-aware default; the recursion at `cut`
+    cut = something(cutoff, 1e-8)
     mode in (:scalar, :mps, :diag, :stochastic) ||
         error("Unknown mode :$mode for nh_spectrum_grid. Choose :scalar, :mps, :diag, or :stochastic.")
     # the probes and the spatial readout of the layout assume a position-only parent
@@ -880,10 +899,10 @@ function nh_spectrum_grid(H::TBHamiltonian, xlims, nx::Int, ylims, ny::Int, n::I
                            block_placement=block_placement)
             if mode === :mps
                 Z[iy, ix] = _nh_kpm_mps_ldos(NH, n, probe_site;
-                                               scale=nh_scale, maxdim=maxdim, cutoff=cutoff)
+                                               scale=nh_scale, maxdim=maxdim, cutoff=cut)
             elseif mode === :diag
                 A_mps, dos = _nh_diag_online(NH, n;
-                                              scale=nh_scale, maxdim=maxdim, cutoff=cutoff)
+                                              scale=nh_scale, maxdim=maxdim, cutoff=cut)
                 Z[iy, ix] = dos
                 # ⟨i|A⟩ with its imaginary part (eval_mps returns the real part only).
                 if _in_layout(H)
@@ -899,10 +918,10 @@ function nh_spectrum_grid(H::TBHamiltonian, xlims, nx::Int, ylims, ny::Int, n::I
             elseif mode === :stochastic
                 Z[iy, ix] = _nh_stochastic_online(NH, n;
                                                    scale=nh_scale, n_random=n_random,
-                                                   maxdim=maxdim, cutoff=cutoff)
+                                                   maxdim=maxdim, cutoff=cut)
             else  # :scalar
                 Z[iy, ix] = _nh_scalar_online(NH, n;
-                                               scale=nh_scale, maxdim=maxdim, cutoff=cutoff)
+                                               scale=nh_scale, maxdim=maxdim, cutoff=cut)
             end
         end
         verbose && println("  done")

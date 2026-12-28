@@ -60,8 +60,7 @@ lighter than one fused site of all the factors. Fusing remains available
   its sectors in the binary order whatever the default; the two-particle register is
   binary), the mask projection `sublattice = true` of `get_bands` and `get_bands_gpu` (for
   models without a sublattice factor), and probe states with auxiliary values.
-  `chern_marker_gpu` takes a sublattice factor at most
-  there, and a few functions need a position-only Hamiltonian in the anti-mirror layout:
+  A few functions need a position-only Hamiltonian in the anti-mirror layout:
   `add_nh_onsite!`, `loss_profile_mpo(space = :position)`, the non-scalar modes of
   `nh_spectrum_grid`, `get_scf(…, :cdw)` with a non-local interaction,
   `scf_pwave_equalspin` and `get_scf_magnetization_gpu`.

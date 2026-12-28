@@ -72,7 +72,7 @@ mkdir -p "${SCRIPT_DIR}/${OUTDIR}"
 
 cd "${SCRIPT_DIR}"
 
-echo "[$(date)] Starting APSOS_nhdos_gpu on $(hostname)"
+echo "[$(date)] Starting manuscript_nhdos_gpu on $(hostname)"
 echo "[info] Slurm array job=${ARRAY_JOB_ID} task=${SLURM_ARRAY_TASK_ID:-manual} chunk_id=$CHUNK_ID nchunks=$NCHUNKS"
 echo "[info] GPU: $(nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null || echo unknown)"
 echo "[info] AAH open chain: L=$L  t=$t  V=$aah_V  phi=$aah_phi  b=$aah_b"
@@ -82,7 +82,7 @@ echo "[info] method=diagtrace  grid Re=[$xmin,$xmax] nx=$nx  Im=[$ymin,$ymax] ny
 echo "[info] legacy stochastic args ignored: n_random=$legacy_n_random seed=$legacy_seed"
 echo "[info] output dir: $OUTDIR"
 
-julia --project=@. APSOS_nhdos_gpu.jl \
+julia --project=@. manuscript_nhdos_gpu.jl \
     $L $t $gamma0 $loss_b $loss_phase \
     $scale $Nh $maxdim \
     $nx $ny \

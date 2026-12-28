@@ -105,7 +105,15 @@ Compute the non-interacting polarization bubble Π₀(ω) on `H1.sites`.
 - `GF_method`      : `:kpm` (default) or `:krylov` — how to compute G_eff(ω).
 - `Ncheb`          : Chebyshev order (KPM methods only). Default `150`.
 - `maxdim`         : Maximum bond dimension. Default `200`.
-- `cutoff`         : SVD truncation cutoff. Default `1e-8`.
+- `cutoff`         : SVD truncation cutoff. By default (0.3.2), for `D` states,
+  `min(1e-8, 1e-4/D)` for the density matrices and `min(1e-8, 1e-4/D²)` for the Green
+  function, the numerator and their product, which are operators on the `D²` states of two
+  particles. Up to 0.3.1 it was `1e-8` throughout, which lost the elements across the middle of
+  a chain from about 2^12 sites. The new default differs from it above 100 states, and is slower
+  because the bonds fill `maxdim` sooner (2 to 4 times on chains of 2^14 to 2^20 sites at
+  `maxdim = 60`). A value you pass is used for all of it. Below `1e-11`, given or default, the sums
+  are formed exactly before they are truncated. The Krylov Green function has its own cutoff,
+  `krylov_cutoff`.
 - `purify_method`  : `:mcweeny` (default) or `:sp2`.
 - `purify_maxdim`  : Max bond dim during purification. Default `40`.
 - `purify_maxiters`: Max purification iterations. Default `30`.
@@ -133,7 +141,7 @@ function get_bubble_mpo(H1::TBHamiltonian, H2::TBHamiltonian, ω::Real;
                         GF_method::Symbol     = :kpm,
                         Ncheb::Int            = 150,
                         maxdim::Int           = 200,
-                        cutoff::Real          = 1e-8,
+                        cutoff::Union{Nothing,Real} = nothing,
                         purify_method::Symbol = :mcweeny,
                         purify_maxdim::Int    = 40,
                         purify_maxiters::Int  = 30,
@@ -181,16 +189,19 @@ function get_bubble_mpo(H1::TBHamiltonian, H2::TBHamiltonian, ω::Real;
     # (Layer dim=5, Qubit dim=2, Honeycomb dim=2, etc.), making interleave_mpo_tb safe.
     sites_combined = reduce(vcat, [[s1, s2] for (s1, s2) in zip(sites1, sites2)])
 
+    P_cutoff, cutoff = _bubble_cutoffs(cutoff, sites1, sites_combined; c = 1e-4)
+    exact = cutoff < _EXACT_SUM_CUTOFF      # exact sums, where ITensorMPS's would limit them
+
     # ---- Density matrices ----
     verbose && println("Polarization bubble: computing P1 (P_method=$P_method)...")
-    P1 = _get_density_matrix(H1, ϵF, P_method, Ncheb, maxdim, cutoff,
+    P1 = _get_density_matrix(H1, ϵF, P_method, Ncheb, maxdim, P_cutoff,
                               purify_method, purify_maxdim, purify_maxiters,
                               purify_tol, verbose)
     if H1 === H2
         P2 = P1
     else
         verbose && println("Polarization bubble: computing P2...")
-        P2 = _get_density_matrix(H2, ϵF, P_method, Ncheb, maxdim, cutoff,
+        P2 = _get_density_matrix(H2, ϵF, P_method, Ncheb, maxdim, P_cutoff,
                                   purify_method, purify_maxdim, purify_maxiters,
                                   purify_tol, verbose)
     end
@@ -203,9 +214,10 @@ function get_bubble_mpo(H1::TBHamiltonian, H2::TBHamiltonian, ω::Real;
     Iop2 = interleave_mpo_tb(id2, sites1, sites2, :B)
     Iop1 = interleave_mpo_tb(id1, sites1, sites2, :A)
     P1op = interleave_mpo_tb(P1,  sites1, sites2, :A)
-    numerator = ITensorMPS.truncate!(
-        apply(Iop1, P2op; maxdim, cutoff) - apply(P1op, Iop2; maxdim, cutoff);
-        cutoff=cutoff)
+    IP2 = apply(Iop1, P2op; maxdim, cutoff)
+    P1I = apply(P1op, Iop2; maxdim, cutoff)
+    numerator = exact ? _sum_terms(IP2, -1 * P1I; cutoff) :
+                        ITensorMPS.truncate!(IP2 - P1I; cutoff=cutoff)
     verbose && println("Polarization bubble: computed numerator")
 
     # ---- GF of Heff = I⊗H₂ − H₁⊗I ----
@@ -213,12 +225,13 @@ function get_bubble_mpo(H1::TBHamiltonian, H2::TBHamiltonian, ω::Real;
     verbose && println("Polarization bubble: Heff maxlinkdim = ", maxlinkdim(Heff))
     if GF_method == :kpm
         # Auto-estimate Heff spectral bounds via DMRG (scale=0 triggers estimator)
-        Tn_listeff, scaleeff, centereff = KPM_Tn(Heff, Ncheb, sites_combined;
-                                                   maxdim=maxdim, cutoff=cutoff, product = :zipup,
-                                                   verbose=verbose)
+        Tn_listeff, scaleeff, centereff = exact ?
+            _bubble_chebyshev(Heff, Ncheb, sites_combined; maxdim, cutoff, verbose) :
+            KPM_Tn(Heff, Ncheb, sites_combined; maxdim=maxdim, cutoff=cutoff,
+                   product = :zipup, verbose=verbose)
         GF_mpo = (1/scaleeff) * get_Green_retarded_from_Tn(
             Tn_listeff, Ncheb, (ω - centereff)/scaleeff;
-            η = η/scaleeff, maxdim=maxdim, cutoff=cutoff)
+            η = η/scaleeff, maxdim=maxdim, cutoff=cutoff, exact_sums=exact)
     elseif GF_method == :krylov
         GF_mpo = get_green_krylov(Heff, sites_combined, ω;
                                    η=η, nsweeps=krylov_nsweeps,
@@ -242,12 +255,42 @@ function get_bubble_mpo(H1::TBHamiltonian, H2::TBHamiltonian, ω::Real;
     return collapse_mpo_pairs(bubble_iv, H1.sites)
 end
 
+# The truncation cutoffs of a bubble: (density matrices, operators of the two particles).
+# `nothing` takes the size-aware ones: the density matrices live on D states, the rest on D²,
+# where a single element of a chain weighs 1/D² of the norm. `c` is the part of such an element
+# that may be cut: 0.1 for the Haydock recursion (the rule of haydock_cf's zip-up step), 1e-4 for
+# the Green function of get_bubble_mpo (the rule of the Chebyshev recursions, _kpm_cutoff): with
+# 0.1 the errors of its T_n left the middle bond of a chain 30% off. A value is used for both.
+# The purification here is the zip-up one (_density_matrix), which leaves the middle bond of
+# P about 1e-3 off on large chains at any cutoff; a density cached on H by mcweeny_purify(H)
+# is used instead, and is exact there to 1e-8.
+_bubble_cutoffs(cutoff, sites1, sites_combined; c::Real) =
+    (something(cutoff, min(1e-8, 1e-4 / _site_space_dim(sites1))),
+     something(cutoff, min(1e-8, c / _site_space_dim(sites_combined))))
+
+# KPM_Tn with product = :zipup, each step's sum formed exactly before it is truncated. The
+# default `+` of ITensorMPS leaves an element of relative weight w off by about eps/w, whatever
+# the cutoff: with it the middle bond of a chain's bubble is 4% off at 2^20 sites, half at 2^24.
+function _bubble_chebyshev(H_mpo::MPO, N::Int, sites; maxdim::Int, cutoff::Real, verbose::Bool)
+    scale, center = _estimate_spectral_bounds(H_mpo, sites; dmrg_nsweeps = 5,
+                                              dmrg_maxdim = [10, 20, 40], dmrg_linkdim = 4)
+    Id  = MPO(sites, "Id")
+    Hs  = _scaled_hamiltonian(H_mpo, scale, center, Id)
+    Tn  = MPO[Id, Hs]
+    for n in 2:N
+        push!(Tn, _sum_terms(2 * apply(Hs, Tn[n]; cutoff), -1 * Tn[n-1]; cutoff, maxdim))
+        verbose && ((n + 1) % 5 == 0 || n == N) &&
+            println("Computed T_$n with maxlinkdim = ", maxlinkdim(Tn[n+1]))
+    end
+    return Tn, scale, center
+end
+
 # ============================================================
 # 3. Haydock-recursion bubble (haydock_cf & co.: solvers/Krylov.jl)
 # ============================================================
 
 """
-    get_bubble_mpo_haydock(H1, H2, ωlist; N_steps=30, η=1e-2, maxdim=200, cutoff=1e-8,
+    get_bubble_mpo_haydock(H1, H2, ωlist; N_steps=30, η=1e-2, maxdim=200, cutoff=nothing,
                             ϵF=0.0, P_method=:purification, purify_method=:mcweeny,
                             purify_maxdim=40, purify_maxiters=30, purify_tol=1e-5,
                             Ncheb=150, haydock_product=nothing, verbose=false) -> Vector{MPO}
@@ -265,7 +308,15 @@ Returns a `Vector{MPO}` compatible with `rpa_wynn_from_bubbles`.
 - `N_steps`        : Haydock recursion depth. Default `30`.
 - `η`              : Lorentzian broadening. Default `1e-2`.
 - `maxdim`         : Maximum bond dimension. Default `200`.
-- `cutoff`         : SVD truncation cutoff. Default `1e-8`.
+- `cutoff`         : SVD truncation cutoff. By default (0.3.2), for `D` states,
+  `min(1e-8, 1e-4/D)` for the density matrices and `min(1e-8, 0.1/D²)` for the seed, the
+  recursion and the resolvent, which are operators on the `D²` states of two particles. Up to
+  0.3.1 it was `1e-8` throughout, which lost the elements across the middle of a chain from
+  about 2^13 sites. The price is a larger bond dimension: on large systems it reaches `maxdim`.
+  The default keeps elements of the size of the largest ones. Much weaker ones at the carries (a
+  weak bond across the middle) can still come out as 0, and the ends of a long chain at about the
+  bulk value; they take a smaller cutoff and a larger `maxdim`. A value you pass is used for all
+  of it.
 - `ϵF`             : Fermi energy. Default `0.0`. It reaches the density matrices
   as in `get_bubble_mpo`.
 - `P_method`       : `:purification` (default) or `:kpm`.
@@ -287,7 +338,7 @@ function get_bubble_mpo_haydock(H1::TBHamiltonian, H2::TBHamiltonian,
                                   N_steps::Int          = 30,
                                   η::Real               = 1e-2,
                                   maxdim::Int           = 200,
-                                  cutoff::Real          = 1e-8,
+                                  cutoff::Union{Nothing,Real} = nothing,
                                   ϵF::Real              = 0.0,
                                   P_method::Symbol      = :purification,
                                   purify_method::Symbol = :mcweeny,
@@ -311,12 +362,14 @@ function get_bubble_mpo_haydock(H1::TBHamiltonian, H2::TBHamiltonian,
     sites2         = sim.(H2.sites)
     sites_combined = reduce(vcat, [[s1, s2] for (s1, s2) in zip(sites1, sites2)])
 
+    P_cutoff, cutoff = _bubble_cutoffs(cutoff, sites1, sites_combined; c = 0.1)
+
     # ---- Density matrices ----
     verbose && println("Haydock bubble: computing P1 (P_method=$P_method)...")
-    P1 = _get_density_matrix(H1, ϵF, P_method, Ncheb, maxdim, cutoff,
+    P1 = _get_density_matrix(H1, ϵF, P_method, Ncheb, maxdim, P_cutoff,
                               purify_method, purify_maxdim, purify_maxiters, purify_tol, verbose)
     verbose && println("Haydock bubble: computing P2...")
-    P2 = _get_density_matrix(H2, ϵF, P_method, Ncheb, maxdim, cutoff,
+    P2 = _get_density_matrix(H2, ϵF, P_method, Ncheb, maxdim, P_cutoff,
                               purify_method, purify_maxdim, purify_maxiters, purify_tol, verbose)
     P2 = replace_sites(P2, sites2)
 
@@ -326,9 +379,11 @@ function get_bubble_mpo_haydock(H1::TBHamiltonian, H2::TBHamiltonian,
     Iop2 = interleave_mpo_tb(id2, sites1, sites2, :B)
     Iop1 = interleave_mpo_tb(id1, sites1, sites2, :A)
     P2op = interleave_mpo_tb(P2,  sites1, sites2, :B)
-    seed = ITensorMPS.truncate!(
-        apply(Iop1, P2op; maxdim=maxdim, cutoff=cutoff) -
-        apply(P1op, Iop2; maxdim=maxdim, cutoff=cutoff); cutoff=cutoff)
+    IP2  = apply(Iop1, P2op; maxdim=maxdim, cutoff=cutoff)
+    P1I  = apply(P1op, Iop2; maxdim=maxdim, cutoff=cutoff)
+    # an exact sum, truncated once, where ITensorMPS's would limit it (`_solver_sum`)
+    seed = cutoff < _EXACT_SUM_CUTOFF ? _sum_terms(IP2, -1 * P1I; cutoff) :
+                                        ITensorMPS.truncate!(IP2 - P1I; cutoff=cutoff)
     verbose && println("Haydock bubble: seed built, chi=$(maxlinkdim(seed))")
 
     # ---- H_eff = I⊗H₂ − H₁⊗I ----

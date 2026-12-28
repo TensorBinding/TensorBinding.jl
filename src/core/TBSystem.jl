@@ -593,7 +593,7 @@ Direct builders
 ---------------
 | `geometry`   | `params`                        | Extra kwargs |
 |--------------|---------------------------------|--------------|
-| `"chain_1d"` | hopping amplitude `t::Number`   | `boundary=:open` or `:periodic` (`bc` overrides it); direct MPO, no QTCI; use `add_onsite!` for potentials |
+| `"chain_1d"` | hopping amplitude `t::Number`; a complex `t` is the hop to the right and `conj(t)` the one to the left (0.3.2) | `boundary=:open` or `:periodic` (`bc` overrides it); direct MPO, no QTCI; use `add_onsite!` for potentials |
 | `"haldane"`  | `(t2, phi, M)` NamedTuple       | `rs` (N×2 positions from `honeycomb_positions`, required); no other kwargs |
 | `"custom"`   | hopping function `f(i,j)`       | `scale` (required: a number, `:dmrg`, or `:small` up to 1024 sites), `geometry` (`i -> position` or an N×2 matrix), `type=ComplexF64`, `check=true` (the sampled self-check of [`hopping2MPO`](@ref)) |
 
@@ -878,7 +878,7 @@ function _build_chain_1d(t, L, N, sites;
                          boundary::Symbol=:open,
                          bc=nothing)
     bc === nothing || (boundary = Symbol(bc))
-    mpo = t * kinetic_1d_nn(L, sites; boundary=boundary)
+    mpo = _chain_hop_mpo(t, L, sites; boundary=boundary)
     # exact (a carry automaton); an explicit tol or maxdim truncates it
     _truncate_exact!(mpo, tol, maxdim, 2.0^L)
     sc  = something(scale, _estimate_scale("chain_1d", t))   # 2.5|t|
@@ -1108,6 +1108,14 @@ end
 # 10. Additive interaction API
 # ============================================================
 
+# The `boundary` of add_hopping! on a 2D H in the words of add_hopping_2D! (`bc` overrides).
+function _hopping_2d_boundary(boundary, bc)
+    b = bc === nothing ? boundary : Symbol(bc)
+    b in (:periodic, :pbc, :PBC, :torus) && return :torus
+    b in (:open, :obc, :OBC) && return :open
+    throw(ArgumentError("boundary must be :open or :periodic, got :$b"))
+end
+
 """
     add_hopping!(H, f; nn=1, boundary=:open, bc=nothing, maxdim=nothing, tol=nothing,
                  type=ComplexF64, apply_kwargs=NamedTuple(), sublat=nothing,
@@ -1160,8 +1168,10 @@ A uniform hop (scalar `f`) and the inter-sublattice hops are built as exact carr
 (lattice/automata.jl), as the lattice builders are.
 
 On a 2D Hamiltonian (`H.Lx` set) the call is forwarded to
-[`add_hopping_2D!`](@ref) with `Lx = H.Lx`, `Ly = H.L - H.Lx`, `nn`, `maxdim` and
-`tol`; the sublattice keywords are not supported there.
+[`add_hopping_2D!`](@ref) with `Lx = H.Lx`, `Ly = H.L - H.Lx`, `nn`, `maxdim`, `tol` and
+`boundary`; the sublattice keywords are not supported there. A periodic 2D hop needs the
+anti-mirror layout (`to_layout(H, :auto)`): in the binary order it is an `ArgumentError`
+(0.3.2; up to 0.3.1 the keyword was dropped and the shell added open).
 
 Without sublattice keywords the function errors if any auxiliary DOF is already attached.
 Invalidates all caches.
@@ -1191,11 +1201,8 @@ function add_hopping!(H::TBHamiltonian, f;
                   "(the plain and twisted layered builders leave H.geometry unset). Call " *
                   "add_hopping_2D!(H, f; Lx=H.Lx, Ly=H.L - H.Lx, nn, layer, " *
                   "lattice=:square/:triangular/:honeycomb or geometry=...) instead.")
-        bnd = something(bc === nothing ? nothing : Symbol(bc), boundary)
-        bnd = bnd in (:periodic, :pbc, :torus) ? :torus : bnd in (:open, :obc) ? :open :
-              throw(ArgumentError("boundary must be :open or :periodic, got :$bnd"))
         return add_hopping_2D!(H, f; Lx = H.Lx, Ly = H.L - H.Lx, nn = Int(nn), maxdim, tol,
-                               boundary = bnd)
+                               boundary = _hopping_2d_boundary(boundary, bc))
     end
     _require_binary_position_space(H, "add_hopping!")
     if !isnothing(H.Lx)
@@ -1208,7 +1215,10 @@ function add_hopping!(H::TBHamiltonian, f;
                   "(the plain and twisted layered builders leave H.geometry unset). Call " *
                   "add_hopping_2D!(H, f; Lx=H.Lx, Ly=H.L - H.Lx, nn, layer, " *
                   "lattice=:square/:triangular/:honeycomb or geometry=...) instead.")
-        return add_hopping_2D!(H, f; Lx=H.Lx, Ly=H.L - H.Lx, nn=Int(nn), maxdim=maxdim, tol=tol)
+        # the binary order has no periodic 2D hop: add_hopping_2D! says so (until 0.3.2 the
+        # keyword was dropped here and the added shell came out open)
+        return add_hopping_2D!(H, f; Lx=H.Lx, Ly=H.L - H.Lx, nn=Int(nn), maxdim=maxdim, tol=tol,
+                               boundary=_hopping_2d_boundary(boundary, bc))
     end
 
     any_sublat_kw = !isnothing(sublat) || !isnothing(sublat_from)
@@ -1353,6 +1363,10 @@ must be real there. Up to v0.2.0 `add_onsite!` threw on a Hamiltonian with a spi
 Nambu index; it had to come before [`add_spin!`](@ref) and
 [`add_superconductivity!`](@ref), which give the same result.
 
+**Complex values** (a gain or loss) make `H` non-Hermitian; they are taken from a number, a vector
+or a function (0.3.2; up to 0.3.1 from a vector only, the others threw an `InexactError`), except on
+a BdG Hamiltonian. See also `add_nh_onsite!`.
+
 `tol` is the relative cutoff of the sum (an exact sum, truncated once), by default
 `max(1e-12/D, 1e-26)`, D the dimension of the site space (see "Large systems" in [`get_Hamiltonian`](@ref)).
 
@@ -1429,13 +1443,14 @@ function add_onsite!(H::TBHamiltonian, f; layer=nothing, sublat=nothing,
     val = bdg ? (v -> isreal(v) ? v : error(_BDG_COMPLEX_ONSITE_MSG)) : identity
 
     diag_mpo = if fkind === :scalar
-        get_diagonal_mpo(L, pos_s, x -> f)
+        _diagonal_mpo_by_value(L, pos_s, x -> f)
     elseif fkind === :vector
         get_diagonal_mpo(L, pos_s, f)
     elseif fkind === :pos1d
-        get_diagonal_mpo(L, pos_s, i -> val(f(round(Int, i) - 1)); check=check)
+        _diagonal_mpo_by_value(L, pos_s, i -> val(f(round(Int, i) - 1)); check=check)
     else  # :pos2d
-        get_diagonal_mpo(L, pos_s, i -> (n = round(Int, i) - 1; val(f(n % Nx, n ÷ Nx))); check=check)
+        _diagonal_mpo_by_value(L, pos_s, i -> (n = round(Int, i) - 1; val(f(n % Nx, n ÷ Nx)));
+                               check=check)
     end
 
     if has_aux(H, :spin) || has_aux(H, :nambu)

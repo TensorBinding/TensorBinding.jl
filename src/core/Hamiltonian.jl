@@ -44,6 +44,16 @@ function kinetic_1d_nn(L, sites; boundary::Symbol=:open, bc=nothing)
                           periodic = _tb_periodic_boundary(boundary))
 end
 
+# The hop t of a chain. A complex t is the hop to the right, t|x+1⟩⟨x| + h.c., as in
+# add_hopping! and the "uniform" preset (until 0.3.2 t·(K + K†), which is not Hermitian).
+# A real t scales kinetic_1d_nn, as before.
+function _chain_hop_mpo(t::Number, L, sites; boundary::Symbol = :open)
+    isreal(t) && return t * kinetic_1d_nn(L, sites; boundary)
+    _require_label_sites(sites, "a chain with a complex hop")
+    return _automaton_mpo(sites, _chain_layout(L), [L], _aut_chain_terms(t);
+                          periodic = _tb_periodic_boundary(boundary))
+end
+
 
 # ============================================================
 # 2. General QTCI-based hopping MPO

@@ -10,6 +10,9 @@ using TensorBinding: get_Hamiltonian, KPM_Tn, get_density_from_Tn,
                      mcweeny_purify, get_ldos, get_bands, winding_marker,
                      add_spin!, add_interaction!, get_scf
 
+# The log tests ignore the deprecation warnings of the dependencies (Julia 1.14 and later).
+include("own_logs.jl")
+
 # TB_AUX_READS=throw: any read of the v0.2 auxiliary fields (H.spin_s, H.nambu_s, H.layer_s,
 # H.sublattice_s) made by the package's own source throws, so that a run of the suite shows
 # every internal read goes through the auxiliary register (core/Register.jl). Reads in the
@@ -166,6 +169,7 @@ include("bugfix_cv_gpu.jl")
 include("correction_vector_gpu.jl")      # GPU twins of the correction vectors (0.3)
 include("rpa_column.jl")
 include("sketch_products.jl")            # randomized compression of products (0.3.1)
+include("sketch_memory.jl")              # a sketched pass within a memory budget (0.3.2)
 include("sketch_solvers.jl")             # the solvers with product = :sketch (0.3.1)
 include("product_defaults.jl")           # product = nothing: the default by family (0.3.1)
 
@@ -238,6 +242,21 @@ include("bugfix_marker_cell_area.jl")        # a zero cell area is an error (0.3
 include("bugfix_rms_error.jl")               # rms_error from the exact difference (0.3.1)
 include("bugfix_scf_real_profiles.jl")       # the SCF loops' Hartree densities are real (0.3.1)
 include("bugfix_sketch_default_limit.jl")     # the default sketch of the purifications: a memory limit (0.3.1)
+include("bugfix_chain_complex_t.jl")          # chain_1d with a complex hop is Hermitian (0.3.2)
+include("bugfix_complex_profiles.jl")         # complex on-site and pairing profiles (0.3.2)
+include("bugfix_small_inputs.jl")             # one-bit QFT, a one-step pump (0.3.2)
+include("bugfix_scf_layout_note.jl")          # no layout note from the SCF loops' copies (0.3.2)
+include("bugfix_add_hopping_2d_boundary.jl")  # add_hopping! on a 2D H does not drop `boundary` (0.3.2)
+include("bugfix_marker_aux_factors.jl")       # a marker of a spinful, Nambu or layered H is an error (0.3.2)
+include("bugfix_marker_rectangular.jl")       # the Chern marker's default l is H.Lx (0.3.2)
+include("bugfix_marker_brick.jl")             # the marker's area on the brick-wall honeycomb (0.3.2)
+include("bugfix_gpu_marker_sp2.jl")           # SP2 on the GPU starts unshifted (0.3.2)
+include("bugfix_sp2_maxiters.jl")             # SP2 short of its tolerance, open shells (0.3.2)
+include("bugfix_fixed_cutoffs.jl")            # the Fock builder, the Haydock bubble, the NH block (0.3.2)
+include("bugfix_bubble_cutoff.jl")            # get_bubble_mpo keeps the bond across the middle (0.3.2)
+include("bugfix_staggered_start.jl")          # the staggered start with sublattice and layer factors (0.3.2)
+include("bugfix_cdw_filling.jl")              # the default filling of scf_meanfield counts states (0.3.2)
+include("bugfix_purification_band_edge.jl")   # McWeeny at a Fermi level near a band edge (0.3.2)
 
 # The lattice builders as exact carry automata (src/lattice/automata.jl).
 _binary_include("automata.jl")
